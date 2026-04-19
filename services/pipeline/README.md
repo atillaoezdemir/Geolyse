@@ -44,13 +44,20 @@ pip install -r requirements.txt
 
 ```
 ./run.sh
-```
+
+The script performs:
+
+Activates the virtual environment
+Installs dependencies (if needed)
+Loads environment variables from .env
+Sets the correct Python path
+Starts the FastAPI application with hot reload```
 
 Or manually:
 
 ```
-uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
-```
+export PYTHONPATH=src 
+uvicorn main:app --reload --host 0.0.0.0 --port 8000```
 
 ---
 
