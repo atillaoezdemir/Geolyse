@@ -1,0 +1,76 @@
+services:
+  api:
+    build:
+      context: .
+    ports:
+      - "8000:8000"
+    depends_on:
+      - db
+      - prefect
+
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: pass
+      POSTGRES_DB: app
+    ports:
+      - "5433:5432"
+
+  prefect:
+    image: prefecthq/prefect:2-latest
+    depends_on:
+      - db
+    ports:
+      - "4200:4200"
+    environment:
+      PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://user:pass@db:5432/app
+    command:
+      - /bin/bash
+      - -lc
+      - |
+        echo "Waiting for DB..."
+        python - <<'PY'
+        import time, socket
+        while True:
+            try:
+                s = socket.create_connection(("db", 5432), timeout=2)
+                s.close()
+                break
+            except:
+                time.sleep(2)
+        PY
+
+        echo "Migrating DB..."
+        prefect server database upgrade -y
+
+        echo "Starting Prefect..."
+        prefect server start --host 0.0.0.0
+
+  worker:
+    image: prefecthq/prefect:2-latest
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      - prefect
+    environment:
+      PREFECT_API_URL: http://prefect:4200/api
+    command:
+      - /bin/bash
+      - -lc
+      - |
+        echo 'Waiting for Prefect API...'
+        python - <<'PY'
+        import time
+        import urllib.request
+
+        while True:
+            try:
+                urllib.request.urlopen("http://prefect:4200/api/health", timeout=2)
+                break
+            except Exception:
+                time.sleep(2)
+        PY
+        echo 'Prefect API is ready!'
+        prefect work-pool create default-pool --type process || true
+        prefect worker start --pool default-pool

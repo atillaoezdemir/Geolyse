@@ -1,101 +1,331 @@
-# project-geolyse
+# Project Geolyse
 
+Minimal, fast-to-develop backend and orchestration setup.
 
+## Tech Stack
 
-## Getting started
+- API: FastAPI
+- Orchestration: Prefect
+- DB: PostgreSQL
+- ORM: SQLAlchemy
+- Migrations: Alembic
+- Dependency Management: Poetry
+- Linting: Ruff
+- Type Checking: MyPy
+- Git Hooks: pre-commit
+- Containerization: Docker
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+---
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+# 1. Getting Started
 
-## Add your files
+## Requirements
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+- Docker Desktop
+- Git
+
+---
+
+## Initial Setup
+
+```bash
+git clone <repo-url>
+cd project-geolyse
+docker compose up --build
+```
+
+---
+
+## Services
+
+| Service     | URL                        |
+|-------------|----------------------------|
+| API         | http://localhost:8000      |
+| API Docs    | http://localhost:8000/docs |
+| Prefect UI  | http://localhost:4200      |
+| PostgreSQL  | localhost:5433             |
+
+---
+
+## Internal Container Connections
+
+| Service → DB |
+|--------------|
+| host: db     |
+| port: 5432   |
+
+---
+
+# 2. Development Workflow
+
+## Restart Containers
+
+```bash
+docker compose down
+docker compose up --build
+```
+
+---
+
+## Full Reset (including DB)
+
+```bash
+docker compose down -v
+docker compose up --build
+```
+
+---
+
+# 3. Database & Alembic
+
+## Create Migration
+
+```bash
+docker compose exec api alembic revision --autogenerate -m "init"
+```
+
+## Apply Migration
+
+```bash
+docker compose exec api alembic upgrade head
+```
+
+---
+
+# 4. Local Development (Poetry)
+
+## Install Poetry
+
+```bash
+pip install poetry
+```
+
+---
+
+## Install Dependencies
+
+```bash
+poetry install
+```
+
+---
+
+## Activate Virtual Environment
+
+```bash
+poetry shell
+```
+
+---
+
+## Run API Locally
+
+```bash
+uvicorn services.api.src.main:app --reload
+```
+
+---
+
+# 5. IntelliJ / PyCharm Setup
+
+## Configure Interpreter
+
+1. Go to Settings → Python Interpreter
+2. Add Interpreter
+3. Select Existing Environment:
 
 ```
-cd existing_repo
-git remote add origin https://git.fiw.fhws.de/projektarbeit-geolyse/project-geolyse.git
-git branch -M main
-git push -uf origin main
+<project>/.venv/bin/python
 ```
 
-## Integrate with your tools
+If not available:
 
-* [Set up project integrations](https://git.fiw.fhws.de/projektarbeit-geolyse/project-geolyse/-/settings/integrations)
+```bash
+poetry config virtualenvs.in-project true
+poetry install
+```
 
-## Collaborate with your team
+---
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+# 6. Dependency Management
 
-## Test and Deploy
+## Add Dependency
 
-Use the built-in continuous integration in GitLab.
+```bash
+poetry add fastapi
+```
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+## Add Dev Dependency
 
-***
+```bash
+poetry add --group dev pytest
+```
 
-# Editing this README
+---
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+## Update Lock File
 
-## Suggestions for a good README
+```bash
+poetry lock
+```
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+---
 
-## Name
-Choose a self-explaining name for your project.
+## Rebuild Docker (if dependencies changed)
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+```bash
+docker compose build
+```
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+---
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+# 7. Code Quality
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+## Ruff (lint)
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+```bash
+poetry run ruff check .
+```
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+## Fix issues
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+```bash
+poetry run ruff check . --fix
+```
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+---
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+## MyPy
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+```bash
+poetry run mypy .
+```
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+---
 
-## License
-For open source projects, say how it is licensed.
+## Install pre-commit
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+```bash
+poetry run pre-commit install
+```
 
-## Pipeline in local
-uvicorn main:app --reload --app-dir src
+---
 
-## Pipeline pushen
-services/pipeline bash deploy.sh
+## Run manually
 
+```bash
+poetry run pre-commit run --all-files
+```
 
+---
+
+# 8. CI / PR Process
+
+On pull request:
+
+- Ruff runs
+- MyPy runs
+- Tests run
+
+---
+
+# 9. Prefect
+
+## UI
+
+http://localhost:4200
+
+---
+
+## Worker
+
+Runs automatically inside container.
+
+---
+
+## Run Flow (example)
+
+```bash
+docker compose exec api python services/pipeline/flow.py
+```
+
+---
+
+# 10. Project Structure
+
+```
+project-geolyse/
+│
+├── services/
+│   ├── api/
+│   │   └── src/
+│   │       ├── main.py
+│   │       ├── routes/
+│   │       ├── models/
+│   │       └── db/
+│   │
+│   └── pipeline/
+│       └── flows/
+│
+├── migrations/
+├── pyproject.toml
+├── poetry.lock
+├── docker-compose.yml
+└── Dockerfile
+```
+
+---
+
+# Important Notes
+
+## Docker vs Local
+
+- Docker: production-like environment
+- Poetry: local development
+
+---
+
+## Database Port
+
+- Host: 5433
+- Container: 5432
+
+---
+
+## Prefect Database
+
+Prefect uses PostgreSQL.
+SQLite is not used due to locking issues.
+
+---
+
+# 11. Recommended Development Order
+
+1. Create model (SQLAlchemy)
+2. Create migration
+3. Apply migration
+4. Implement API endpoint
+5. Create Prefect flow
+6. Flow writes to DB
+7. API reads from DB
+
+---
+
+# Goal
+
+- Fast development
+- Minimal boilerplate
+- Production-like setup
+- Optimized for small teams
+
+---
+
+# Status
+
+- API ready
+- Database ready
+- Prefect ready
+- Worker ready
+- Docker ready
+
+System is fully operational.
