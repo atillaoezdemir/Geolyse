@@ -4,26 +4,21 @@ set -e
 
 echo "Starting Pipeline Service..."
 
-if [ ! -d "venv" ]; then
-  echo "Creating virtual environment..."
-  python3 -m venv venv
-fi
-
-source venv/bin/activate
-
-pip install -r requirements.txt
-
 if [ -f ".env" ]; then
   set -a
   source .env
   set +a
+else
+  echo ".env file not found!"
+  exit 1
 fi
 
-if [ ! -f "venv/.installed" ]; then
-  pip install -r requirements.txt
-  touch venv/.installed
-fi
-export PYTHONPATH=$(pwd)/src
+echo "Installing dependencies..."
+poetry install
 
-# run
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
+echo "Starting server..."
+poetry run uvicorn main:app \
+  --reload \
+  --host 0.0.0.0 \
+  --port ${PORT:-8000} \
+  --app-dir src
