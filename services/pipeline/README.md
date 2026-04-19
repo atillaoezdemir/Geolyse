@@ -16,7 +16,8 @@ services/pipeline/
 │   ├── api/
 │   ├── core/
 │   └── pipelines/
-├── requirements.txt
+├── pyproject.toml
+├── poetry.lock
 ├── run.sh
 ├── deploy.sh
 ├── Dockerfile
@@ -31,11 +32,7 @@ services/pipeline/
 
 ```
 cd services/pipeline
-
-python3 -m venv venv
-source venv/bin/activate
-
-pip install -r requirements.txt
+poetry install
 ```
 
 ---
@@ -44,20 +41,19 @@ pip install -r requirements.txt
 
 ```
 ./run.sh
+```
 
 The script performs:
 
-Activates the virtual environment
-Installs dependencies (if needed)
-Loads environment variables from .env
-Sets the correct Python path
-Starts the FastAPI application with hot reload```
+- Installs dependencies via Poetry
+- Loads environment variables from `.env`
+- Starts the FastAPI application with hot reload
 
 Or manually:
 
 ```
-export PYTHONPATH=src 
-uvicorn main:app --reload --host 0.0.0.0 --port 8000```
+poetry run uvicorn main:app --reload --host 0.0.0.0 --port 8000 --app-dir src
+```
 
 ---
 
@@ -113,9 +109,9 @@ Deployment is handled via script:
 
 The script performs:
 
-* Pull latest image
-* Stop and remove existing container
-* Start a new container
+- Pull latest image
+- Stop and remove existing container
+- Start a new container
 
 ---
 
@@ -123,14 +119,14 @@ The script performs:
 
 The application uses structured JSON logging.
 
-* Logs are written to stdout
-* Compatible with Docker logging
-* Supports log levels (INFO, ERROR)
+- Logs are written to stdout
+- Compatible with Docker logging
+- Supports log levels (INFO, ERROR)
 
 View logs:
 
 ```
-docker logs pipeline
+docker logs -f pipeline
 ```
 
 ---
@@ -149,7 +145,8 @@ Each pipeline should be implemented as an isolated module.
 
 ## Development Notes
 
-* Uses `src/` layout
-* Centralized configuration via Pydantic
-* Logging is handled in `core/logging`
-* Designed for future CI/CD and scaling
+- Uses `src/` layout
+- Dependency management via Poetry
+- Centralized configuration via Pydantic
+- Logging is handled in `core/logging`
+- Designed for CI/CD and scalable deployments
