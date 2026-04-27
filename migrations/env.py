@@ -1,11 +1,16 @@
+import os
 
 from sqlalchemy import engine_from_config
 from sqlalchemy import pool
 from alembic import context
 
 from packages.core.db.models.Base import Base
-
+DATABASE_URL = os.getenv("DATABASE_URL")
 config = context.config
+
+if DATABASE_URL:
+    config.set_main_option("sqlalchemy.url", DATABASE_URL)
+
 
 target_metadata = Base.metadata
 
