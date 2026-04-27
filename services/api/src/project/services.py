@@ -1,0 +1,24 @@
+import logging
+from typing import List
+from uuid import UUID
+
+from infra.db.session import get_session
+from packages.core.db.models.Project import Project
+from packages.core.db.repositories.ProjectRepository import ProjectRepository
+from services.api.src.project.schemas import ProjectResponseDto
+
+logger = logging.getLogger(__name__)
+
+def get_all_projects() -> List[ProjectResponseDto]:
+    with get_session() as session:
+        project_list: List[Project] = ProjectRepository.find_all(session)
+    project_dto_list: List[ProjectResponseDto] = ProjectResponseDto.to_dto_list(project_list)
+    return project_dto_list
+
+def get_project_by_id(project_id: str)-> ProjectResponseDto | None:
+    with get_session() as session:
+        project: Project | None = ProjectRepository.find_by_id(session, UUID(project_id))
+    project_dto: ProjectResponseDto | None = None
+    if project:
+        project_dto = ProjectResponseDto.to_dto(project)
+    return project_dto

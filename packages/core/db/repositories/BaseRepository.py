@@ -1,14 +1,14 @@
-from typing import Generic, TypeVar, List, Type
+from abc import abstractmethod, ABC
+from typing import Generic, TypeVar
 from uuid import UUID
 
-from sqlalchemy import select, Select
 from sqlalchemy.orm import Session
 from packages.core.db.models.Base import BaseModel
 
 T = TypeVar("T", bound=BaseModel)
 
 
-class BaseRepository(Generic[T]):
+class BaseRepository(Generic[T], ABC):
     """
     GENERIC BASE REPOSITORY IMPLEMENTING COMMON CRUD OPERATIONS.
 
@@ -26,14 +26,11 @@ class BaseRepository(Generic[T]):
     - Extend this class for specific repositories (e.g., ProjectRepository)
     - Add domain-specific queries in child classes
     """
-    def __init__(self, model: Type[T]):
-        self.model = model
 
-    def find_by_id(self, session: Session, entity_id: UUID) -> T | None:
-        stmt: Select[tuple[T]] = select(self.model).where(self.model.id == entity_id)
-        return session.scalar(stmt)
+    @staticmethod
+    @abstractmethod
+    def find_by_id(session: Session, entity_id: UUID) -> T | None:
 
-    def find_all(self, session: Session) -> List[T]:
-        stmt: Select[tuple[T]] = select(self.model)
-        return list(session.scalars(stmt).all())
+        pass
+
 

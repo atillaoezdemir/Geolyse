@@ -20,6 +20,15 @@ class ProjectRepository(BaseRepository[Project]):
     - Lookup by unique fields (email)
     - Query operational subsets (e.g., active projects for scanning)
     """
+    @staticmethod
+    def find_by_id(session: Session, entity_id: UUID) -> Project | None:
+        stmt: Select[tuple[Project]] = select(Project).where(Project.id == entity_id)
+        return session.scalar(stmt)
+
+    @staticmethod
+    def find_all(session: Session) -> List[Project]:
+        stmt: Select[tuple[Project]] = select(Project)
+        return list(session.scalars(stmt).all())
 
     @staticmethod
     def find_active_projects(session: Session) -> List[Project]:

@@ -1,5 +1,6 @@
 import os
 from contextlib import contextmanager
+from typing import Iterator
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
@@ -21,7 +22,7 @@ SessionLocal = sessionmaker(
 
 
 @contextmanager
-def get_session() -> Session:
+def get_session() -> Iterator[Session]:
     """
     PROVIDES A TRANSACTIONAL DATABASE SESSION.
 
@@ -32,7 +33,7 @@ def get_session() -> Session:
 
     This is the unit-of-work boundary for the application.
     """
-    session = SessionLocal()
+    session: Session = SessionLocal()
     try:
         yield session
         session.commit()
