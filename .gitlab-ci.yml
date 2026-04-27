@@ -1,0 +1,56 @@
+stages:
+  - lint
+  - type-check
+  - test
+  - build
+
+variables:
+  PYTHON_VERSION: "3.12"
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  POETRY_VIRTUALENVS_CREATE: "false"
+
+cache:
+  paths:
+    - .cache/pip
+    - .cache/pypoetry
+
+
+lint:
+  stage: lint
+  image: python:3.12-slim
+  before_script:
+    - pip install poetry
+    - poetry install --no-interaction --no-ansi
+  script:
+    - poetry run ruff check .
+
+
+type_check:
+  stage: type-check
+  image: python:3.12-slim
+  before_script:
+    - pip install poetry
+    - poetry install --no-interaction --no-ansi
+  script:
+    - poetry run mypy .
+
+
+test:
+  stage: test
+  image: python:3.12-slim
+  before_script:
+    - pip install poetry
+    - poetry install --no-interaction --no-ansi
+  script:
+    - poetry run pytest
+
+
+docker_build:
+  stage: build
+  image: docker:27
+  services:
+    - docker:27-dind
+  variables:
+    DOCKER_TLS_CERTDIR: ""
+  script:
+    - docker build -t project-geolyse .
