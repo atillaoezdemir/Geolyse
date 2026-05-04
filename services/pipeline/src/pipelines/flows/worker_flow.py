@@ -5,7 +5,6 @@ from pipelines.crawler.worker import Worker
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-import asyncio
 
 
 @task
