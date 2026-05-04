@@ -13,4 +13,4 @@ def my_flow():
 
 
 if __name__ == "__main__":
-    asyncio.run(my_flow.serve(name="my-deployment"))
+    asyncio.run(my_flow.serve(name="my-deployment"))  # type: ignore
