@@ -21,7 +21,6 @@ Useful Resources:
 - Langchain (for more complex chains): https://python.langchain.com/
 """
 
-import json
 from typing import Dict, Any, List
 
 class LLMCustomerScorer:
@@ -30,7 +29,7 @@ class LLMCustomerScorer:
     This serves as the foundation for the pipeline architecture.
     """
     
-    def __init__(self, model_name: str = "gpt-4"):
+    def __init__(self, model_name: str = "gpt-4") -> None:
         """
         Initialize LLM clients or other resources here.
         
