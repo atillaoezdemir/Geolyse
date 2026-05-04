@@ -1,3 +1,4 @@
+import asyncio
 
 from prefect import flow
 from dotenv import load_dotenv
@@ -10,5 +11,6 @@ def my_flow():
     print("Hello from Prefect")
 
 
+
 if __name__ == "__main__":
-    my_flow.serve(name="my-deployment")
+    asyncio.run(my_flow.serve(name="my-deployment"))
