@@ -3,9 +3,23 @@ from sqlalchemy import engine_from_config
 from sqlalchemy import pool
 from alembic import context
 
-from services.api.src.models.Base import Base
+import sys
+import os
+
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+sys.path.append(BASE_DIR)
+sys.path.append(os.path.join(BASE_DIR, "services/api/src"))
+sys.path.append(os.path.join(BASE_DIR, "services/pipeline/src"))
+
+from packages.core.db.models.Base import Base
+DATABASE_URL = os.getenv("DATABASE_URL")
 
 config = context.config
+
+if DATABASE_URL:
+    config.set_main_option("sqlalchemy.url", DATABASE_URL)
+
 
 target_metadata = Base.metadata
 
