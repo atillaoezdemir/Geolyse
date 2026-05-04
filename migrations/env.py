@@ -2,6 +2,7 @@
 from sqlalchemy import engine_from_config
 from sqlalchemy import pool
 from alembic import context
+from packages.core.db.models.Base import Base
 
 import sys
 import os
@@ -12,7 +13,6 @@ sys.path.append(BASE_DIR)
 sys.path.append(os.path.join(BASE_DIR, "services/api/src"))
 sys.path.append(os.path.join(BASE_DIR, "services/pipeline/src"))
 
-from packages.core.db.models.Base import Base
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 config = context.config

@@ -13,7 +13,6 @@ class Worker:
         try:
             self.repo.mark_processing(obj)
 
-            content = await self.client.fetch(obj.url)
 
             # TODO: parse/store content
 

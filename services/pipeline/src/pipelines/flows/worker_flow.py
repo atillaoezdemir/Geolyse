@@ -24,7 +24,7 @@ def worker_flow():
 
     pending = repo.get_pending(limit=20)
 
-    loop = asyncio.get_event_loop()
+   ## loop = asyncio.get_event_loop()
 
     tasks = [process_task.submit(worker, obj) for obj in pending]
 

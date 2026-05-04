@@ -21,7 +21,6 @@ Useful Resources:
 - Langchain (for more complex chains): https://python.langchain.com/
 """
 
-import json
 from typing import Dict, Any, List
 
 class LLMCustomerScorer:
