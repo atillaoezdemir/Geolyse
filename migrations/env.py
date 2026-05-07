@@ -5,6 +5,7 @@ from alembic import context
 
 import sys
 import os
+from packages.core.db.models.Base import Base
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
@@ -12,7 +13,6 @@ sys.path.append(BASE_DIR)
 sys.path.append(os.path.join(BASE_DIR, "services/api/src"))
 sys.path.append(os.path.join(BASE_DIR, "services/pipeline/src"))
 
-from packages.core.db.models.Base import Base
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 config = context.config

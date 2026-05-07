@@ -276,15 +276,6 @@ project-geolyse/
 
 ---
 
-# Important Notes
-
-## Docker vs Local
-
-- Docker: production-like environment
-- Poetry: local development
-
----
-
 ## Database Port
 
 - Host: 5433
@@ -292,40 +283,7 @@ project-geolyse/
 
 ---
 
-## Prefect Database
 
-Prefect uses PostgreSQL.
-SQLite is not used due to locking issues.
+## Run Tests
 
----
-
-# 11. Recommended Development Order
-
-1. Create model (SQLAlchemy)
-2. Create migration
-3. Apply migration
-4. Implement API endpoint
-5. Create Prefect flow
-6. Flow writes to DB
-7. API reads from DB
-
----
-
-# Goal
-
-- Fast development
-- Minimal boilerplate
-- Production-like setup
-- Optimized for small teams
-
----
-
-# Status
-
-- API ready
-- Database ready
-- Prefect ready
-- Worker ready
-- Docker ready
-
-System is fully operational.
+- poetry run pytest tests/api/ -v
