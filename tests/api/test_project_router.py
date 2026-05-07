@@ -29,7 +29,7 @@ class TestProjectRouter:
                 data_sources=[{"type": "sitemap"}],
                 scan_interval_minutes=60,
                 last_scan_at=None,
-                status=ProjectStatus.active,
+                status=ProjectStatus.ACTIVE,
             ),
             ProjectResponseDto(
                 id="2",
@@ -40,7 +40,7 @@ class TestProjectRouter:
                 data_sources=[{"type": "api"}],
                 scan_interval_minutes=30,
                 last_scan_at=None,
-                status=ProjectStatus.paused,
+                status=ProjectStatus.PAUSED,
             ),
         ]
 
@@ -104,7 +104,7 @@ class TestProjectRouter:
             data_sources=[{"type": "sitemap"}],
             scan_interval_minutes=60,
             last_scan_at=None,
-            status=ProjectStatus.active,
+            status=ProjectStatus.ACTIVE,
         )
 
         # Mock the service function

@@ -1,5 +1,7 @@
 import httpx
-from core.logging import get_logger
+
+from packages.core.logging import get_logger
+
 logger = get_logger(__name__)
 
 
