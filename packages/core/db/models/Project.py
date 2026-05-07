@@ -43,7 +43,7 @@ class Project(BaseModel):
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
 
-    email: Mapped[Optional[str]] = mapped_column(
+    email: Mapped[str] = mapped_column(
         String(255),
         unique=True,
         nullable=False,

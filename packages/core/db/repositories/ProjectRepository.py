@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Optional
 from uuid import UUID
 
 from sqlalchemy import select, Select
@@ -21,7 +21,7 @@ class ProjectRepository(BaseRepository[Project]):
     - Query operational subsets (e.g., active projects for scanning)
     """
     @staticmethod
-    def find_by_id(session: Session, entity_id: UUID) -> Project | None:
+    def find_by_id(session: Session, entity_id: UUID) -> Optional[Project]:
         stmt: Select[tuple[Project]] = select(Project).where(Project.id == entity_id)
         return session.scalar(stmt)
 
@@ -37,7 +37,7 @@ class ProjectRepository(BaseRepository[Project]):
         return list(session.scalars(stmt).all())
 
     @staticmethod
-    def find_by_email(session: Session, email: str) -> Project | None:
+    def find_by_email(session: Session, email: str) -> Optional[Project]:
         # Lookup project by unique email
         stmt = select(Project).where(Project.email == email)
         return session.scalar(stmt)

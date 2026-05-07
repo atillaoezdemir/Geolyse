@@ -1,5 +1,5 @@
 import logging
-from typing import List
+from typing import List, Optional
 from uuid import UUID
 
 from infra.db.session import get_session
@@ -15,10 +15,10 @@ def get_all_projects() -> List[ProjectResponseDto]:
     project_dto_list: List[ProjectResponseDto] = ProjectResponseDto.to_dto_list(project_list)
     return project_dto_list
 
-def get_project_by_id(project_id: str)-> ProjectResponseDto | None:
+def get_project_by_id(project_id: str)-> Optional[ProjectResponseDto]:
     with get_session() as session:
         project: Project | None = ProjectRepository.find_by_id(session, UUID(project_id))
-    project_dto: ProjectResponseDto | None = None
+    project_dto: Optional[ProjectResponseDto] = None
     if project:
         project_dto = ProjectResponseDto.to_dto(project)
     return project_dto

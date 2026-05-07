@@ -3,6 +3,7 @@ from typing import Generic, TypeVar
 from uuid import UUID
 
 from sqlalchemy.orm import Session
+
 from packages.core.db.models.Base import BaseModel
 
 T = TypeVar("T", bound=BaseModel)

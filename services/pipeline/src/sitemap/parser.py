@@ -1,7 +1,7 @@
 import xml.etree.ElementTree as ET
 from typing import List, Dict
 
-from core.logging import get_logger
+from packages.core.logging import get_logger
 
 logger = get_logger(__name__)
 

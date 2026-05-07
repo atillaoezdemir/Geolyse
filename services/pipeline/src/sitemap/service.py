@@ -1,5 +1,5 @@
-from pipelines.sitemap.client import SitemapClient
-from pipelines.sitemap.parser import SitemapParser
+from services.pipeline.src.sitemap.client import SitemapClient
+from services.pipeline.src.sitemap.parser import SitemapParser
 
 
 class SitemapService:
@@ -36,7 +36,7 @@ class SitemapService:
             return results
 
         elif root.tag.endswith("urlset"):
-            # 🔥 FINAL DATA
+            # FINAL DATA
             return self.parser.parse(xml)
 
         return []

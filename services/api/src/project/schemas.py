@@ -1,16 +1,10 @@
 from datetime import datetime
-from enum import Enum
-from typing import List
+from typing import List, Self
 
 from pydantic import BaseModel
 
-from packages.core.db.models.Project import Project
+from packages.core.db.models.Project import Project, ProjectStatus
 
-
-class ProjectStatus(str, Enum):
-    active = "active"
-    paused = "paused"
-    error = "error"
 
 class ProjectResponseDto(BaseModel):
     id: str
@@ -24,7 +18,7 @@ class ProjectResponseDto(BaseModel):
     status: ProjectStatus
 
     @classmethod
-    def to_dto(cls, project: Project) -> "ProjectResponseDto":
+    def to_dto(cls, project: Project) -> Self:
         return cls(
             id=str(project.id),
             name=project.name,
@@ -38,5 +32,5 @@ class ProjectResponseDto(BaseModel):
         )
 
     @classmethod
-    def to_dto_list(cls, projects: List[Project]) -> List["ProjectResponseDto"]:
+    def to_dto_list(cls, projects: List[Project]) -> List[Self]:
         return [cls.to_dto(p) for p in projects]

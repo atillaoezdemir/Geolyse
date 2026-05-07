@@ -1,7 +1,7 @@
 import time
 import requests
 
-from core.logging import get_logger
+from packages.core.logging import get_logger
 
 logger = get_logger(__name__)
 
@@ -21,7 +21,7 @@ class SitemapClient:
                 # ❗ status kontrol
                 response.raise_for_status()
 
-                # ❗ content-type kontrol (çok önemli)
+                # ❗ content-type kontrol
                 content_type = response.headers.get("Content-Type", "")
                 if "xml" not in content_type:
                     logger.warning(

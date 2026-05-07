@@ -1,11 +1,6 @@
-import formatter
-import logger
-import enums
+from packages.core.logging import get_logger
 
-formatter.JsonFormatter(enums.LogLevel.INFO)
-
-logger = logger.get_logger(__name__)
-
+logger = get_logger(__name__)
 logger.info(
     "application_start",
     extra={"service": "backend"}
