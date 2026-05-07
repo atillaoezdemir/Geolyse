@@ -9,6 +9,7 @@ services:
       - prefect
     environment:
       DATABASE_URL: postgresql://user:pass@db:5432/app
+      PREFECT_API_URL: http://prefect:4200/api
 
   db:
     image: postgres:16
@@ -25,8 +26,6 @@ services:
       - db
     ports:
       - "4200:4200"
-    environment:
-      PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://user:pass@db:5432/app
     command:
       - /bin/bash
       - -lc
