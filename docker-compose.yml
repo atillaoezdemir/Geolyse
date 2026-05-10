@@ -11,6 +11,7 @@ services:
       DATABASE_URL: postgresql://user:pass@db:5432/app
       PREFECT_API_URL: http://prefect:4200/api
       PYTHONPATH: /app/services/pipeline/src:/app
+      GOOGLE_MAPS_API_KEY: ***REMOVED***
 
   db:
     image: postgres:16

@@ -8,3 +8,5 @@ repos:
     rev: v1.10.0
     hooks:
       - id: mypy
+        additional_dependencies:
+          - types-requests==2.33.0.20260503
