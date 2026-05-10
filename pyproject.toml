@@ -1,6 +1,7 @@
 [tool.poetry]
 name = "project"
 version = "0.1.0"
+package-mode = false
 
 [tool.poetry.dependencies]
 python = "^3.12"
@@ -31,10 +32,7 @@ line-length = 100
 
 [tool.mypy]
 python_version = "3.12"
-mypy_path = [
-    ".",
-    "services/pipeline/src"
-]
+mypy_path = ["."]
 explicit_package_bases = true
 namespace_packages = true
 exclude = [
