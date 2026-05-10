@@ -46,7 +46,7 @@ services:
                 time.sleep(2)
         PY
 
-        echo "Migrating DB..."
+        echo "Migrating Prefect DB..."
         prefect server database upgrade -y
 
         echo "Starting Prefect..."
@@ -76,6 +76,10 @@ services:
             except Exception:
                 time.sleep(2)
         PY
+
         echo 'Prefect API is ready!'
         prefect work-pool create default-pool --type process || true
         prefect worker start --pool default-pool
+
+volumes:
+  postgres_data:
