@@ -21,29 +21,30 @@ Useful Resources:
 - Langchain (for more complex chains): https://python.langchain.com/
 """
 
-from typing import Dict, Any, List
+from typing import Any
+
 
 class LLMCustomerScorer:
     """
     A class for scoring customer data using Large Language Models.
     This serves as the foundation for the pipeline architecture.
     """
-    
+
     def __init__(self, model_name: str = "gpt-4") -> None:
         """
         Initialize LLM clients or other resources here.
-        
+
         Example:
             import openai
             self.client = openai.OpenAI(api_key="YOUR_API_KEY")
         """
         self.model_name = model_name
 
-    def _call_llm(self, system_prompt: str, user_prompt: str) -> Dict[str, Any]:
+    def _call_llm(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
         """
-        Helper method to execute an LLM call. It is highly recommended to 
+        Helper method to execute an LLM call. It is highly recommended to
         enforce JSON output from the LLM for structured downstream processing.
-        
+
         Example Implementation (OpenAI):
         --------------------------------
         response = self.client.chat.completions.create(
@@ -58,9 +59,9 @@ class LLMCustomerScorer:
         return json.loads(response.choices[0].message.content)
         """
         # Dummy implementation for template
-        pass
+        return {}
 
-    def process_and_score(self, customer_data: Dict[str, Any]) -> Dict[str, Any]:
+    def process_and_score(self, customer_data: dict[str, Any]) -> dict[str, Any]:
         """
         Main entry point for scoring customer data.
         """
@@ -88,26 +89,32 @@ class LLMCustomerScorer:
 
         # --- Scoring ---
         scoring_results = {}
-        
+
         # 1. DIRECT INFORMATION COVERAGE
         questions = self.generate_questions(context)
         scoring_results["coverage"] = self.score_coverage(context, questions)
-        
+
         # 2. UNIQUE REFERENCE CONTENT
         claims = self.extract_candidate_claims(context)
         scoring_results["uniqueness"] = self.score_uniqueness(context, claims)
-        
+
         # 3. LOGICAL CORRECTNESS
         scoring_results["logical_correctness"] = self.score_logical_correctness(context)
-        
+
         # 4. CONTEXTUAL INTEGRITY
         relationships = self.extract_relationships(context)
-        scoring_results["relationship_depth"] = self.score_relationship_depth(context, relationships)
-        
+        scoring_results["relationship_depth"] = self.score_relationship_depth(
+            context,
+            relationships,
+        )
+
         # 5. AUTHORITY SIGNAL
         authority_signals = self.extract_authority_signals(context)
-        scoring_results["authority_signals"] = self.score_authority_signals(context, authority_signals)
-        
+        scoring_results["authority_signals"] = self.score_authority_signals(
+            context,
+            authority_signals,
+        )
+
         # 6. CITATION CAPABILITY
         scoring_results["citability"] = self.score_citability(context)
 
@@ -117,15 +124,15 @@ class LLMCustomerScorer:
     # Pre-computation Methods
     # ==========================================
 
-    def calculate_domain_context(self, customer_data: Dict[str, Any]) -> str:
+    def calculate_domain_context(self, customer_data: dict[str, Any]) -> str:
         """Calculate and return domain_context."""
         return "example_domain_context"
 
-    def calculate_core_relationship(self, customer_data: Dict[str, Any]) -> str:
+    def calculate_core_relationship(self, customer_data: dict[str, Any]) -> str:
         """Calculate and return core_relationship."""
         return "example_core_relationship"
 
-    def calculate_expertise_domain(self, customer_data: Dict[str, Any]) -> str:
+    def calculate_expertise_domain(self, customer_data: dict[str, Any]) -> str:
         """Calculate and return expertise_domain."""
         return "example_expertise_domain"
 
@@ -134,46 +141,46 @@ class LLMCustomerScorer:
     # ==========================================
 
     # 1. DIRECT INFORMATION COVERAGE
-    def generate_questions(self, context: Dict[str, Any]) -> List[str]:
+    def generate_questions(self, context: dict[str, Any]) -> list[str]:
         """
         1 - generateQuestions: Generate a list of questions to assess information coverage.
-        
+
         Example Prompt:
             System: "You are an expert business analyst."
-            User: f"Given the business {context['business_name']} in the {context['business_category']} industry, 
+            User: f"Given the business {context['business_name']} in the {context['business_category']} industry,
                    generate 5 critical questions a customer would ask about their {context['primary_service']} service.
                    Return a JSON array of strings under the key 'questions'."
         """
-        pass
+        return []
 
-    def score_coverage(self, context: Dict[str, Any], questions: List[str]) -> float:
+    def score_coverage(self, context: dict[str, Any], questions: list[str]) -> float:
         """
         2 - scoreCoverage: Score how well the context covers the generated questions.
-        
+
         Example Prompt:
             User: f"Evaluate how well the business domain {context['domain_context']} answers the following questions: {questions}.
                    Return a score between 0.0 and 1.0 as a JSON object with the key 'coverage_score'."
         """
-        pass
+        return 0.0
 
     # 2. UNIQUE REFERENCE CONTENT
-    def extract_candidate_claims(self, context: Dict[str, Any]) -> List[str]:
+    def extract_candidate_claims(self, context: dict[str, Any]) -> list[str]:
         """
         1 - extractCandidateClaims: Find unique claims or reference points in the context.
         """
-        pass
+        return []
 
-    def score_uniqueness(self, context: Dict[str, Any], claims: List[str]) -> float:
+    def score_uniqueness(self, context: dict[str, Any], claims: list[str]) -> float:
         """
         2 - scoreUniqueness: Score the extracted claims based on uniqueness in the industry.
         """
-        pass
+        return 0.0
 
     # 3. LOGICAL CORRECTNESS
-    def score_logical_correctness(self, context: Dict[str, Any]) -> float:
+    def score_logical_correctness(self, context: dict[str, Any]) -> float:
         """
         1 - scoreLogicalCorrectness: Evaluate the logical consistency of the customer data.
-        
+
         Example LLM call format:
             result = self._call_llm(
                 system_prompt="You are a logic validation engine.",
@@ -181,37 +188,41 @@ class LLMCustomerScorer:
             )
             return result.get("logical_score", 0.0)
         """
-        pass
+        return 0.0
 
     # 4. CONTEXTUAL INTEGRITY
-    def extract_relationships(self, context: Dict[str, Any]) -> List[Dict[str, str]]:
+    def extract_relationships(self, context: dict[str, Any]) -> list[dict[str, str]]:
         """
         1 - extractRelationships: Extract semantic relationships between data points.
         """
-        pass
+        return []
 
-    def score_relationship_depth(self, context: Dict[str, Any], relationships: List[Dict[str, str]]) -> float:
+    def score_relationship_depth(
+        self,
+        context: dict[str, Any],
+        relationships: list[dict[str, str]],
+    ) -> float:
         """
         2 - scoreRelationshipDepth: Evaluate the depth and relevance of the extracted relationships.
         """
-        pass
+        return 0.0
 
     # 5. AUTHORITY SIGNAL
-    def extract_authority_signals(self, context: Dict[str, Any]) -> List[str]:
+    def extract_authority_signals(self, context: dict[str, Any]) -> list[str]:
         """
         1 - extractAuthoritySignals: Extract signals that indicate authority (e.g., years of experience, awards).
         """
-        pass
+        return []
 
-    def score_authority_signals(self, context: Dict[str, Any], signals: List[str]) -> float:
+    def score_authority_signals(self, context: dict[str, Any], signals: list[str]) -> float:
         """
         2 - scoreAuthoritySignals: Score the business based on the strength of its authority signals.
         """
-        pass
+        return 0.0
 
     # 6. CITATION CAPABILITY
-    def score_citability(self, context: Dict[str, Any]) -> float:
+    def score_citability(self, context: dict[str, Any]) -> float:
         """
         1 - scoreCitability: Evaluate how likely the data can be used as a reliable citation.
         """
-        pass
+        return 0.0
