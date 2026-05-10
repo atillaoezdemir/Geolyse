@@ -15,6 +15,8 @@ griffe = "0.29.0"
 greenlet = "^3.4.0"
 python-dotenv = "^1.2.2"
 python-multipart = "^0.0.7"
+beautifulsoup4 = "^4.14.3"
+requests = "^2.33.1"
 
 [tool.poetry.group.dev.dependencies]
 ruff = "^0.4.10"
@@ -29,7 +31,12 @@ line-length = 100
 
 [tool.mypy]
 python_version = "3.12"
+mypy_path = [
+    ".",
+    "services/pipeline/src"
+]
 explicit_package_bases = true
+namespace_packages = true
 exclude = [
     ".*site-packages/prefect.*"
 ]

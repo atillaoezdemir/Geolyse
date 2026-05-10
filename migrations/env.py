@@ -1,4 +1,3 @@
-
 from sqlalchemy import engine_from_config
 from sqlalchemy import pool
 from alembic import context
@@ -27,6 +26,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         compare_type=True,
+        version_table="app_alembic_version",
     )
 
     with context.begin_transaction():
@@ -45,6 +45,7 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             compare_type=True,
+            version_table="app_alembic_version",
         )
 
         with context.begin_transaction():

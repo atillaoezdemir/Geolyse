@@ -1,5 +1,5 @@
-from services.pipeline.src.sitemap.client import SitemapClient
-from services.pipeline.src.sitemap.parser import SitemapParser
+from flows.sitemap.client import SitemapClient
+from flows.sitemap.parser import SitemapParser
 
 
 class SitemapService:

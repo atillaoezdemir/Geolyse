@@ -1,6 +1,6 @@
 from packages.core.db.repositories.URLRepository import URLRepository
 from packages.core.logging import get_logger
-from services.pipeline.src.crawler.http_client import HTTPClient
+from crawler.http_client import HTTPClient
 
 logger = get_logger(__name__)
 

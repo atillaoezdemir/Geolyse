@@ -2,14 +2,18 @@ from prefect import flow
 
 from infra.db.session import get_session
 from packages.core.db.repositories.URLRepository import URLRepository
-from services.pipeline.src.sitemap.service import SitemapService
+from flows.sitemap.service import SitemapService
 
 
-@flow
-def sitemap_flow() -> None:
-    service: SitemapService = SitemapService()
-    entries = service.fetch_all("https://www.uni-wuerzburg.de/sitemap.xml")
+@flow(name="sitemap-flow")
+def sitemap_flow(sitemap_url: str) -> None:
+    service = SitemapService()
+    entries = service.fetch_all(sitemap_url)
 
     with get_session() as session:
-        for e in entries:
-            URLRepository.upsert(session, e["url"], e.get("lastmod"))
+        for entry in entries:
+            URLRepository.upsert(
+                session,
+                entry["url"],
+                entry.get("lastmod"),
+            )

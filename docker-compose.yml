@@ -9,6 +9,8 @@ services:
       - prefect
     environment:
       DATABASE_URL: postgresql://user:pass@db:5432/app
+      PREFECT_API_URL: http://prefect:4200/api
+      PYTHONPATH: /app/services/pipeline/src:/app
 
   db:
     image: postgres:16
@@ -30,6 +32,7 @@ services:
       - "4200:4200"
     environment:
       PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://user:pass@db:5432/prefect
+      PREFECT_UI_API_URL: http://localhost:4200/api
     command:
       - /bin/bash
       - -lc
@@ -42,7 +45,7 @@ services:
                 s = socket.create_connection(("db", 5432), timeout=2)
                 s.close()
                 break
-            except:
+            except Exception:
                 time.sleep(2)
         PY
 
@@ -54,8 +57,6 @@ services:
 
   worker:
     image: prefecthq/prefect:2-latest
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       - prefect
     environment:
