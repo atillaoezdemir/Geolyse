@@ -2,87 +2,112 @@ from __future__ import annotations
 
 import enum
 from datetime import datetime
-from typing import List, Optional
+from typing import TYPE_CHECKING, Any, Optional
+from uuid import UUID
 
-from sqlalchemy import String, Text, Integer, DateTime
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import DateTime, Enum as SqlEnum, ForeignKey, Integer, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy import Enum as SqlEnum
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from packages.core.db.models.Base import BaseModel
 
+if TYPE_CHECKING:
+    from packages.core.db.models.Tenant import Tenant
+    from packages.core.db.models.URL import URL
+
 
 class ProjectStatus(str, enum.Enum):
-    """
-    ENUM DEFINING THE LIFECYCLE STATE OF A PROJECT.
-
-    Stored as a PostgreSQL ENUM type via SQLAlchemy.
-    Using `str` inheritance ensures compatibility with JSON serialization
-    and frameworks like FastAPI.
-    """
-
     ACTIVE = "active"
     PAUSED = "paused"
     ERROR = "error"
+    ARCHIVED = "archived"
+
 
 class Project(BaseModel):
     """
-    CORE DOMAIN ENTITY REPRESENTING A GEO-ANALYSIS PROJECT.
+    PROJECT ENTITY BELONGING TO A TENANT.
 
-    This model encapsulates:
-    - authentication-related data (email, password_hash)
-    - crawling configuration (keywords, data sources, scan interval)
-    - runtime metadata (last_scan_at, status)
-
-    Design considerations:
-    - JSONB is used for flexible, schema-less data (keywords, data_sources)
-    - status is strongly typed via ENUM for consistency
-    - audit fields are inherited from BaseModel
+    One project represents one website/domain.
     """
+
     __tablename__ = "projects"
 
-    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "domain",
+            name="uq_projects_tenant_id_domain",
+        ),
+    )
 
-    email: Mapped[str] = mapped_column(
-        String(255),
-        unique=True,
+    tenant_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    name: Mapped[str] = mapped_column(
+        Text,
         nullable=False,
     )
 
-    password_hash: Mapped[str] = mapped_column(
-        String(255),
+    domain: Mapped[str] = mapped_column(
+        Text,
         nullable=False,
     )
 
-    # Target website for crawling / analysis
+    base_url: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+
+    sitemap_url: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+    )
+
     website_url: Mapped[str] = mapped_column(
         Text,
         nullable=False,
     )
-    # List of keywords used for geo-analysis / search queries
-    keywords: Mapped[List[str]] = mapped_column(
+
+    keywords: Mapped[list[str]] = mapped_column(
         JSONB,
         nullable=False,
         default=list,
     )
-    # External data sources (e.g., Google Maps, APIs)
-    # Flexible schema → list of dicts
-    data_sources: Mapped[List[dict]] = mapped_column(JSONB, default=list)
 
-    # Frequency of scanning job (in minutes)
+    data_sources: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+    )
+
     scan_interval_minutes: Mapped[Optional[int]] = mapped_column(
         Integer,
         nullable=True,
     )
 
-    # Timestamp of last successful scan execution
     last_scan_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
     )
-    # Current lifecycle state of the project
+
     status: Mapped[ProjectStatus] = mapped_column(
         SqlEnum(ProjectStatus, name="project_status_enum"),
         nullable=False,
-        default=ProjectStatus.ACTIVE
+        default=ProjectStatus.ACTIVE,
+    )
+
+    tenant: Mapped[Tenant] = relationship(
+        "Tenant",
+        back_populates="projects",
+    )
+
+    urls: Mapped[list[URL]] = relationship(
+        "URL",
+        back_populates="project",
+        cascade="all, delete-orphan",
     )

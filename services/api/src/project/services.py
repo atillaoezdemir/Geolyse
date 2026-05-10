@@ -1,24 +1,70 @@
-import logging
-from typing import List, Optional
 from uuid import UUID
 
-from infra.db.session import get_session
+from sqlalchemy.orm import Session
+
 from packages.core.db.models.Project import Project
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
-from services.api.src.project.schemas import ProjectResponseDto
+from services.api.src.project.schemas import (
+    ProjectCreateRequestDto,
+    ProjectResponseDto,
+)
 
-logger = logging.getLogger(__name__)
 
-def get_all_projects() -> List[ProjectResponseDto]:
-    with get_session() as session:
-        project_list: List[Project] = ProjectRepository.find_all(session)
-    project_dto_list: List[ProjectResponseDto] = ProjectResponseDto.to_dto_list(project_list)
-    return project_dto_list
+class ProjectService:
+    @staticmethod
+    def get_all_projects(session: Session) -> list[ProjectResponseDto]:
+        projects: list[Project] = ProjectRepository.find_all(session)
+        return [ProjectResponseDto.from_entity(project) for project in projects]
 
-def get_project_by_id(project_id: str)-> Optional[ProjectResponseDto]:
-    with get_session() as session:
-        project: Project | None = ProjectRepository.find_by_id(session, UUID(project_id))
-    project_dto: Optional[ProjectResponseDto] = None
-    if project:
-        project_dto = ProjectResponseDto.to_dto(project)
-    return project_dto
+    @staticmethod
+    def get_project_by_id(
+        session: Session,
+        project_id: UUID,
+    ) -> ProjectResponseDto | None:
+        project: Project | None = ProjectRepository.find_by_id(session, project_id)
+
+        if project is None:
+            return None
+
+        return ProjectResponseDto.from_entity(project)
+
+    @staticmethod
+    def get_projects_by_tenant(
+        session: Session,
+        tenant_id: UUID,
+    ) -> list[ProjectResponseDto]:
+        projects: list[Project] = ProjectRepository.find_all_by_tenant(
+            session=session,
+            tenant_id=tenant_id,
+        )
+
+        return [ProjectResponseDto.from_entity(project) for project in projects]
+
+    @staticmethod
+    def create_project(
+        session: Session,
+        request: ProjectCreateRequestDto,
+    ) -> ProjectResponseDto:
+        existing_project: Project | None = ProjectRepository.find_by_tenant_and_domain(
+            session=session,
+            tenant_id=request.tenant_id,
+            domain=request.domain,
+        )
+
+        if existing_project is not None:
+            raise ValueError("Project with this domain already exists for this tenant")
+
+        project: Project = ProjectRepository.create(
+            session=session,
+            tenant_id=request.tenant_id,
+            name=request.name,
+            domain=request.domain,
+            base_url=request.base_url,
+            sitemap_url=request.sitemap_url,
+            website_url=request.website_url,
+            keywords=request.keywords,
+            data_sources=request.data_sources,
+            scan_interval_minutes=request.scan_interval_minutes,
+        )
+
+        return ProjectResponseDto.from_entity(project)
