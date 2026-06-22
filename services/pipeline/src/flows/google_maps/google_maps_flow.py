@@ -1,7 +1,8 @@
 import datetime
-from uuid import UUID
+from typing import cast
+from uuid import UUID, uuid4
 
-from prefect import task, flow
+from prefect import flow, task
 
 from infra.db.session import get_session
 from packages.core.db.models.Project import Project, ProjectStatus
@@ -10,8 +11,8 @@ from packages.core.db.models.google_maps.ProjectGoogleMapsSource import ProjectG
 from packages.core.db.repositories.ProjectGoogleMapsSourceRepository import ProjectGoogleMapsSourceRepository
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from packages.core.logging import get_logger
-from services.pipeline.src.crawler.google_maps_client import GoogleMapsClient
-from services.pipeline.src.flows.google_maps.data import GoogleMapsBusinessData, GoogleMapsSourceConfig
+from crawler.google_maps_client import GoogleMapsClient
+from flows.google_maps.data import GoogleMapsBusinessData, GoogleMapsSourceConfig
 
 logger = get_logger(__name__)
 
@@ -53,8 +54,7 @@ def fetch_google_maps_data(
 
 
 def extract_google_maps_config(project: Project) -> GoogleMapsSourceConfig | None:
-    data_sources = project.data_sources or {}
-    google_maps_config = data_sources.get("google_maps")
+    google_maps_config = _extract_google_maps_source_config(project.data_sources)
 
     if not google_maps_config:
         return None
@@ -64,13 +64,45 @@ def extract_google_maps_config(project: Project) -> GoogleMapsSourceConfig | Non
 
     google_maps_url = google_maps_config.get("url")
 
-    if not google_maps_url:
+    if not isinstance(google_maps_url, str) or not google_maps_url:
         return None
 
     return GoogleMapsSourceConfig(
         project_id=project.id,
         google_maps_url=google_maps_url,
     )
+
+
+def _extract_google_maps_source_config(
+    data_sources: object,
+) -> dict[str, object] | None:
+    if isinstance(data_sources, dict):
+        nested_config = data_sources.get("google_maps")
+
+        if isinstance(nested_config, dict):
+            return cast(dict[str, object], nested_config)
+
+        if data_sources.get("type") == "google_maps":
+            return cast(dict[str, object], data_sources)
+
+        return None
+
+    if not isinstance(data_sources, list):
+        return None
+
+    for data_source in data_sources:
+        if not isinstance(data_source, dict):
+            continue
+
+        if data_source.get("type") == "google_maps":
+            return cast(dict[str, object], data_source)
+
+        nested_config = data_source.get("google_maps")
+
+        if isinstance(nested_config, dict):
+            return cast(dict[str, object], nested_config)
+
+    return None
 
 
 @task
@@ -133,13 +165,13 @@ def ensure_google_maps_source(
             return source.id
 
         source = ProjectGoogleMapsSource(
+            id=uuid4(),
             project_id=config.project_id,
             google_maps_url=config.google_maps_url,
             is_active=True,
         )
 
         session.add(source)
-        session.flush()
 
         logger.info(
             "Created Google Maps source %s for project %s",
@@ -172,6 +204,7 @@ def save_google_maps_snapshot(
             source.place_id = business_data.place_id
 
         snapshot = GoogleMapsSnapshot(
+            id=uuid4(),
             source_id=source_id,
             name=business_data.name,
             address=business_data.address,
@@ -184,7 +217,6 @@ def save_google_maps_snapshot(
         )
 
         session.add(snapshot)
-        session.flush()
 
         logger.info(
             "Created Google Maps snapshot %s for source %s",

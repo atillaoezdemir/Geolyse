@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import requests
 
-from services.pipeline.src.flows.google_maps.data import GoogleMapsBusinessData
+from flows.google_maps.data import GoogleMapsBusinessData
 
 class GoogleMapsClientError(RuntimeError):
     pass

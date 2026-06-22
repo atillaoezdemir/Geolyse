@@ -17,6 +17,18 @@ Minimal, fast-to-develop backend and orchestration setup.
 
 ---
 
+## Agent / Vibe Coding Docs
+
+Start with `AGENTS.md` for repository-wide coding instructions.
+
+- `docs/ARCHITECTURE.md` maps the backend, pipeline, database, and frontend boundaries.
+- `docs/PYTHON_PIPELINE_PRACTICES.md` captures Python pipeline, Prefect, SQLAlchemy, Alembic,
+  and testing practices.
+- `CLAUDE.md`, `GEMINI.md`, and `.github/copilot-instructions.md` point tool-specific agents
+  back to the canonical guidance.
+
+---
+
 # 1. Getting Started
 
 ## Requirements
@@ -27,6 +39,20 @@ Minimal, fast-to-develop backend and orchestration setup.
 ---
 
 ## Initial Setup
+
+Create a local `.env` file before starting Docker. Keep real values out of git.
+
+Required environment variables:
+
+```bash
+DATABASE_URL=
+LOCAL_DATABASE_URL=
+POSTGRES_USER=
+POSTGRES_PASSWORD=
+POSTGRES_DB=
+PREFECT_API_DATABASE_CONNECTION_URL=
+GOOGLE_MAPS_API_KEY=
+```
 
 ```bash
 git clone <repo-url>
