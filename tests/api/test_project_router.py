@@ -23,8 +23,10 @@ class TestProjectRouter:
             ProjectResponseDto(
                 id="1",
                 name="Test Project 1",
-                email="test1@example.com",
+                domain="example1.com",
+                base_url="https://example1.com",
                 website_url="https://example1.com",
+                sitemap_url="https://example1.com/sitemap.xml",
                 keywords=["keyword1"],
                 data_sources=[{"type": "sitemap"}],
                 scan_interval_minutes=60,
@@ -34,13 +36,15 @@ class TestProjectRouter:
             ProjectResponseDto(
                 id="2",
                 name="Test Project 2",
-                email="test2@example.com",
+                domain="example2.com",
+                base_url="https://example2.com",
                 website_url="https://example2.com",
+                sitemap_url="",
                 keywords=["keyword2"],
                 data_sources=[{"type": "api"}],
                 scan_interval_minutes=30,
                 last_scan_at=None,
-                status=ProjectStatus.PAUSED,
+                status=ProjectStatus.INACTIVE,
             ),
         ]
 
@@ -59,8 +63,10 @@ class TestProjectRouter:
         assert len(data) == 2
         assert data[0]["id"] == "1"
         assert data[0]["name"] == "Test Project 1"
+        assert data[0]["domain"] == "example1.com"
         assert data[1]["id"] == "2"
         assert data[1]["name"] == "Test Project 2"
+        assert data[1]["status"] == "inactive"
         mock_get_all_projects.assert_called_once()
 
     def test_get_projects_empty(
@@ -98,8 +104,10 @@ class TestProjectRouter:
         mock_project: ProjectResponseDto = ProjectResponseDto(
             id="12345678-1234-5678-1234-567812345678",
             name="Test Project",
-            email="test@example.com",
+            domain="example.com",
+            base_url="https://example.com",
             website_url="https://example.com",
+            sitemap_url="https://example.com/sitemap.xml",
             keywords=["test"],
             data_sources=[{"type": "sitemap"}],
             scan_interval_minutes=60,
@@ -121,6 +129,7 @@ class TestProjectRouter:
         data: dict = response.json()
         assert data["id"] == "12345678-1234-5678-1234-567812345678"
         assert data["name"] == "Test Project"
+        assert data["domain"] == "example.com"
         mock_get_project_by_id.assert_called_once_with("12345678-1234-5678-1234-567812345678")
 
     def test_get_project_by_id_not_found(

@@ -1,53 +1,98 @@
 from __future__ import annotations
 
-import os
+from typing import cast
+from urllib.parse import urlparse
+from uuid import UUID
 
-from prefect import task
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Engine
+from prefect import get_run_logger, task
 
-
-def create_database_engine() -> Engine:
-    database_url = os.getenv("DATABASE_URL")
-
-    if database_url is None or not database_url.strip():
-        raise RuntimeError("Missing required environment variable: DATABASE_URL")
-
-    return create_engine(database_url)
+from infra.db.session import get_session
+from packages.core.db.repositories.ProjectRepository import ProjectRepository
+from packages.core.db.repositories.URLRepository import URLRepository
 
 
 @task(name="load-domain-urls")
 def load_domain_urls_task(
     domain: str,
-    limit: int = 100,
+    limit: int,
 ) -> list[str]:
-    engine = create_database_engine()
+    logger = get_run_logger()
 
-    normalized_domain = domain.removeprefix("https://").removeprefix("http://")
-    normalized_domain = normalized_domain.removeprefix("www.")
+    if limit <= 0:
+        logger.info("URL load skipped because limit=%d", limit)
+        return []
 
-    query = text(
-        """
-        SELECT url
-        FROM urls
-        WHERE url LIKE :https_www
-           OR url LIKE :http_www
-           OR url LIKE :https_root
-           OR url LIKE :http_root
-        ORDER BY id
-        LIMIT :limit
-        """
-    )
+    normalized_domain = _normalize_domain(domain)
 
-    params: dict[str, str | int] = {
-        "https_www": f"https://www.{normalized_domain}%",
-        "http_www": f"http://www.{normalized_domain}%",
-        "https_root": f"https://{normalized_domain}%",
-        "http_root": f"http://{normalized_domain}%",
-        "limit": limit,
-    }
+    with get_session() as session:
+        project = ProjectRepository.find_by_domain(
+            session=session,
+            domain=normalized_domain,
+        )
 
-    with engine.connect() as connection:
-        rows = connection.execute(query, params).fetchall()
+        if project is not None:
+            urls = URLRepository.find_by_project(
+                session=session,
+                project_id=cast(UUID, project.id),
+                limit=limit,
+            )
 
-    return [str(row.url) for row in rows]
+            result = [url_obj.url for url_obj in urls]
+
+            logger.info(
+                "Loaded %d URLs for project domain=%s",
+                len(result),
+                normalized_domain,
+            )
+
+            return result
+
+        all_urls = URLRepository.find_all(session=session)
+
+        result = [
+            url_obj.url
+            for url_obj in all_urls
+            if _url_matches_domain(
+                url=url_obj.url,
+                domain=normalized_domain,
+            )
+        ][:limit]
+
+        logger.info(
+            "Loaded %d URLs by fallback domain matching for domain=%s",
+            len(result),
+            normalized_domain,
+        )
+
+        return result
+
+
+def _normalize_domain(domain_or_url: str) -> str:
+    value = domain_or_url.strip()
+
+    parsed = urlparse(value)
+
+    if parsed.netloc:
+        return parsed.netloc.lower()
+
+    value = value.removeprefix("https://")
+    value = value.removeprefix("http://")
+    value = value.strip("/")
+
+    return value.lower()
+
+
+def _url_matches_domain(
+    url: str,
+    domain: str,
+) -> bool:
+    parsed = urlparse(url)
+    host = parsed.netloc.lower()
+
+    if host == domain:
+        return True
+
+    if domain.startswith("www."):
+        return host == domain.removeprefix("www.")
+
+    return host == f"www.{domain}"

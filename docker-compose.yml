@@ -8,17 +8,17 @@ services:
       - db
       - prefect
     environment:
-      DATABASE_URL: postgresql://user:pass@db:5432/app
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
       PREFECT_API_URL: http://prefect:4200/api
       PYTHONPATH: /app/services/pipeline/src:/app
-      GOOGLE_MAPS_API_KEY: ***REMOVED***
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
 
   db:
     image: postgres:16
     environment:
-      POSTGRES_USER: user
-      POSTGRES_PASSWORD: pass
-      POSTGRES_DB: app
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB must be set}
     ports:
       - "5433:5432"
     volumes:
@@ -32,7 +32,7 @@ services:
     ports:
       - "4200:4200"
     environment:
-      PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://user:pass@db:5432/prefect
+      PREFECT_API_DATABASE_CONNECTION_URL: ${PREFECT_API_DATABASE_CONNECTION_URL:?PREFECT_API_DATABASE_CONNECTION_URL must be set}
       PREFECT_UI_API_URL: http://localhost:4200/api
     command:
       - /bin/bash

@@ -35,8 +35,9 @@ class LLMCustomerScorer:
         Initialize LLM clients or other resources here.
 
         Example:
+            import os
             import openai
-            self.client = openai.OpenAI(api_key="YOUR_API_KEY")
+            self.client = openai.OpenAI(api_key=os.environ["OPENAI_API_KEY"])
         """
         self.model_name = model_name
 

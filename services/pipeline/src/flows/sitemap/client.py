@@ -18,10 +18,10 @@ class SitemapClient:
 
                 response = requests.get(url, timeout=timeout)
 
-                # ❗ status kontrol
+                # status kontrol
                 response.raise_for_status()
 
-                # ❗ content-type kontrol
+                # content-type kontrol
                 content_type = response.headers.get("Content-Type", "")
                 if "xml" not in content_type:
                     logger.warning(

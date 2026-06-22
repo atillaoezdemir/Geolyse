@@ -12,8 +12,10 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 
 config = context.config
 
-if DATABASE_URL:
-    config.set_main_option("sqlalchemy.url", DATABASE_URL)
+if not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL must be set before running Alembic migrations.")
+
+config.set_main_option("sqlalchemy.url", DATABASE_URL)
 
 
 target_metadata = Base.metadata
