@@ -1,24 +1,63 @@
 from __future__ import annotations
 
+import logging
+import sys
+from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime
+from logging import Logger, LoggerAdapter
 from typing import Any
+from urllib.parse import urlparse
 from uuid import UUID
 
-from prefect import flow, get_run_logger
+from prefect import flow
+from sqlalchemy.orm import Session
 
+from flows.sitemap.pdf_document_service import (
+    FailedPdfFetch,
+    ParsedPdfDocument,
+    PdfDocumentService,
+    derive_pdf_file_name,
+)
 from flows.sitemap.service import SitemapService
-from flows.sitemap.url_discovery_service import UrlDiscoveryService
+from flows.sitemap.url_discovery_service import DiscoveredPdfLink, UrlDiscoveryService
 from flows.thws_project import (
     THWS_SEED_URL,
     THWS_SITEMAP_URL,
     get_or_create_thws_project_id,
 )
 from infra.db.session import get_session
+from packages.core.db.models.PdfDocument import PdfDocument
+from packages.core.db.models.URL import URL
+from packages.core.db.repositories.PdfDocumentRepository import (
+    PdfDocumentRepository,
+    is_successfully_parsed_pdf_document,
+)
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from packages.core.db.repositories.URLRepository import URLRepository
+from packages.core.logging import get_logger
+from packages.core.logging.formatter import JsonFormatter
 
 
 DEFAULT_MAX_DISCOVERED_URLS = 200
+DEFAULT_PROCESS_PDFS = True
+DEFAULT_MAX_PDF_DOCUMENTS = 10
+DEFAULT_MAX_PDFS_PER_PAGE = 3
+PDF_LOG_PREVIEW_LIMIT = 10
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class PdfProcessingSummary:
+    discovered_pdf_count: int = 0
+    upserted_pdf_count: int = 0
+    processed_pdf_count: int = 0
+    parsed_pdf_count: int = 0
+    failed_pdf_count: int = 0
+    skipped_pdf_count: int = 0
+    skipped_already_parsed_count: int = 0
+    skipped_due_to_limit_count: int = 0
 
 
 @flow(name="sitemap-flow")
@@ -27,12 +66,27 @@ def sitemap_flow(
     sitemap_url: str | None = THWS_SITEMAP_URL,
     seed_url: str = THWS_SEED_URL,
     max_discovered_urls: int = DEFAULT_MAX_DISCOVERED_URLS,
+    process_pdfs: bool = DEFAULT_PROCESS_PDFS,
+    max_pdf_documents: int | None = DEFAULT_MAX_PDF_DOCUMENTS,
+    max_pdfs_per_page: int | None = DEFAULT_MAX_PDFS_PER_PAGE,
+    verbose_pdf_logging: bool = False,
 ) -> None:
-    logger = get_run_logger()
-
+    _ensure_application_logging_configured(verbose_pdf_logging=verbose_pdf_logging)
     resolved_project_id = project_id or get_or_create_thws_project_id()
 
-    logger.info("Starting URL discovery for project_id=%s", resolved_project_id)
+    logger.info(
+        "sitemap_flow_started",
+        extra={
+            "project_id": str(resolved_project_id),
+            "sitemap_url": sitemap_url,
+            "seed_url": seed_url,
+            "max_discovered_urls": max_discovered_urls,
+            "process_pdfs": process_pdfs,
+            "max_pdf_documents": max_pdf_documents,
+            "max_pdfs_per_page": max_pdfs_per_page,
+            "verbose_pdf_logging": verbose_pdf_logging,
+        },
+    )
 
     with get_session() as session:
         project = ProjectRepository.find_by_id(
@@ -49,16 +103,62 @@ def sitemap_flow(
 
         if sitemap_entries:
             logger.info("Fetched %d URLs from sitemap", len(sitemap_entries))
+            page_urls: list[str] = []
+            source_pages_by_url: dict[str, URL] = {}
 
             for entry in sitemap_entries:
-                URLRepository.upsert(
+                url_obj = URLRepository.upsert(
                     session=session,
                     project_id=resolved_project_id,
                     url=str(entry["url"]),
                     lastmod=_parse_lastmod(entry.get("lastmod")),
                 )
+                page_urls.append(url_obj.url)
+                source_pages_by_url[url_obj.url] = url_obj
+
+            discovery_service = UrlDiscoveryService()
+            pdf_links_by_page_url = discovery_service.discover_pdf_links_for_pages(
+                page_urls=page_urls,
+                allowed_netloc=_allowed_netloc(seed_url=seed_url, project_domain=project.domain),
+                project_id=str(resolved_project_id),
+            )
+            _log_page_pdf_links_found(
+                logger=logger,
+                project_id=resolved_project_id,
+                source_pages_by_url=source_pages_by_url,
+                h1_by_page_url={},
+                pdf_links_by_page_url=pdf_links_by_page_url,
+            )
+            summary = _process_discovered_pdf_links(
+                session=session,
+                logger=logger,
+                project_id=resolved_project_id,
+                source_pages_by_url=source_pages_by_url,
+                pdf_links=[
+                    pdf_link
+                    for pdf_links in pdf_links_by_page_url.values()
+                    for pdf_link in pdf_links
+                ],
+                process_pdfs=process_pdfs,
+                max_pdf_documents=max_pdf_documents,
+                max_pdfs_per_page=max_pdfs_per_page,
+                verbose_pdf_logging=verbose_pdf_logging,
+            )
+            _log_pdf_processing_summary(
+                logger=logger,
+                project_id=resolved_project_id,
+                summary=summary,
+                max_pdf_documents=max_pdf_documents,
+                max_pdfs_per_page=max_pdfs_per_page,
+            )
 
             logger.info("Upserted %d sitemap URLs", len(sitemap_entries))
+            _log_sitemap_flow_completed(
+                logger=logger,
+                project_id=resolved_project_id,
+                processed_html_page_count=len(sitemap_entries),
+                summary=summary,
+            )
             return
 
         logger.info(
@@ -69,22 +169,89 @@ def sitemap_flow(
         discovered_pages = discovery_service.discover_without_sitemap(
             seed_url=seed_url,
             max_urls=max_discovered_urls,
+            project_id=str(resolved_project_id),
         )
 
         logger.info("Discovered %d URLs without sitemap", len(discovered_pages))
 
         for page in discovered_pages[:20]:
-            logger.info("Discovered URL: %s", page.url)
+            logger.debug(
+                "internal_discovery_url_discovered",
+                extra={"project_id": str(resolved_project_id), "page_url": page.url},
+            )
+
+        fallback_source_pages_by_url: dict[str, URL] = {}
 
         for page in discovered_pages:
-            URLRepository.upsert(
+            url_obj = URLRepository.upsert(
                 session=session,
                 project_id=resolved_project_id,
                 url=page.url,
                 lastmod=_parse_lastmod(page.lastmod),
             )
+            fallback_source_pages_by_url[url_obj.url] = url_obj
+
+        _log_page_pdf_links_found(
+            logger=logger,
+            project_id=resolved_project_id,
+            source_pages_by_url=fallback_source_pages_by_url,
+            h1_by_page_url={page.url: page.h1 for page in discovered_pages},
+            pdf_links_by_page_url={
+                page.url: list(page.pdf_links)
+                for page in discovered_pages
+                if page.pdf_links
+            },
+        )
+        summary = _process_discovered_pdf_links(
+            session=session,
+            logger=logger,
+            project_id=resolved_project_id,
+            source_pages_by_url=fallback_source_pages_by_url,
+            pdf_links=[
+                pdf_link
+                for page in discovered_pages
+                for pdf_link in page.pdf_links
+            ],
+            process_pdfs=process_pdfs,
+            max_pdf_documents=max_pdf_documents,
+            max_pdfs_per_page=max_pdfs_per_page,
+            verbose_pdf_logging=verbose_pdf_logging,
+        )
+        _log_pdf_processing_summary(
+            logger=logger,
+            project_id=resolved_project_id,
+            summary=summary,
+            max_pdf_documents=max_pdf_documents,
+            max_pdfs_per_page=max_pdfs_per_page,
+        )
 
         logger.info("Upserted %d discovered URLs", len(discovered_pages))
+        _log_sitemap_flow_completed(
+            logger=logger,
+            project_id=resolved_project_id,
+            processed_html_page_count=len(discovered_pages),
+            summary=summary,
+        )
+
+
+def _ensure_application_logging_configured(verbose_pdf_logging: bool) -> None:
+    flows_logger = logging.getLogger("flows")
+    log_level = logging.DEBUG if verbose_pdf_logging else logging.INFO
+
+    for handler in flows_logger.handlers:
+        if getattr(handler, "_geolyse_stdout_handler", False):
+            handler.setLevel(log_level)
+            flows_logger.setLevel(log_level)
+            return
+
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(JsonFormatter())
+    handler.setLevel(log_level)
+    setattr(handler, "_geolyse_stdout_handler", True)
+
+    flows_logger.addHandler(handler)
+    flows_logger.setLevel(log_level)
+    flows_logger.propagate = True
 
 
 def _fetch_sitemap_entries(
@@ -115,6 +282,386 @@ def _parse_lastmod(value: Any) -> datetime | None:
             return None
 
     return None
+
+
+def _process_discovered_pdf_links(
+    session: Session,
+    logger: Logger | LoggerAdapter[Any],
+    project_id: UUID,
+    source_pages_by_url: dict[str, URL],
+    pdf_links: list[DiscoveredPdfLink],
+    process_pdfs: bool,
+    max_pdf_documents: int | None,
+    max_pdfs_per_page: int | None,
+    verbose_pdf_logging: bool = False,
+) -> PdfProcessingSummary:
+    summary = PdfProcessingSummary(
+        discovered_pdf_count=len({pdf_link.pdf_url for pdf_link in pdf_links}),
+    )
+
+    if not process_pdfs:
+        summary.skipped_pdf_count = summary.discovered_pdf_count
+        return summary
+
+    logger.info(
+        "pdf_processing_started",
+        extra={
+            "project_id": str(project_id),
+            "discovered_pdf_count": summary.discovered_pdf_count,
+            "max_pdf_documents": max_pdf_documents,
+            "max_pdfs_per_page": max_pdfs_per_page,
+        },
+    )
+
+    pdf_service = PdfDocumentService()
+    processed_pdf_urls: set[str] = set()
+    processed_pdf_count_by_page_url: dict[str, int] = {}
+
+    for pdf_link in pdf_links:
+        if pdf_link.pdf_url in processed_pdf_urls:
+            summary.skipped_pdf_count += 1
+            continue
+
+        if max_pdf_documents is not None and summary.processed_pdf_count >= max_pdf_documents:
+            summary.skipped_pdf_count += 1
+            summary.skipped_due_to_limit_count += 1
+            _log_pdf_detail(
+                logger=logger,
+                verbose_pdf_logging=verbose_pdf_logging,
+                event_name="pdf_skipped_due_to_limit",
+                extra={
+                    "project_id": str(project_id),
+                    "source_page_url": pdf_link.source_page_url,
+                    "pdf_url": pdf_link.pdf_url,
+                    "anchor_text": pdf_link.anchor_text,
+                    "max_pdf_documents": max_pdf_documents,
+                    "max_pdfs_per_page": max_pdfs_per_page,
+                },
+            )
+            continue
+
+        processed_pdf_urls.add(pdf_link.pdf_url)
+
+        try:
+            source_page = source_pages_by_url.get(pdf_link.source_page_url)
+
+            if source_page is None:
+                source_page = URLRepository.find_by_project_and_url(
+                    session=session,
+                    project_id=project_id,
+                    url=pdf_link.source_page_url,
+                )
+
+            source_page_id = _source_page_id(source_page)
+
+            pdf_document = PdfDocumentRepository.upsert_discovered(
+                session=session,
+                project_id=project_id,
+                source_page_id=source_page_id,
+                source_page_url=pdf_link.source_page_url,
+                pdf_url=pdf_link.pdf_url,
+                anchor_text=pdf_link.anchor_text,
+            )
+            summary.upserted_pdf_count += 1
+
+            _log_pdf_detail(
+                logger=logger,
+                verbose_pdf_logging=verbose_pdf_logging,
+                event_name="pdf_link_discovered",
+                extra={
+                    "project_id": str(project_id),
+                    "source_page_url": pdf_link.source_page_url,
+                    "source_page_id": str(source_page_id) if source_page_id else None,
+                    "pdf_url": pdf_link.pdf_url,
+                    "anchor_text": pdf_link.anchor_text,
+                },
+            )
+            _log_pdf_detail(
+                logger=logger,
+                verbose_pdf_logging=verbose_pdf_logging,
+                event_name="pdf_upserted",
+                extra={
+                    "project_id": str(project_id),
+                    "pdf_document_id": str(pdf_document.id),
+                    "source_page_url": pdf_link.source_page_url,
+                    "source_page_id": str(source_page_id) if source_page_id else None,
+                    "pdf_url": pdf_link.pdf_url,
+                    "anchor_text": pdf_link.anchor_text,
+                },
+            )
+
+            if is_successfully_parsed_pdf_document(pdf_document):
+                summary.skipped_pdf_count += 1
+                summary.skipped_already_parsed_count += 1
+                _log_pdf_detail(
+                    logger=logger,
+                    verbose_pdf_logging=verbose_pdf_logging,
+                    event_name="pdf_skipped_already_parsed",
+                    extra={
+                        "project_id": str(project_id),
+                        "source_page_url": pdf_link.source_page_url,
+                        "source_page_id": str(source_page_id) if source_page_id else None,
+                        "pdf_url": pdf_link.pdf_url,
+                        "file_name": pdf_document.file_name,
+                        "anchor_text": pdf_link.anchor_text,
+                    },
+                )
+                continue
+
+            page_pdf_count = processed_pdf_count_by_page_url.get(pdf_link.source_page_url, 0)
+
+            if max_pdfs_per_page is not None and page_pdf_count >= max_pdfs_per_page:
+                summary.skipped_pdf_count += 1
+                summary.skipped_due_to_limit_count += 1
+                _log_pdf_detail(
+                    logger=logger,
+                    verbose_pdf_logging=verbose_pdf_logging,
+                    event_name="pdf_skipped_due_to_limit",
+                    extra={
+                        "project_id": str(project_id),
+                        "source_page_url": pdf_link.source_page_url,
+                        "source_page_id": str(source_page_id) if source_page_id else None,
+                        "pdf_url": pdf_link.pdf_url,
+                        "file_name": pdf_document.file_name,
+                        "anchor_text": pdf_link.anchor_text,
+                        "max_pdf_documents": max_pdf_documents,
+                        "max_pdfs_per_page": max_pdfs_per_page,
+                    },
+                )
+                continue
+
+            processed_pdf_count_by_page_url[pdf_link.source_page_url] = page_pdf_count + 1
+            summary.processed_pdf_count += 1
+            _log_pdf_detail(
+                logger=logger,
+                verbose_pdf_logging=verbose_pdf_logging,
+                event_name="pdf_fetch_started",
+                extra={
+                    "project_id": str(project_id),
+                    "source_page_url": pdf_link.source_page_url,
+                    "source_page_id": str(source_page_id) if source_page_id else None,
+                    "pdf_url": pdf_link.pdf_url,
+                    "file_name": pdf_document.file_name,
+                    "anchor_text": pdf_link.anchor_text,
+                },
+            )
+
+            fetch_result = pdf_service.fetch_and_parse(pdf_link.pdf_url)
+
+            if isinstance(fetch_result, ParsedPdfDocument):
+                PdfDocumentRepository.store_success(
+                    pdf_document=pdf_document,
+                    file_name=fetch_result.file_name,
+                    status_code=fetch_result.status_code,
+                    content_type=fetch_result.content_type,
+                    content_length=fetch_result.content_length,
+                    content_hash=fetch_result.content_hash,
+                    title=fetch_result.title,
+                    extracted_text=fetch_result.extracted_text,
+                    first_500_words=fetch_result.first_500_words,
+                    fetched_at=fetch_result.fetched_at,
+                )
+                summary.parsed_pdf_count += 1
+                _log_pdf_detail(
+                    logger=logger,
+                    verbose_pdf_logging=verbose_pdf_logging,
+                    event_name="pdf_parsed_successfully",
+                    extra={
+                        "project_id": str(project_id),
+                        "source_page_url": pdf_link.source_page_url,
+                        "source_page_id": str(source_page_id) if source_page_id else None,
+                        "pdf_url": fetch_result.pdf_url,
+                        "file_name": fetch_result.file_name,
+                        "content_hash": fetch_result.content_hash,
+                        "content_length": fetch_result.content_length,
+                        "text_length": len(fetch_result.extracted_text),
+                    },
+                )
+                continue
+
+            _store_failed_pdf_fetch(
+                logger=logger,
+                pdf_document=pdf_document,
+                fetch_result=fetch_result,
+                project_id=project_id,
+                source_page_url=pdf_link.source_page_url,
+                source_page_id=source_page_id,
+                anchor_text=pdf_link.anchor_text,
+            )
+            summary.failed_pdf_count += 1
+        except Exception as exc:
+            summary.failed_pdf_count += 1
+            logger.warning(
+                "pdf_processing_failed",
+                extra={
+                    "project_id": str(project_id),
+                    "source_page_url": pdf_link.source_page_url,
+                    "pdf_url": pdf_link.pdf_url,
+                    "anchor_text": pdf_link.anchor_text,
+                    "error_type": type(exc).__name__,
+                    "error_message": str(exc),
+                },
+            )
+
+    return summary
+
+
+def _store_failed_pdf_fetch(
+    logger: Logger | LoggerAdapter[Any],
+    pdf_document: PdfDocument,
+    fetch_result: FailedPdfFetch,
+    project_id: UUID,
+    source_page_url: str,
+    source_page_id: UUID | None,
+    anchor_text: str | None,
+) -> None:
+    PdfDocumentRepository.store_failure(
+        pdf_document=pdf_document,
+        status_code=fetch_result.status_code,
+        content_type=fetch_result.content_type,
+        content_length=fetch_result.content_length,
+        file_name=fetch_result.file_name,
+        error=fetch_result.error,
+        fetched_at=fetch_result.fetched_at,
+    )
+
+    error_type = (
+        "PdfTooLarge"
+        if "exceeds size limit" in fetch_result.error
+        else "PdfFetchFailed"
+    )
+    logger.warning(
+        "pdf_processing_failed",
+        extra={
+            "project_id": str(project_id),
+            "source_page_url": source_page_url,
+            "source_page_id": str(source_page_id) if source_page_id else None,
+            "pdf_url": fetch_result.pdf_url,
+            "file_name": fetch_result.file_name,
+            "anchor_text": anchor_text,
+            "status_code": fetch_result.status_code,
+            "content_type": fetch_result.content_type,
+            "content_length": fetch_result.content_length,
+            "error_type": error_type,
+            "error_message": fetch_result.error,
+        },
+    )
+
+
+def _log_pdf_detail(
+    logger: Logger | LoggerAdapter[Any],
+    verbose_pdf_logging: bool,
+    event_name: str,
+    extra: dict[str, Any],
+) -> None:
+    if verbose_pdf_logging:
+        logger.info(event_name, extra=extra)
+        return
+
+    logger.debug(event_name, extra=extra)
+
+
+def _log_page_pdf_links_found(
+    logger: Logger | LoggerAdapter[Any],
+    project_id: UUID,
+    source_pages_by_url: dict[str, URL],
+    h1_by_page_url: dict[str, str | None],
+    pdf_links_by_page_url: dict[str, list[DiscoveredPdfLink]],
+) -> None:
+    grouped_pdf_links: dict[str, list[DiscoveredPdfLink]] = defaultdict(list)
+
+    for page_url, pdf_links in pdf_links_by_page_url.items():
+        grouped_pdf_links[page_url].extend(pdf_links)
+
+    for source_page_url, pdf_links in grouped_pdf_links.items():
+        if not pdf_links:
+            continue
+
+        source_page = source_pages_by_url.get(source_page_url)
+        source_page_id = _source_page_id(source_page)
+
+        logger.info(
+            "page_pdf_links_found",
+            extra={
+                "project_id": str(project_id),
+                "source_page_url": source_page_url,
+                "source_page_id": str(source_page_id) if source_page_id else None,
+                "h1": h1_by_page_url.get(source_page_url),
+                "pdf_count": len(pdf_links),
+                "pdfs": [
+                    {
+                        "pdf_url": pdf_link.pdf_url,
+                        "file_name": derive_pdf_file_name(
+                            pdf_url=pdf_link.pdf_url,
+                            content_disposition=None,
+                        ),
+                        "anchor_text": pdf_link.anchor_text,
+                    }
+                    for pdf_link in pdf_links[:PDF_LOG_PREVIEW_LIMIT]
+                ],
+            },
+        )
+
+
+def _log_pdf_processing_summary(
+    logger: Logger | LoggerAdapter[Any],
+    project_id: UUID,
+    summary: PdfProcessingSummary,
+    max_pdf_documents: int | None,
+    max_pdfs_per_page: int | None,
+) -> None:
+    logger.info(
+        "pdf_processing_summary",
+        extra={
+            "project_id": str(project_id),
+            "discovered_pdf_count": summary.discovered_pdf_count,
+            "upserted_pdf_count": summary.upserted_pdf_count,
+            "processed_pdf_count": summary.processed_pdf_count,
+            "parsed_pdf_count": summary.parsed_pdf_count,
+            "failed_pdf_count": summary.failed_pdf_count,
+            "skipped_pdf_count": summary.skipped_pdf_count,
+            "skipped_already_parsed_count": summary.skipped_already_parsed_count,
+            "skipped_due_to_limit_count": summary.skipped_due_to_limit_count,
+            "max_pdf_documents": max_pdf_documents,
+            "max_pdfs_per_page": max_pdfs_per_page,
+        },
+    )
+
+
+def _log_sitemap_flow_completed(
+    logger: Logger | LoggerAdapter[Any],
+    project_id: UUID,
+    processed_html_page_count: int,
+    summary: PdfProcessingSummary,
+) -> None:
+    logger.info(
+        "sitemap_flow_completed",
+        extra={
+            "project_id": str(project_id),
+            "processed_html_page_count": processed_html_page_count,
+            "discovered_pdf_count": summary.discovered_pdf_count,
+            "parsed_pdf_count": summary.parsed_pdf_count,
+            "failed_pdf_count": summary.failed_pdf_count,
+        },
+    )
+
+
+def _source_page_id(
+    source_page: URL | None,
+) -> UUID | None:
+    if source_page is None:
+        return None
+
+    return source_page.id
+
+
+def _allowed_netloc(
+    seed_url: str,
+    project_domain: str,
+) -> str:
+    seed_netloc = urlparse(seed_url).netloc
+
+    return seed_netloc or project_domain
 
 
 if __name__ == "__main__":

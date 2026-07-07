@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import cast
 from urllib.parse import urldefrag, urlparse, urlunparse
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
@@ -182,6 +182,7 @@ class URLRepository(BaseRepository[URL]):
 
         if existing_url is None:
             new_url = URL(
+                id=uuid4(),
                 project_id=project_id,
                 url=normalized_url,
                 lastmod=lastmod,

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from packages.core.db.models.Base import BaseModel
 
 if TYPE_CHECKING:
+    from packages.core.db.models.PdfDocument import PdfDocument
     from packages.core.db.models.Project import Project
 
 
@@ -97,4 +98,9 @@ class URL(BaseModel):
     project: Mapped[Project] = relationship(
         "Project",
         back_populates="urls",
+    )
+
+    pdf_documents: Mapped[list[PdfDocument]] = relationship(
+        "PdfDocument",
+        back_populates="source_page",
     )
