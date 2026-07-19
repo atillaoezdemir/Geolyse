@@ -106,7 +106,30 @@ def sitemap_flow(
             page_urls: list[str] = []
             source_pages_by_url: dict[str, URL] = {}
 
-            for entry in sitemap_entries:
+            filtered_sitemap_entries = _filter_sitemap_entries(
+                sitemap_entries=sitemap_entries,
+                include_prefixes=project.include_url_prefixes or [],
+                exclude_prefixes=project.exclude_url_prefixes or [],
+            )
+
+            if len(filtered_sitemap_entries) != len(sitemap_entries):
+                logger.info(
+                    "Filtered sitemap URLs from %d to %d entries",
+                    len(sitemap_entries),
+                    len(filtered_sitemap_entries),
+                )
+
+            limited_sitemap_entries = filtered_sitemap_entries[:max_discovered_urls]
+
+            if len(filtered_sitemap_entries) > len(limited_sitemap_entries):
+                logger.info(
+                    "Limiting sitemap URLs from %d to %d entries",
+                    len(filtered_sitemap_entries),
+                    len(limited_sitemap_entries),
+                )
+
+                url_obj = URLRepository.upsert(
+            for entry in limited_sitemap_entries:
                 url_obj = URLRepository.upsert(
                     session=session,
                     project_id=resolved_project_id,
@@ -152,11 +175,11 @@ def sitemap_flow(
                 max_pdfs_per_page=max_pdfs_per_page,
             )
 
-            logger.info("Upserted %d sitemap URLs", len(sitemap_entries))
+            logger.info("Upserted %d sitemap URLs", len(limited_sitemap_entries))
             _log_sitemap_flow_completed(
                 logger=logger,
                 project_id=resolved_project_id,
-                processed_html_page_count=len(sitemap_entries),
+                processed_html_page_count=len(limited_sitemap_entries),
                 summary=summary,
             )
             return
@@ -282,6 +305,59 @@ def _parse_lastmod(value: Any) -> datetime | None:
             return None
 
     return None
+
+
+def _filter_sitemap_entries(
+    sitemap_entries: list[dict[str, Any]],
+    include_prefixes: list[str],
+    exclude_prefixes: list[str],
+) -> list[dict[str, Any]]:
+    normalized_include_prefixes = _normalize_prefixes(include_prefixes)
+    normalized_exclude_prefixes = _normalize_prefixes(exclude_prefixes)
+
+    filtered_entries: list[dict[str, Any]] = []
+
+    for entry in sitemap_entries:
+        url = str(entry.get("url", "")).strip()
+
+        if not url:
+            continue
+
+        path = _normalize_url_path(url)
+
+        if normalized_include_prefixes and not any(
+            path.startswith(prefix) for prefix in normalized_include_prefixes
+        ):
+            continue
+
+        if any(path.startswith(prefix) for prefix in normalized_exclude_prefixes):
+            continue
+
+        filtered_entries.append(entry)
+
+    return filtered_entries
+
+
+def _normalize_prefixes(prefixes: list[str]) -> list[str]:
+    normalized_prefixes: list[str] = []
+
+    for prefix in prefixes:
+        cleaned_prefix = prefix.strip()
+
+        if not cleaned_prefix:
+            continue
+
+        if not cleaned_prefix.startswith("/"):
+            cleaned_prefix = f"/{cleaned_prefix}"
+
+        normalized_prefixes.append(cleaned_prefix.rstrip("/") or "/")
+
+    return normalized_prefixes
+
+
+def _normalize_url_path(url: str) -> str:
+    path = urlparse(url).path.strip() or "/"
+    return path.rstrip("/") or "/"
 
 
 def _process_discovered_pdf_links(

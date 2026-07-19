@@ -55,6 +55,8 @@ class URLRepository(BaseRepository[URL]):
         project_id: UUID,
         url: str,
     ) -> URL | None:
+        session.flush()
+
         normalized_url = _normalize_url_for_storage(url)
 
         stmt: Select[tuple[URL]] = (
@@ -190,6 +192,7 @@ class URLRepository(BaseRepository[URL]):
             )
 
             session.add(new_url)
+            session.flush()
 
             return new_url
 

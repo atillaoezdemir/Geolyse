@@ -124,6 +124,8 @@ class ProjectRepository(BaseRepository[Project]):
         website_url: str | None = None,
         keywords: list[str] | None = None,
         data_sources: list[dict[str, Any]] | None = None,
+        include_url_prefixes: list[str] | None = None,
+        exclude_url_prefixes: list[str] | None = None,
         scan_interval_minutes: int | None = None,
     ) -> Project:
         project = Project(
@@ -135,6 +137,8 @@ class ProjectRepository(BaseRepository[Project]):
             website_url=website_url or base_url,
             keywords=keywords or [],
             data_sources=data_sources or [],
+            include_url_prefixes=include_url_prefixes or [],
+            exclude_url_prefixes=exclude_url_prefixes or [],
             scan_interval_minutes=scan_interval_minutes,
             status=ProjectStatus.ACTIVE,
         )
@@ -153,6 +157,8 @@ class ProjectRepository(BaseRepository[Project]):
         website_url: str | None = None,
         keywords: list[str] | None = None,
         data_sources: list[dict[str, Any]] | None = None,
+        include_url_prefixes: list[str] | None = None,
+        exclude_url_prefixes: list[str] | None = None,
         scan_interval_minutes: int | None = None,
     ) -> Project:
         project = ProjectRepository.find_by_domain(
@@ -172,6 +178,8 @@ class ProjectRepository(BaseRepository[Project]):
             website_url=website_url,
             keywords=keywords,
             data_sources=data_sources,
+            include_url_prefixes=include_url_prefixes,
+            exclude_url_prefixes=exclude_url_prefixes,
             scan_interval_minutes=scan_interval_minutes,
         )
 
@@ -187,3 +195,23 @@ class ProjectRepository(BaseRepository[Project]):
             sitemap_url="",
             website_url="https://www.thws.de",
         )
+
+    @staticmethod
+    def update_url_prefix_filters(
+        session: Session,
+        project_id: UUID,
+        include_url_prefixes: list[str],
+        exclude_url_prefixes: list[str],
+    ) -> Project | None:
+        project = ProjectRepository.find_by_id(
+            session=session,
+            entity_id=project_id,
+        )
+
+        if project is None:
+            return None
+
+        project.include_url_prefixes = include_url_prefixes
+        project.exclude_url_prefixes = exclude_url_prefixes
+
+        return project

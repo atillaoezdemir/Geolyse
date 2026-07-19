@@ -12,6 +12,10 @@ services:
       PREFECT_API_URL: http://prefect:4200/api
       PYTHONPATH: /app/services/pipeline/src:/app
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash}
+      GEMINI_TIMEOUT_SECONDS: ${GEMINI_TIMEOUT_SECONDS:-90}
+      GEMINI_RETRY_COUNT: ${GEMINI_RETRY_COUNT:-3}
 
   db:
     image: postgres:16

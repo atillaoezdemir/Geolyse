@@ -79,6 +79,18 @@ class Project(BaseModel):
         default=list,
     )
 
+    include_url_prefixes: Mapped[list[str]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+    )
+
+    exclude_url_prefixes: Mapped[list[str]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+    )
+
     scan_interval_minutes: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
