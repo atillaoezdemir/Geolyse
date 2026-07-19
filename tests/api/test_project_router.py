@@ -2,7 +2,11 @@ from typing import List
 
 from fastapi.testclient import TestClient
 
-from services.api.src.project.schemas import ProjectResponseDto, ProjectStatus
+from services.api.src.project.schemas import (
+    ProjectResponseDto,
+    ProjectStatus,
+    ProjectUrlFiltersUpdateDto,
+)
 
 
 class TestProjectRouter:
@@ -29,6 +33,8 @@ class TestProjectRouter:
                 sitemap_url="https://example1.com/sitemap.xml",
                 keywords=["keyword1"],
                 data_sources=[{"type": "sitemap"}],
+                include_url_prefixes=["/studium"],
+                exclude_url_prefixes=["/news"],
                 scan_interval_minutes=60,
                 last_scan_at=None,
                 status=ProjectStatus.ACTIVE,
@@ -42,6 +48,8 @@ class TestProjectRouter:
                 sitemap_url="",
                 keywords=["keyword2"],
                 data_sources=[{"type": "api"}],
+                include_url_prefixes=[],
+                exclude_url_prefixes=["/events"],
                 scan_interval_minutes=30,
                 last_scan_at=None,
                 status=ProjectStatus.INACTIVE,
@@ -64,9 +72,11 @@ class TestProjectRouter:
         assert data[0]["id"] == "1"
         assert data[0]["name"] == "Test Project 1"
         assert data[0]["domain"] == "example1.com"
+        assert data[0]["include_url_prefixes"] == ["/studium"]
         assert data[1]["id"] == "2"
         assert data[1]["name"] == "Test Project 2"
         assert data[1]["status"] == "inactive"
+        assert data[1]["exclude_url_prefixes"] == ["/events"]
         mock_get_all_projects.assert_called_once()
 
     def test_get_projects_empty(
@@ -110,6 +120,8 @@ class TestProjectRouter:
             sitemap_url="https://example.com/sitemap.xml",
             keywords=["test"],
             data_sources=[{"type": "sitemap"}],
+            include_url_prefixes=["/international"],
+            exclude_url_prefixes=["/search"],
             scan_interval_minutes=60,
             last_scan_at=None,
             status=ProjectStatus.ACTIVE,
@@ -130,6 +142,8 @@ class TestProjectRouter:
         assert data["id"] == "12345678-1234-5678-1234-567812345678"
         assert data["name"] == "Test Project"
         assert data["domain"] == "example.com"
+        assert data["include_url_prefixes"] == ["/international"]
+        assert data["exclude_url_prefixes"] == ["/search"]
         mock_get_project_by_id.assert_called_once_with("12345678-1234-5678-1234-567812345678")
 
     def test_get_project_by_id_not_found(
@@ -154,3 +168,70 @@ class TestProjectRouter:
         data: dict = response.json()
         assert data["detail"] == "Project not found"
         mock_get_project_by_id.assert_called_once_with("99999999-9999-9999-9999-999999999999")
+
+    def test_put_project_url_filters_success(
+        self,
+        client: TestClient,
+        mocker,
+    ) -> None:
+        mock_project = ProjectResponseDto(
+            id="12345678-1234-5678-1234-567812345678",
+            name="Test Project",
+            domain="example.com",
+            base_url="https://example.com",
+            website_url="https://example.com",
+            sitemap_url="https://example.com/sitemap.xml",
+            keywords=["test"],
+            data_sources=[{"type": "sitemap"}],
+            include_url_prefixes=["/studium", "/international"],
+            exclude_url_prefixes=["/news", "/events"],
+            scan_interval_minutes=60,
+            last_scan_at=None,
+            status=ProjectStatus.ACTIVE,
+        )
+        mock_update = mocker.patch(
+            "services.api.src.project.router.update_project_url_filters",
+            return_value=mock_project,
+        )
+
+        response = client.put(
+            "/projects/12345678-1234-5678-1234-567812345678/url-filters",
+            json={
+                "include_url_prefixes": ["/studium", "/international"],
+                "exclude_url_prefixes": ["/news", "/events"],
+            },
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["include_url_prefixes"] == ["/studium", "/international"]
+        assert data["exclude_url_prefixes"] == ["/news", "/events"]
+        mock_update.assert_called_once_with(
+            "12345678-1234-5678-1234-567812345678",
+            ProjectUrlFiltersUpdateDto(
+                include_url_prefixes=["/studium", "/international"],
+                exclude_url_prefixes=["/news", "/events"],
+            ),
+        )
+
+    def test_put_project_url_filters_not_found(
+        self,
+        client: TestClient,
+        mocker,
+    ) -> None:
+        mock_update = mocker.patch(
+            "services.api.src.project.router.update_project_url_filters",
+            return_value=None,
+        )
+
+        response = client.put(
+            "/projects/99999999-9999-9999-9999-999999999999/url-filters",
+            json={
+                "include_url_prefixes": ["/studium"],
+                "exclude_url_prefixes": ["/news"],
+            },
+        )
+
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Project not found"
+        mock_update.assert_called_once()

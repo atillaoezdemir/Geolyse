@@ -1,0 +1,28 @@
+{
+  "status": "completed",
+  "started_at": "2026-06-23T09:00:00Z",
+  "finished_at": "2026-06-23T09:02:00Z",
+  "project_id": null,
+  "pages": [
+    {
+      "url": "https://example.com/page-1",
+      "status_code": 200,
+      "content_type": "text/html",
+      "snapshot": {
+        "h1": "Example headline",
+        "text_content": "Example headline Full page text content for the first page.",
+        "first_500_words": "Example headline Full page text content for the first page."
+      }
+    },
+    {
+      "url": "https://example.com/page-2",
+      "status_code": 200,
+      "content_type": "text/html",
+      "snapshot": {
+        "h1": "Second headline",
+        "text_content": "Second headline Full page text content for the second page.",
+        "first_500_words": "Second headline Full page text content for the second page."
+      }
+    }
+  ]
+}

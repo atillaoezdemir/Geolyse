@@ -6,11 +6,30 @@
 
 from __future__ import annotations
 
+from packages.core.db.models.CrawlRun import CrawlRun, CrawlRunStatus
+from packages.core.db.models.LLMCriterion import LLMCriterion
+from packages.core.db.models.LLMCustomerInput import LLMCustomerInput
+from packages.core.db.models.LLMDerivedVariable import LLMDerivedVariable
+from packages.core.db.models.LLMStepResult import LLMStepResult
+from packages.core.db.models.LLMStepRun import LLMStepRun, LLMStepRunMode, LLMStepRunStatus
+from packages.core.db.models.Page import Page
+from packages.core.db.models.PageSnapshot import PageSnapshot
 from packages.core.db.models.PdfDocument import PdfDocument
 from packages.core.db.models.Project import Project, ProjectStatus
 from packages.core.db.models.URL import URL, URLStatus
 
 __all__ = [
+    "CrawlRun",
+    "CrawlRunStatus",
+    "LLMCriterion",
+    "LLMCustomerInput",
+    "LLMDerivedVariable",
+    "LLMStepResult",
+    "LLMStepRun",
+    "LLMStepRunMode",
+    "LLMStepRunStatus",
+    "Page",
+    "PageSnapshot",
     "PdfDocument",
     "Project",
     "ProjectStatus",
