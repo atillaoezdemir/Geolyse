@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import enum
+from collections.abc import Mapping
+
+
+class PipelineRunStatus(str, enum.Enum):
+    QUEUED = "QUEUED"
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
+class InvalidPipelineRunTransitionError(ValueError):
+    def __init__(self, current_status: PipelineRunStatus, new_status: PipelineRunStatus) -> None:
+        super().__init__(
+            f"Invalid pipeline run status transition: {current_status.value} -> "
+            f"{new_status.value}"
+        )
+        self.current_status = current_status
+        self.new_status = new_status
+
+
+TERMINAL_PIPELINE_RUN_STATUSES = frozenset(
+    {
+        PipelineRunStatus.SUCCEEDED,
+        PipelineRunStatus.FAILED,
+        PipelineRunStatus.CANCELLED,
+    }
+)
+
+ALLOWED_PIPELINE_RUN_TRANSITIONS: Mapping[PipelineRunStatus, frozenset[PipelineRunStatus]] = {
+    PipelineRunStatus.QUEUED: frozenset(
+        {
+            PipelineRunStatus.RUNNING,
+            PipelineRunStatus.FAILED,
+            PipelineRunStatus.CANCELLED,
+        }
+    ),
+    PipelineRunStatus.RUNNING: frozenset(
+        {
+            PipelineRunStatus.SUCCEEDED,
+            PipelineRunStatus.FAILED,
+            PipelineRunStatus.CANCELLED,
+        }
+    ),
+    PipelineRunStatus.SUCCEEDED: frozenset(),
+    PipelineRunStatus.FAILED: frozenset(),
+    PipelineRunStatus.CANCELLED: frozenset(),
+}
+
+MAX_PIPELINE_RUN_ERROR_TYPE_LENGTH = 100
+MAX_PIPELINE_RUN_ERROR_MESSAGE_LENGTH = 500
+
+
+def validate_pipeline_run_transition(
+    current_status: PipelineRunStatus,
+    new_status: PipelineRunStatus,
+) -> None:
+    if new_status in ALLOWED_PIPELINE_RUN_TRANSITIONS[current_status]:
+        return
+
+    raise InvalidPipelineRunTransitionError(
+        current_status=current_status,
+        new_status=new_status,
+    )
+
+
+def is_terminal_pipeline_run_status(status: PipelineRunStatus) -> bool:
+    return status in TERMINAL_PIPELINE_RUN_STATUSES
+
+
+def sanitize_pipeline_error_type(error_type: str | None) -> str | None:
+    if error_type is None:
+        return None
+
+    sanitized = error_type.strip()[:MAX_PIPELINE_RUN_ERROR_TYPE_LENGTH]
+    return sanitized or None
+
+
+def sanitize_pipeline_error_message(error_message: str | None) -> str | None:
+    if error_message is None:
+        return None
+
+    sanitized = " ".join(error_message.split())
+    return sanitized[:MAX_PIPELINE_RUN_ERROR_MESSAGE_LENGTH] or None
+
+
+def sanitized_pipeline_exception_type(exc: BaseException) -> str:
+    return sanitize_pipeline_error_type(type(exc).__name__) or "Exception"
+
+
+def sanitized_pipeline_exception_message(exc: BaseException) -> str:
+    return sanitize_pipeline_error_message(str(exc)) or "Pipeline execution failed"

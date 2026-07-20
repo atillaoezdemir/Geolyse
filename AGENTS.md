@@ -90,6 +90,17 @@ npm run lint
 - Network-facing tasks should have clear limits and retries where appropriate.
 - Do not hide broad exceptions unless the fallback is intentional and logged or documented.
 
+## Pipeline Execution Tracking
+
+- Treat `packages/core/pipeline_runs.py` as the single source of truth for pipeline-run statuses,
+  allowed transitions, terminal states, and sanitized failure summaries.
+- Do not duplicate pipeline-run transition validation in routers, API services, repositories, or
+  Prefect flows. Use the shared state-machine helpers and `PipelineRunRepository`.
+- New API-triggered pipelines must create a persistent `pipeline_runs` row before triggering
+  Prefect, pass `pipeline_run_id` into the flow, and store the returned Prefect flow-run ID.
+- Terminal pipeline-run states must remain terminal. Add a new state only when the existing
+  lifecycle cannot represent a real production condition.
+
 See `docs/PYTHON_PIPELINE_PRACTICES.md` for more detail.
 
 ## Database And Migrations

@@ -48,6 +48,49 @@ Tasks should:
 - Make retries explicit for flaky external systems.
 - Avoid hidden global state.
 
+## API-Triggered Pipeline Runs
+
+API-triggered Prefect pipelines must use the persistent pipeline-run state machine as the
+canonical execution ledger.
+
+Use this trigger path:
+
+```text
+FastAPI router -> API service -> PipelineRunRepository.create_queued
+-> Prefect run_deployment(..., timeout=0) -> store prefect_flow_run_id
+```
+
+Public contracts:
+
+- `POST /pipelines/{pipeline_name}/runs` creates a queued run, triggers Prefect, stores the
+  Prefect flow-run ID, and returns `202 Accepted` without waiting for execution to finish.
+- `GET /pipeline-runs/{run_id}` returns the current persisted execution state and sanitized
+  failure summary.
+
+Current default pipeline:
+
+- Supported pipeline name: `geolyse-pipeline-flow`
+- Default Prefect deployment name: `geolyse-pipeline-flow/geolyse-pipeline-flow`
+- Deployment override environment variable: `GEOLYSE_PIPELINE_DEPLOYMENT_NAME`
+
+State-machine rules:
+
+- Use `packages/core/pipeline_runs.py` for `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, and
+  `CANCELLED` transitions. Do not reimplement these rules elsewhere.
+- Normal lifecycle is `QUEUED -> RUNNING -> SUCCEEDED`.
+- Failed lifecycle is `QUEUED -> FAILED` when Prefect cannot be triggered, or
+  `QUEUED -> RUNNING -> FAILED` when the flow fails after starting.
+- Terminal states must not transition to another state.
+
+Failure handling:
+
+- If Prefect triggering fails, log through existing logging utilities, mark the internal run
+  `FAILED`, persist only sanitized error type/message, and return an API error.
+- At the top-level Prefect flow boundary, catch unexpected exceptions only to log and synchronize
+  `pipeline_runs`; then re-raise so Prefect records the flow as failed.
+- Do not add broad `try/except` blocks around individual tasks unless they add recovery,
+  contextual logging, cleanup, or state synchronization.
+
 ## Database Writes
 
 Use repositories for persistence and pass sessions from the caller:
@@ -70,6 +113,8 @@ Guidelines:
 - Normalize URLs before comparing or storing them.
 - Prefer project-scoped unique constraints for crawl data.
 - Do not let a flow directly construct SQL queries when a repository method belongs there.
+- For pipeline execution tracking, repositories own focused persistence operations while
+  `get_session()` remains the transaction boundary.
 
 ## External Calls
 
@@ -139,6 +184,8 @@ Recommended coverage by change type:
 - URL normalization: pure unit tests with representative URL variants.
 - Flow/task change: mock network clients and assert repository/task interactions.
 - Migration change: run Alembic upgrade against Docker PostgreSQL when available.
+- Pipeline trigger change: mock Prefect deployment calls and assert state transitions without a
+  live Prefect server.
 
 Avoid normal test dependence on:
 
