@@ -128,7 +128,6 @@ def sitemap_flow(
                     len(limited_sitemap_entries),
                 )
 
-                url_obj = URLRepository.upsert(
             for entry in limited_sitemap_entries:
                 url_obj = URLRepository.upsert(
                     session=session,

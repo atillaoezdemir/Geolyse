@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from typing import cast
 from uuid import UUID
 from uuid import uuid4
 
@@ -15,6 +16,10 @@ from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from packages.core.db.repositories.URLRepository import URLRepository
 from services.api.src.llm.context_resolver import LLMContextResolver
 from services.api.src.llm.provider import GeminiAPIProvider, GeminiPlaceholderProvider
+from services.api.src.llm.schemas import (
+    LLMStepBatchExecutionResponseDto,
+    LLMStepExecutionResponseDto,
+)
 from services.api.src.llm.services import (
     execute_step,
     get_page_previews,
@@ -272,6 +277,7 @@ class TestLLMServices:
         )
 
         assert response is not None
+        response = cast(LLMStepExecutionResponseDto, response)
         assert response.status == LLMStepRunStatus.NOT_CONFIGURED
         assert response.context_pages == []
         assert response.result_score is None
@@ -396,6 +402,7 @@ class TestLLMServices:
         )
 
         assert response is not None
+        response = cast(LLMStepExecutionResponseDto, response)
         assert response.status == LLMStepRunStatus.COMPLETED
         assert [page.dict() for page in response.context_pages] == [
             {
@@ -555,6 +562,7 @@ class TestLLMServices:
         )
 
         assert response is not None
+        response = cast(LLMStepBatchExecutionResponseDto, response)
         assert response.mode == LLMStepRunMode.PER_PAGE
         assert response.total_pages == 2
         assert response.completed_pages == 2

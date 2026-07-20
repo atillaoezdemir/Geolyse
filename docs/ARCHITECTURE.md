@@ -55,6 +55,7 @@ Current project API:
 - `services/api/src/project/router.py`: FastAPI route declarations
 - `services/api/src/project/services.py`: use-case functions and DB sessions
 - `services/api/src/project/schemas.py`: Pydantic v1 response DTOs
+- `services/api/src/pipelines/`: API-triggered Prefect pipeline runs and status retrieval
 
 Best practice:
 
@@ -63,6 +64,8 @@ Best practice:
 - Keep SQL and persistence details in repositories.
 - Keep DTOs aligned with SQLAlchemy models. When adding/removing model fields, update schemas,
   tests, and migrations together.
+- Pipeline trigger endpoints follow `POST /pipelines/{pipeline_name}/runs`; status lookups follow
+  `GET /pipeline-runs/{run_id}`.
 
 ## Data Layer
 
@@ -78,6 +81,11 @@ Important model conventions:
 Repositories receive a SQLAlchemy `Session` from callers. They should expose narrow operations
 such as `find_by_id`, `find_pending_url_ids`, or `upsert` instead of leaking query code into
 API and flow modules.
+
+`pipeline_runs` is the durable execution ledger for API-triggered Prefect pipelines. Status
+values, terminal states, transition validation, and sanitized failure helpers live in
+`packages/core/pipeline_runs.py`; API services, repositories, and Prefect flows must share that
+domain component instead of duplicating state-machine rules.
 
 `infra/db/session.py` provides `get_session()`, which commits on normal exit, rolls back on
 exceptions, and closes the session. Be careful not to double-commit accidentally inside nested
@@ -105,6 +113,10 @@ Crawler services:
 
 Pipeline code should be restart-friendly. Prefer storing progress in the DB, keeping tasks small,
 and making repeated runs converge instead of duplicating data.
+
+API-triggered flows receive `pipeline_run_id` and synchronize their lifecycle through
+`PipelineRunRepository`. Pipeline modules must not import API modules for this; shared execution
+tracking belongs in `packages/core`.
 
 ## Frontend
 

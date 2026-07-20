@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -15,6 +16,9 @@ from services.api.src.llm.schemas import (
     LLMStepHistoryItemDto,
     LLMStepPageResultDto,
 )
+
+LLM_TEST_STARTED_AT = datetime(2026, 6, 23, 10, 0, tzinfo=timezone.utc)
+LLM_TEST_FINISHED_AT = datetime(2026, 6, 23, 10, 0, 1, tzinfo=timezone.utc)
 
 
 class TestLLMRouter:
@@ -137,8 +141,8 @@ class TestLLMRouter:
             result_summary="Gemini provider is not configured yet.",
             result_structured_output=None,
             result_payload={"status": "not_configured"},
-            started_at="2026-06-23T10:00:00Z",
-            finished_at="2026-06-23T10:00:01Z",
+            started_at=LLM_TEST_STARTED_AT,
+            finished_at=LLM_TEST_FINISHED_AT,
         )
         mock_service = mocker.patch(
             "services.api.src.llm.router.execute_step",
@@ -186,8 +190,8 @@ class TestLLMRouter:
                 result_summary="Gemini provider is not configured yet.",
                 result_structured_output=None,
                 result_payload={"status": "not_configured"},
-                started_at="2026-06-23T10:00:00Z",
-                finished_at="2026-06-23T10:00:01Z",
+                started_at=LLM_TEST_STARTED_AT,
+                finished_at=LLM_TEST_FINISHED_AT,
             )
         ]
         mock_service = mocker.patch(
@@ -216,7 +220,7 @@ class TestLLMRouter:
             batch_run_id="32345678-1234-5678-1234-567812345678",
             project_id="12345678-1234-5678-1234-567812345678",
             criteria_code="coverage",
-            mode="per_page",
+            mode=LLMStepRunMode.PER_PAGE,
             provider="gemini",
             total_pages=1,
             completed_pages=1,
@@ -246,12 +250,12 @@ class TestLLMRouter:
                     result_summary="Good coverage.",
                     result_structured_output={"score": 0.8},
                     result_payload={"status": "completed"},
-                    started_at="2026-06-23T10:00:00Z",
-                    finished_at="2026-06-23T10:00:01Z",
+                    started_at=LLM_TEST_STARTED_AT,
+                    finished_at=LLM_TEST_FINISHED_AT,
                 )
             ],
-            started_at="2026-06-23T10:00:00Z",
-            finished_at="2026-06-23T10:00:01Z",
+            started_at=LLM_TEST_STARTED_AT,
+            finished_at=LLM_TEST_FINISHED_AT,
         )
         mock_service = mocker.patch(
             "services.api.src.llm.router.execute_step",

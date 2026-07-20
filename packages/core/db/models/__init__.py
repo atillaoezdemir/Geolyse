@@ -15,8 +15,10 @@ from packages.core.db.models.LLMStepRun import LLMStepRun, LLMStepRunMode, LLMSt
 from packages.core.db.models.Page import Page
 from packages.core.db.models.PageSnapshot import PageSnapshot
 from packages.core.db.models.PdfDocument import PdfDocument
+from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.Project import Project, ProjectStatus
 from packages.core.db.models.URL import URL, URLStatus
+from packages.core.pipeline_runs import PipelineRunStatus
 
 __all__ = [
     "CrawlRun",
@@ -31,6 +33,8 @@ __all__ = [
     "Page",
     "PageSnapshot",
     "PdfDocument",
+    "PipelineRun",
+    "PipelineRunStatus",
     "Project",
     "ProjectStatus",
     "URL",

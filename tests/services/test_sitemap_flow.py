@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "pipeline" / "src"))
@@ -43,12 +44,13 @@ class TestSitemapFlow:
             "flows.sitemap_flow._fetch_sitemap_entries",
             return_value=sitemap_entries,
         )
-        mocker.patch(
-            "flows.sitemap_flow.get_run_logger",
-            return_value=mocker.Mock(),
-        )
         mock_upsert = mocker.patch(
             "flows.sitemap_flow.URLRepository.upsert",
+            side_effect=lambda **kwargs: SimpleNamespace(url=kwargs["url"]),
+        )
+        mocker.patch(
+            "flows.sitemap_flow.UrlDiscoveryService.discover_pdf_links_for_pages",
+            return_value={},
         )
 
         sitemap_flow.fn(
@@ -92,12 +94,13 @@ class TestSitemapFlow:
             "flows.sitemap_flow._fetch_sitemap_entries",
             return_value=sitemap_entries,
         )
-        mocker.patch(
-            "flows.sitemap_flow.get_run_logger",
-            return_value=mocker.Mock(),
-        )
         mock_upsert = mocker.patch(
             "flows.sitemap_flow.URLRepository.upsert",
+            side_effect=lambda **kwargs: SimpleNamespace(url=kwargs["url"]),
+        )
+        mocker.patch(
+            "flows.sitemap_flow.UrlDiscoveryService.discover_pdf_links_for_pages",
+            return_value={},
         )
 
         sitemap_flow.fn(
