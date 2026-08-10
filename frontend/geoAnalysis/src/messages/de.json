@@ -1,0 +1,627 @@
+{
+  "common": {
+    "welcome": "Willkommen zurück",
+    "welcome_sub": "Hier ist, was heute mit Ihren Projekten passiert.",
+    "search": "Suche...",
+    "search_projects": "Projekte oder Domains suchen...",
+    "filters": "Filter",
+    "create_project": "Neues Projekt erstellen",
+    "view_all": "Alle anzeigen",
+    "last_scan": "Letzter Scan",
+    "status": "Status",
+    "active": "Aktiv",
+    "warning": "Warnung",
+    "critical": "Kritisch",
+    "all": "Alle",
+    "archived": "Archiviert",
+    "reset": "Zurücksetzen",
+    "sync": "Daten synchronisieren",
+    "actions": "Aktionen",
+    "mapping_insights": "Einblicke werden kartiert...",
+    "error_loading": "Fehler beim Laden der Visualisierung",
+    "layers": "Ebenen",
+    "drag_to_rotate": "Ziehen zum Drehen"
+  },
+  "sidebar": {
+    "dashboard": "Dashboard",
+    "projects": "THWS-Projektübersicht",
+    "create": "Neues Projekt",
+    "reports": "Berichtszentrum",
+    "alerts": "Hinweise",
+    "recommendations": "Berichtsanfrage",
+    "integrations": "Integrationen",
+    "billing": "Abrechnung",
+    "support": "Support",
+    "settings": "Einstellungen",
+    "light_mode": "Heller Modus",
+    "dark_mode": "Dunkler Modus",
+    "pro_plan": "Pro Plan",
+    "enterprise_plan": "Enterprise-Plan",
+    "project_active": "Projekt Aktiv",
+    "back_to_projects": "Zurück zu Projekten",
+    "search_placeholder": "Suchen...",
+    "sub_overview": "Übersicht",
+    "sub_geo_score": "Score-Details",
+    "sub_keywords": "Keywords",
+    "sub_ai_engines": "Modellansicht",
+    "sub_geo_insights": "Regionale Ansicht",
+    "sub_recommendations": "Berichtsanfrage",
+    "sub_settings": "Einstellungen",
+    "logout": "Abmelden",
+    "project_summary": "Einzelprojektansicht",
+    "full_mode_section": "Erweiterte Ansicht",
+    "full_mode_title": "Erweiterte Ansicht öffnen",
+    "full_mode_subtitle": "Vorhandene Frontend-Seiten anzeigen",
+    "thws_mode_title": "Zurück zum THWS-Modus",
+    "thws_mode_subtitle": "Zurück zur einfachen Einzelprojektansicht",
+    "site_fetch": "Site Fetch",
+    "ai_pipeline": "AI Pipeline"
+  },
+  "dashboard": {
+    "total_projects": "Gesamtprojekte",
+    "system_health": "Systemstatus",
+    "active_scans": "Aktive Scans",
+    "response_time": "Antwortzeit",
+    "performance_analysis": "Leistungsanalyse",
+    "last_12_months": "Letzte 12 Monate",
+    "visibility_change_title": "Sichtbarkeitsverlauf",
+    "visibility_change_subtitle": "Zeigt, wie stark die Sichtbarkeit in den letzten 12 Monaten gestiegen ist.",
+    "activities": "Letzte Aktivitäten",
+    "activity_project": "Ein neues Projekt wurde zum Workspace hinzugefügt.",
+    "activity_scan": "Ein geplanter Scan wurde erfolgreich abgeschlossen.",
+    "time_2h": "vor 2 Stunden",
+    "time_5h": "vor 5 Stunden"
+  },
+  "projects": {
+    "title": "Einzelprojektansicht",
+    "subtitle": "Dieser Bereich hält den Ablauf auf ein Projekt fokussiert.",
+    "avg_geo_score": "Durchschn. GEO-Score",
+    "total_analyzed": "Gesamt analysiert",
+    "critical_alerts": "Kritische Alarme",
+    "project_domain": "Projekt & Domain",
+    "geo_score": "Geo-Score",
+    "last_scan": "Letzter Scan",
+    "scans_count": "{count} Scans",
+    "vs_last_month": "im Vergleich zum Vormonat",
+    "platform_count": "Über alle Plattformen",
+    "requires_action": "Erfordert sofortiges Handeln"
+  },
+  "project_overview": {
+    "geo_visibility_trend": "GEO-Sichtbarkeitstrend",
+    "global_impact": "Globale Wirkungsverfolgung über 12 Monate",
+    "current": "Aktuell",
+    "previous": "Vorherig",
+    "top_issues": "Kritische Probleme",
+    "ai_recommended": "KI-Empfohlen",
+    "fix_automatically": "Automatisch beheben",
+    "pro_tip": "Profi-Tipp",
+    "read_full_report": "Vollständigen Bericht lesen",
+    "impact_high": "Hohe Wirkung",
+    "impact_medium": "Mittlere Wirkung",
+    "impact_low": "Geringe Wirkung"
+  },
+  "geo_score": {
+    "denge_analizi": "Geo-Balance-Analyse",
+    "denge_analizi_sub": "Dieses Radardiagramm zeigt die Verteilung auf 4 Hauptkategorien. Eine ausgewogene Verteilung ist entscheidend für einen perfekten GEO-Score.",
+    "projected_score": "Prognostizierter Score",
+    "target": "Ziel",
+    "projected_sub": "Wenn aktuelle Empfehlungen umgesetzt werden, könnte Ihr Score in den nächsten 30 Tagen %{score} erreichen.",
+    "view_ai_recommendations": "KI-Empfehlungen anzeigen",
+    "score_breakdown": "Score-Aufschlüsselung",
+    "deep_dive": "Kurze Übersicht der scoretreibenden Bereiche",
+    "total_score": "Gesamtscore",
+    "strongest_area": "Stärkster Bereich",
+    "needs_attention": "Braucht Aufmerksamkeit",
+    "breakdown_subtitle": "Dieser Bildschirm zeigt knapp, welche Themen den Score tragen.",
+    "benchmark_overlay_title": "Benchmark-Overlay",
+    "benchmark_overlay_subtitle": "Zeigt den THWS-Score direkt neben dem Benchmark-Niveau.",
+    "benchmark_value": "Benchmark",
+    "time_delta_title": "Zeitvergleich",
+    "time_delta_subtitle": "Baseline, letzte Woche und aktueller Stand erscheinen in einem Block.",
+    "visibility_value": "Sichtbarkeit",
+    "citations_value": "Zitate",
+    "summary_gap_title": "Score-Abstand",
+    "summary_gap_body": "THWS liegt aktuell bei %{current}. Der sichtbare Spitzenwert von {leaderName} liegt bei %{leader}."
+  },
+  "keywords": {
+    "title": "Verfolgte Keywords",
+    "subtitle": "Kurze Übersicht der Suchbegriffe mit Einfluss auf die Sichtbarkeit.",
+    "search_placeholder": "Keywords nach Name oder Absicht filtern...",
+    "add_keyword": "Keyword hinzufügen",
+    "table_header_keyword": "Keyword",
+    "table_header_volume": "Volumen",
+    "table_header_intent": "Absicht",
+    "table_header_trend": "7T Trend",
+    "table_header_impact": "Wirkung",
+    "intent_commercial": "Kommerziell",
+    "intent_informational": "Informativ",
+    "intent_transactional": "Transaktionsorientiert",
+    "intent_navigational": "Navigativ"
+  },
+  "ai_engines": {
+    "title": "Modellansicht",
+    "subtitle": "Kurze Sicht auf die Markenpräsenz in verschiedenen Modellen.",
+    "visibility_rate": "Sichtbarkeitsrate",
+    "citation_frequency": "Hohe Zitierhäufigkeit",
+    "mentions_trend": "30-Tage-Erwähnungstrend",
+    "perception_title": "Modellwahrnehmung",
+    "perception_desc": "Die meisten Modelle nehmen Ihre Marke wahr als",
+    "perception_tag": "Zuverlässig & Premium",
+    "sources_title": "Quellenzitate",
+    "sources_subtitle": "Top-Plattformen, die von KI-Modellen zitiert werden."
+  },
+  "geo_insights": {
+    "title": "Regionale Ansicht",
+    "subtitle": "Kurze Sicht auf die Sichtbarkeit nach Regionen.",
+    "heatmap_title": "Globale Sichtbarkeits-Heatmap",
+    "regional_scores": "Regionale Leistung",
+    "regional_subtitle": "Sichtbarkeitsaufschlüsselung nach Kontinent",
+    "language_distribution": "Sprachverteilung",
+    "language_subtitle": "KI-Erwähnungshäufigkeit nach Sprache",
+    "top_cities": "Top-Städte",
+    "top_cities_subtitle": "Hocimpactvolle Stadtgebiete",
+    "view_city_breakdown": "Detaillierte Stadtanalyse anzeigen",
+    "high_visibility": "Hohe Sichtbarkeit",
+    "medium_visibility": "Mittlere Sichtbarkeit",
+    "low_visibility": "Niedrige Sichtbarkeit"
+  },
+  "settings": {
+    "title": "Projekteinstellungen",
+    "subtitle": "Zentrale Tracking-Einstellungen für dieses Projekt.",
+    "identity_title": "Projektidentität",
+    "identity_desc": "Verwalten Sie Ihren Projektnamen, Ihre Ziel-Domain und Ihre Hauptbranchenkategorie.",
+    "scan_title": "Scan-Häufigkeit",
+    "scan_desc": "Steuern Sie, wie oft unsere Engines Ihre Sichtbarkeit in KI-Modellen crawlen und analysieren.",
+    "notifications_title": "Warnbenachrichtigungen",
+    "notifications_desc": "Lassen Sie sich benachrichtigen, wenn Ihr GEO-Score sinkt oder kritische Probleme erkannt werden.",
+    "privacy_title": "Datenschutz & Zugriff",
+    "privacy_desc": "Verwalten Sie, wer dieses Projekt und seine detaillierten Analyseberichte sehen kann.",
+    "danger_zone": "Gefahrenzone",
+    "danger_desc": "Löschen Sie dieses Projekt und alle seine historischen Scandaten dauerhaft.",
+    "delete_project": "Projekt löschen",
+    "save_changes": "Alle Änderungen speichern",
+    "daily": "Täglich",
+    "weekly": "Wöchentlich",
+    "monthly": "Monatlich"
+  },
+  "recommendations": {
+    "title": "Aufgabenliste",
+    "subtitle": "Zusätzliche Projektseiten bleiben hier erreichbar.",
+    "potential_impact": "Potenzielle Wirkung",
+    "total_recommendations": "Aufgaben Gesamt",
+    "high_impact": "Hohe Wirkung",
+    "quick_wins": "Schnelle Schritte",
+    "filter_all": "Alle Aktionen",
+    "filter_technical": "Technisch",
+    "filter_content": "Inhalt",
+    "filter_strategy": "Strategie",
+    "table_header_task": "Aufgabe & Hinweis",
+    "table_header_impact": "Wirkung",
+    "table_header_effort": "Aufwand",
+    "table_header_gain": "Vorauss. Gewinn",
+    "apply_fix": "Fix anwenden",
+    "mark_done": "Erledigt",
+    "impact_high": "Hoch",
+    "impact_medium": "Mittel",
+    "impact_low": "Niedrig",
+    "effort_easy": "Einfach",
+    "effort_medium": "Mittel",
+    "effort_hard": "Schwer",
+    "task_1_title": "Meta-Beschreibungen für Gemini optimieren",
+    "task_1_desc": "Aktuelle Meta-Beschreibungen sind zu lang für die Summary-Engine von Gemini. Auf 155 Zeichen kürzen.",
+    "task_2_title": "Semantisches Schema-Markup hinzufügen",
+    "task_2_desc": "Organisations- und Produktschema hinzufügen, um die Zitierhäufigkeit in Perplexity zu verbessern.",
+    "task_3_title": "Inhaltslücke: KI-Ethik",
+    "task_3_desc": "Auf der Domain fehlen noch einige grundlegende Inhaltsthemen."
+  },
+  "thws": {
+    "mode_subtitle": "THWS-Modus",
+    "active_domain_label": "Verfolgte Domain",
+    "single_project_hint": "Dieser Ablauf arbeitet mit einem einzigen Projekt.",
+    "dashboard_badge": "Besprechungsfertige Ansicht",
+    "dashboard_title": "Übersicht",
+    "dashboard_subtitle": "Fasst Score, offene Punkte und Berichtsfluss für THWS auf einem Bildschirm zusammen.",
+    "open_detail": "Detailansicht öffnen",
+    "request_report": "Gesammelten Bericht anfordern",
+    "tracked_site": "Verfolgte Website",
+    "current_score": "Aktueller GEO-Score",
+    "score_delta": "+{delta} Punkte im Vergleich zur letzten Messung",
+    "next_scan": "Nächster Scan",
+    "demo_note": "Läuft mit Demo-Daten.",
+    "score_flow_title": "Jüngster Score-Verlauf",
+    "score_flow_subtitle": "Zeigt die Wochenbewegung in kurzer Form.",
+    "meeting_focus_title": "Besprechungsfokus",
+    "meeting_focus_subtitle": "Hält die wichtigsten Gesprächspunkte sichtbar.",
+    "llm_center_title": "LLM-Antwortzentrum",
+    "llm_center_subtitle": "Kurze Übersicht der Dummy-Antworten, die Modelle zu THWS liefern.",
+    "visibility_score": "Sichtbarkeit",
+    "citation_count": "Zitate",
+    "trust_score": "Vertrauen",
+    "answer_tone": "Antwortton",
+    "model_snapshot_title": "Modellvergleich",
+    "model_snapshot_subtitle": "Zeigt die Sichtbarkeit der vier Modelle nebeneinander.",
+    "time_delta_title": "Vorher / nachher Ansicht",
+    "time_delta_subtitle": "Kurze Differenz von der Baseline bis heute.",
+    "benchmark_title": "Hochschul-Benchmark",
+    "benchmark_subtitle": "Kurzer Vergleich von THWS mit 2-3 Dummy-Hochschulen.",
+    "benchmark_rank": "Rang",
+    "citation_share": "Zitatanteil",
+    "structured_signals": "Strukturierte Signale",
+    "citation_table_title": "Quellen- / Zitat-Tabelle",
+    "citation_table_subtitle": "Zeigt, welche THWS-Seite in welchem Modell häufiger auftaucht.",
+    "citations_short": "Zitate",
+    "confidence_short": "Vertrauen",
+    "benchmark_gap_title": "Benchmark-Hinweis",
+    "benchmark_gap_body": "THWS liegt aktuell bei %{current}. Der sichtbare Spitzenwert von {leaderName} liegt bei %{leader}.",
+    "report_status_title": "Berichtsstatus",
+    "expected_output": "Erwartete Ausgabe",
+    "single_project_badge": "Einzelprojektablauf",
+    "tracked_site_title": "THWS-Projektübersicht",
+    "tracked_site_subtitle": "Hält die Demo ohne Projektauswahl auf eine Domain fokussiert.",
+    "ready_reports": "Vorbereitete Berichte",
+    "go_to_report_center": "Zum Berichtszentrum",
+    "summary_llm_teaser_title": "Modellansicht kompakt",
+    "summary_llm_teaser_subtitle": "Zeigt vor der Detailansicht das stärkste Modellsignal.",
+    "best_model_hint": "Das aktuell stärkste Modellsignal kommt von: {model}.",
+    "summary_benchmark_title": "Benchmark kompakt",
+    "summary_benchmark_subtitle": "Kurzer Blick auf THWS unter den Dummy-Hochschulen.",
+    "score_level": "Score-Niveau",
+    "score_level_note": "Der Score erholt sich im Vergleich zur letzten Messung.",
+    "next_scan_note": "Kann vor der Besprechung erneut aktualisiert werden.",
+    "report_recipient": "Berichtsempfänger",
+    "report_recipient_note": "Die PDF-Ausgabe wird an diese Adresse gesendet.",
+    "score_distribution": "Score-Verteilung",
+    "meeting_notes": "Besprechungsnotizen",
+    "strengths_title": "Stärken",
+    "weekly_score_summary": "Wöchentliche Score-Zusammenfassung",
+    "answer_comparison_title": "Antwortunterschiede der Modelle",
+    "answer_comparison_subtitle": "Zeigt, wie die Modelle dieselbe Frage unterschiedlich beantworten.",
+    "focus_matrix_title": "Fokusmatrix",
+    "focus_matrix_subtitle": "Sammelt priorisierte Verbesserungsfelder für das Gespräch.",
+    "benchmark_ladder_title": "Benchmark-Reihe",
+    "benchmark_ladder_subtitle": "Vergleicht THWS und die anderen Hochschulen auf einer Linie.",
+    "source_table_title": "Quellenansicht",
+    "source_table_subtitle": "Zeigt, auf welche THWS-Seiten sich die Modelle stärker stützen.",
+    "dashboard_detail_teaser_title": "Was liegt in der Detailansicht?",
+    "dashboard_detail_teaser_subtitle": "Modellantworten, Benchmark-Signale und Quellenansicht werden in der Übersicht detaillierter gezeigt.",
+    "detail_teaser_models": "Modellansicht",
+    "detail_teaser_benchmark": "Benchmark-Block",
+    "detail_teaser_focus": "Fokusfeld",
+    "dashboard_detail_teaser_note": "Das Hauptdashboard bleibt kurz. Benchmark, Modellunterschiede und Quelldetails liegen in der Übersicht.",
+    "score_flow_average": "Wochenschnitt",
+    "score_flow_best_day": "Stärkster Tag",
+    "score_flow_range": "Wochenbereich"
+  },
+  "project_detail": {
+    "back_to_summary": "Zurück zur THWS-Übersicht",
+    "refresh_score": "Score aktualisieren",
+    "active_domain": "Aktive Domain",
+    "last_scan": "Letzter Scan",
+    "current_geo_score": "Aktueller GEO-Score"
+  },
+  "reports_center": {
+    "badge": "Executive Report Center",
+    "title": "Berichte",
+    "subtitle": "Gecrawlte Seiten, AI-Scoring-Status und seitenbasierte Empfehlungen an einem Ort prüfen.",
+    "output_count_label": "Geplante Ausgabe",
+    "outputs": "Berichte",
+    "default_recipient": "Standardempfänger",
+    "quick_request_title": "Schnelle Berichtsanfrage",
+    "report_type": "Berichtstyp",
+    "meeting_summary_pdf": "Besprechungszusammenfassung PDF",
+    "delivery_time": "Lieferzeit",
+    "content_label": "Inhalt",
+    "content_note": "Aktueller Score, offene Punkte und Management-Zusammenfassung werden auf einer Seite geteilt.",
+    "request_cta": "Sammelbericht anfordern",
+    "pending_requests_title": "Offene Anfragen",
+    "plan_label": "Plan",
+    "project_request_title": "Berichtsanfrage",
+    "project_request_subtitle": "Dieser Bereich erstellt eine klare Berichtsanfrage für Besprechungen und Wochenverfolgung.",
+    "new_request_title": "Neue Anfrage erstellen",
+    "target_recipient": "Zielempfänger",
+    "project_request_note": "Eine kurze Ausgabe für das morgige Gespräch mit Score-Zusammenfassung und offenen Punkten wird vorbereitet.",
+    "project_request_cta": "Diesen Bericht anfordern",
+    "existing_requests_title": "Bestehende Anfragen",
+    "total_pages": "Seiten gesamt",
+    "crawled_pages": "Gecrawlte Seiten",
+    "scored_pages": "Bewertete Seiten",
+    "project_score": "Projektmittelwert",
+    "crawl_ready_note": "Seiten mit extrahiertem Inhalt",
+    "page_level_note": "Abgeschlossene seitenbasierte AI-Scores",
+    "score_waiting": "Score ausstehend",
+    "score_status_completed": "Abgeschlossen",
+    "score_status_pending": "Score ausstehend",
+    "score_status_failed": "AI-Fehler",
+    "score_status_not_available": "Nicht verfügbar",
+    "aggregate_score": "Domainweiter Score",
+    "page_list_title": "Seitenreport-Übersicht",
+    "page_list_subtitle": "Gecrawlte Domain-Seiten mit Crawl-Status, AI-Score, Inhaltstyp und Detailansicht.",
+    "search_placeholder": "URL oder Titel suchen...",
+    "all_statuses": "Alle Status",
+    "status_done": "Fertig",
+    "status_pending": "Ausstehend",
+    "status_failed": "Fehlerhaft",
+    "status_processing": "In Bearbeitung",
+    "apply_filters": "Anwenden",
+    "table_page": "Seite",
+    "table_status": "Status",
+    "table_score": "Score",
+    "untitled_page": "Seite ohne Titel",
+    "no_matching_pages": "Keine Seiten passen zu diesen Filtern.",
+    "detail_badge": "Seitenbasierte GEO-Bewertung",
+    "detail_empty_title": "Keine Seite ausgewählt",
+    "detail_empty_note": "Wählen Sie eine Seite aus der Liste, um die Berichtsdetails zu sehen.",
+    "no_data_title": "Keine Berichtsdaten gefunden",
+    "no_data_note": "Das Backend ist eventuell nicht erreichbar oder es gibt noch keine Projektdaten.",
+    "criteria": "Kriterium",
+    "provider": "Modell",
+    "executive_summary": "Executive Summary",
+    "summary_waiting": "Für diese Seite wurde noch keine LLM-Zusammenfassung erzeugt.",
+    "gaps_title": "Lücken und Risiken",
+    "gaps_waiting": "Seitenbasierte Lücken erscheinen hier nach Abschluss der Analyse.",
+    "actions_title": "Empfohlene Maßnahmen",
+    "actions_waiting": "Empfohlene Maßnahmen erscheinen hier nach Abschluss der AI-Bewertung.",
+    "page_excerpt": "Extrahierter Seiteninhalt",
+    "excerpt_empty": "Für diese Seite wurde kein extrahierter Inhalt gefunden.",
+    "content_type": "Inhaltstyp",
+    "criteria_breakdown": "Kriterienübersicht",
+    "criteria_waiting": "Kriterienwerte erscheinen nach der Analyse.",
+    "step_outputs": "LLM-Step-Ausgaben",
+    "content_type_detection": "Inhaltstyp-Erkennung",
+    "rendered_prompt_label": "An Gemini gesendeter Prompt",
+    "raw_response_label": "Rohe Gemini-Antwort",
+    "parsed_output_label": "Geparste Ausgabe",
+    "raw_empty": "Keine Rohantwort verfügbar.",
+    "steps_waiting": "Step-Ausgaben erscheinen nach Abschluss des AI-Runs.",
+    "status_label": "Status"
+  },
+  "thws_data": {
+    "sector": "Website einer Hochschule",
+    "days": {
+      "mon": "Mo",
+      "tue": "Di",
+      "wed": "Mi",
+      "thu": "Do",
+      "fri": "Fr"
+    },
+    "score_breakdown": {
+      "brand_clarity": {
+        "title": "Markenklarheit",
+        "note": "Die Hauptaussage ist kurz und verständlich."
+      },
+      "page_consistency": {
+        "title": "Seitentonalität",
+        "note": "Die Kernseiten verwenden eine einheitliche Sprache."
+      },
+      "structured_signals": {
+        "title": "Strukturierte Signale",
+        "note": "Markup und technische Signale brauchen noch Arbeit."
+      },
+      "citation_visibility": {
+        "title": "Zitier-Sichtbarkeit",
+        "note": "Die Sichtbarkeit der Quellen sollte weiter gestärkt werden."
+      }
+    },
+    "open_points": {
+      "item_1": "Die Hauptbotschaft zu Programmen und Angeboten sollte auf dem ersten Bildschirm klarer zusammengefasst werden.",
+      "item_2": "Die Sprache auf institutionellen Seiten sollte auf einen Ton vereinheitlicht werden.",
+      "item_3": "Die Zusammenfassungs-PDF für die Besprechung sollte vorbereitet bereitliegen."
+    },
+    "strengths": {
+      "item_1": "THWS-Name und Domain wirken konsistent.",
+      "item_2": "Die Grundstruktur ist einfach, daher lassen sich Textverbesserungen gut zeigen.",
+      "item_3": "Auch mit Demo-Daten lässt sich die Score-Bewegung klar darstellen."
+    },
+    "reports": {
+      "meeting_summary": {
+        "title": "Besprechungszusammenfassung",
+        "status": "In Vorbereitung",
+        "eta": "Heute 16:00",
+        "note": "Für das morgige Gespräch wird eine knappe PDF vorbereitet."
+      },
+      "weekly_summary": {
+        "title": "Wöchentliche Score-Zusammenfassung",
+        "status": "Geplant",
+        "eta": "Jeden Montag 09:00",
+        "note": "Score-Veränderungen und offene Punkte werden auf einer Seite gesammelt."
+      }
+    },
+    "llm_models": {
+      "chatgpt": {
+        "name": "ChatGPT",
+        "summary": "Erklärt die Studienangebote klar und nutzt die Startseite stark als Grundlage."
+      },
+      "gemini": {
+        "name": "Gemini",
+        "summary": "Liest den institutionellen Ton gut, arbeitet aber mit einer schmaleren Quellenbasis."
+      },
+      "perplexity": {
+        "name": "Perplexity",
+        "summary": "Antwortet stärker quellengestützt und hebt Forschungs- und News-Seiten hervor."
+      },
+      "claude": {
+        "name": "Claude",
+        "summary": "Liefert eine ausgewogene Zusammenfassung, sucht aber mehr Kontext bei internationalen Inhalten."
+      }
+    },
+    "tones": {
+      "clear": "Kurz und direkt",
+      "formal": "Institutionell und formell",
+      "research": "Quellenorientiert",
+      "balanced": "Ausgewogen und erklärend"
+    },
+    "sources": {
+      "study_programs": {
+        "title": "Studiengangsseiten"
+      },
+      "admissions": {
+        "title": "Bewerbung und Zulassung"
+      },
+      "research": {
+        "title": "Forschung und Publikationen"
+      },
+      "homepage": {
+        "title": "Startseite"
+      },
+      "international_office": {
+        "title": "International Office"
+      }
+    },
+    "competitors": {
+      "thws": {
+        "name": "THWS",
+        "domain": "thws.de"
+      },
+      "uni_wuerzburg": {
+        "name": "Universität Würzburg",
+        "domain": "uni-wuerzburg.de"
+      },
+      "hs_ansbach": {
+        "name": "Hochschule Ansbach",
+        "domain": "hs-ansbach.de"
+      },
+      "uni_bamberg": {
+        "name": "Universität Bamberg",
+        "domain": "uni-bamberg.de"
+      }
+    },
+    "time_comparison": {
+      "baseline": "Baseline",
+      "last_week": "Letzte Woche",
+      "current": "Aktueller Stand"
+    },
+    "response_questions": {
+      "programs": "Welche Programme und Bereiche stechen bei THWS hervor?",
+      "international": "Wie wirkt THWS für internationale Studierende?"
+    },
+    "llm_answers": {
+      "programs": {
+        "chatgpt": "Positioniert THWS klar bei anwendungsorientierten Programmen und technischen Feldern.",
+        "gemini": "Erklärt die Programmvielfalt korrekt, bleibt aber bei konkreten Seitenbezügen schwächer.",
+        "perplexity": "Baut die Antwort stärker mit Quellen auf und hebt Studiengangsseiten hervor.",
+        "claude": "Beschreibt das Gleichgewicht zwischen akademischer Struktur und Praxis gut."
+      },
+      "international": {
+        "chatgpt": "Hebt das International Office und die allgemeine Studierendenunterstützung hervor.",
+        "gemini": "Bleibt im institutionellen Ton stark, liefert aber weniger Beispiele aus der Studierendensicht.",
+        "perplexity": "Arbeitet direkter mit englischen Seiten und Hinweisen zum Bewerbungsablauf.",
+        "claude": "Fasst Unterstützungsbereiche gut zusammen, sucht aber mehr studentischen Kontext."
+      }
+    },
+    "focus_areas": {
+      "program_clarity": {
+        "title": "Programm-Klarheit",
+        "note": "Der erste Bildschirm braucht eine kürzere und stärker vergleichende akademische Zusammenfassung."
+      },
+      "entity_markup": {
+        "title": "Entity- und Schema-Signale",
+        "note": "Institutionelle Struktur und Fachbereichsbezüge sollten klarer ausgezeichnet werden."
+      },
+      "international_pages": {
+        "title": "Internationale Seiten",
+        "note": "Die Studierendenreise sollte in den englischen Inhalten sichtbarer werden."
+      }
+    },
+    "impacts": {
+      "high": "Hoch",
+      "medium": "Mittel"
+    }
+  },
+  "auth": {
+    "login_title": "Anmelden",
+    "login_sub": "Geben Sie Ihre Zugangsdaten ein, um auf Ihr Konto zuzugreifen",
+    "email": "E-Mail-Adresse",
+    "password": "Passwort",
+    "forgot_password": "Passwort vergessen?",
+    "remember_me": "Angemeldet bleiben",
+    "sign_in": "Anmelden",
+    "no_account": "Sie haben noch kein Konto?",
+    "sign_up": "Kostenlos registrieren",
+    "register_title": "Konto erstellen",
+    "register_sub": "Geben Sie Ihre Daten ein, um Ihre 14-tägige kostenlose Testversion zu starten",
+    "full_name": "Vollständiger Name",
+    "confirm_password": "Passwort bestätigen",
+    "create_account": "Konto erstellen",
+    "have_account": "Haben Sie bereits ein Konto?",
+    "terms": "Durch die Registrierung stimmen Sie unseren Nutzungsbedingungen und Datenschutzrichtlinien zu."
+  },
+  "ai_pipeline_admin": {
+    "badge": "Admin-Konfiguration",
+    "title": "AI Pipeline",
+    "subtitle": "Inhaltstypen, Kriterien-Mapping und Prompt-Texte verwalten.",
+    "loading": "Pipeline-Konfiguration wird geladen...",
+    "config_error": "Pipeline-Konfiguration konnte nicht geladen werden.",
+    "manual_run_title": "Manuelle Bewertung",
+    "manual_run_note": "Startet die page-level GEO-Bewertung für gecrawlte Seiten.",
+    "run": "Run starten",
+    "running": "Flow läuft...",
+    "running_short": "Run läuft",
+    "run_done": "Run für {count} Seiten abgeschlossen.",
+    "run_redirecting": "Run für {count} Seiten abgeschlossen. Report Center wird geöffnet...",
+    "run_error": "Run konnte nicht gestartet werden.",
+    "mapping_title": "Content-Type Kriterien-Mapping",
+    "save": "Speichern",
+    "saving": "Speichert",
+    "steps_title": "Prompt-Steps",
+    "save_prompt": "Prompt speichern",
+    "depends_on": "abhängig von",
+    "fetch_site_title": "Site fetchen",
+    "fetch_site_note": "Fügt eine neue Domain hinzu, entdeckt Seiten und extrahiert Inhalte.",
+    "fetch_page_badge": "Crawl- und Analyse-Start",
+    "fetch_page_title": "Site Fetch",
+    "fetch_page_subtitle": "URL eingeben, Seiten fetchen und nach Abschluss direkt zum Ergebnis im Report Center wechseln.",
+    "fetch_site": "Fetch starten",
+    "fetch_running_short": "Fetch läuft",
+    "site_url_placeholder": "https://example.com",
+    "sitemap_url_placeholder": "Optionale Sitemap-URL",
+    "run_ai_after_fetch": "AI nach Fetch starten",
+    "fetch_running": "Site wird gefetcht...",
+    "fetch_done": "{domain} gefetcht. AI-Run-Anzahl: {aiCount}.",
+    "fetch_redirecting": "{domain} gefetcht. Report Center wird geöffnet...",
+    "fetch_error": "Site konnte nicht gefetcht werden.",
+    "fetch_scope_domain": "Diese URL wird als Seed verwendet. Das System folgt nur Links auf derselben Domain/demselben Host. Beispiel: fiw.thws.de/studienangebot/ entdeckt interne Links unter fiw.thws.de bis zum Discovery-Limit; andere Domains werden nicht besucht.",
+    "fetch_scope_single": "Nur-diese-URL-Modus ist aktiv. Das System lädt nur die angegebene Seite, crawlt 1 Seite und sendet bei Aktivierung nur diese Seite in die AI Pipeline.",
+    "single_page_only": "Nur diese URL",
+    "discovery_limit": "Discovery-Limit",
+    "worker_limit": "Crawl-Limit",
+    "ai_limit": "AI-Limit",
+    "content_types": {
+      "program_description": {
+        "name": "Studiengangsbeschreibung",
+        "description": "Seiten zu Bachelor-, Master- oder Zertifikatsprogrammen mit Curriculum, Zulassungsvoraussetzungen oder Berufsperspektiven."
+      },
+      "admissions": {
+        "name": "Bewerbung",
+        "description": "Seiten zum Bewerbungsprozess, erforderlichen Unterlagen, Fristen oder Bewerbungsveranstaltungen."
+      },
+      "contact_dates": {
+        "name": "Kontakt & Termine",
+        "description": "Kontaktpersonen, Abteilungen, Telefonnummern, E-Mail-Adressen, Öffnungszeiten oder Termin- und Fristenlisten."
+      },
+      "faq": {
+        "name": "FAQ",
+        "description": "Inhalte, die als häufige Fragen und Antworten strukturiert sind."
+      },
+      "advising_target_support": {
+        "name": "Beratung & Zielgruppenangebote",
+        "description": "Seiten zu Beratung, Student-Ambassador-Programmen oder Angeboten für bestimmte Zielgruppen."
+      },
+      "campus_life": {
+        "name": "Campus & Leben",
+        "description": "Seiten zu Studierendenleben, Wohnen, Bibliothek, Einrichtungen, Hochschulgruppen oder Campusangeboten."
+      },
+      "news_newsletter": {
+        "name": "Aktuelles, Meldungen & Newsletter",
+        "description": "Datierte Nachrichten, Ankündigungen, Pressemitteilungen oder Newsletter-Inhalte."
+      }
+    },
+    "criteria": {
+      "direct_information_coverage": { "name": "Direkte Informationsabdeckung" },
+      "unique_reference_content": { "name": "Einzigartiger Referenzinhalt" },
+      "logical_correctness": { "name": "Logische Korrektheit" },
+      "contextual_integrity": { "name": "Kontextuelle Integrität" },
+      "authority_signal": { "name": "Autoritätssignale" },
+      "citation_capability": { "name": "Zitierfähigkeit" }
+    }
+  }
+}

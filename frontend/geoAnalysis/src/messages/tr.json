@@ -1,0 +1,627 @@
+{
+  "common": {
+    "welcome": "Tekrar Hoş Geldiniz",
+    "welcome_sub": "Projelerinizde bugün olup bitenler burada.",
+    "search": "Ara...",
+    "search_projects": "Proje veya alan adı ara...",
+    "filters": "Filtreler",
+    "create_project": "Yeni Proje Oluştur",
+    "view_all": "Tümünü Gör",
+    "last_scan": "Son tarama",
+    "status": "Durum",
+    "active": "Aktif",
+    "warning": "Uyarı",
+    "critical": "Kritik",
+    "all": "Hepsi",
+    "archived": "Arşivlendi",
+    "reset": "Sıfırla",
+    "sync": "Verileri Senkronize Et",
+    "actions": "İşlemler",
+    "mapping_insights": "İçgörüler Haritalanıyor...",
+    "error_loading": "Görselleştirme yüklenirken hata oluştu",
+    "layers": "Katmanlar",
+    "drag_to_rotate": "Döndürmek için sürükle"
+  },
+  "sidebar": {
+    "dashboard": "Genel Durum",
+    "projects": "THWS Proje Özeti",
+    "create": "Yeni Proje",
+    "reports": "Rapor Merkezi",
+    "alerts": "Uyarılar",
+    "recommendations": "Rapor Talebi",
+    "integrations": "Entegrasyonlar",
+    "billing": "Faturalandırma",
+    "support": "Destek",
+    "settings": "Ayarlar",
+    "light_mode": "Aydınlık Mod",
+    "dark_mode": "Karanlık Mod",
+    "pro_plan": "Pro Plan",
+    "enterprise_plan": "Kurumsal Plan",
+    "project_active": "Aktif Proje",
+    "back_to_projects": "Projelere Dön",
+    "search_placeholder": "Ara...",
+    "logout": "Oturumu Kapat",
+    "sub_overview": "Genel Bakış",
+    "sub_geo_score": "Skor Detayı",
+    "sub_keywords": "Anahtar Kelimeler",
+    "sub_ai_engines": "Model Görünümü",
+    "sub_geo_insights": "Bölgesel Görünüm",
+    "sub_recommendations": "Rapor Talebi",
+    "project_summary": "Tek Proje Görünümü",
+    "full_mode_section": "Geniş Görünüm",
+    "full_mode_title": "Geniş görünümü aç",
+    "full_mode_subtitle": "Mevcut tüm frontend sayfalarını göster",
+    "thws_mode_title": "THWS moduna dön",
+    "thws_mode_subtitle": "Tek proje odaklı sade görünüm",
+    "sub_settings": "Ayarlar",
+    "site_fetch": "Site Fetch",
+    "ai_pipeline": "AI Pipeline"
+  },
+  "dashboard": {
+    "total_projects": "Toplam Proje",
+    "system_health": "Sistem Sağlığı",
+    "active_scans": "Aktif Taramalar",
+    "response_time": "Yanıt Süresi",
+    "performance_analysis": "Performans Analizi",
+    "last_12_months": "Son 12 ay",
+    "visibility_change_title": "Görünürlük Değişimi",
+    "visibility_change_subtitle": "Son 12 ayda görünürlüğün ne kadar arttığını gösterir.",
+    "activities": "Son Aktiviteler",
+    "activity_project": "Çalışma alanına yeni bir proje eklendi.",
+    "activity_scan": "Zamanlanmış bir tarama başarıyla tamamlandı.",
+    "time_2h": "2 saat önce",
+    "time_5h": "5 saat önce"
+  },
+  "projects": {
+    "title": "Tek Proje Görünümü",
+    "subtitle": "Bu alan tek bir proje üzerinden sade takip akışı sunar.",
+    "avg_geo_score": "Ortalama GEO Skoru",
+    "total_analyzed": "Toplam Analiz",
+    "critical_alerts": "Kritik Uyarılar",
+    "project_domain": "Proje ve Alan Adı",
+    "geo_score": "Geo Skoru",
+    "last_scan": "Son Tarama",
+    "scans_count": "{count} tarama",
+    "vs_last_month": "geçen aya göre",
+    "platform_count": "Tüm platformlarda",
+    "requires_action": "Acil eylem gerektirir"
+  },
+  "project_overview": {
+    "geo_visibility_trend": "GEO Görünürlük Trendi",
+    "global_impact": "12 ay boyunca küresel etki takibi",
+    "current": "Mevcut",
+    "previous": "Önceki",
+    "top_issues": "Kritik Sorunlar",
+    "ai_recommended": "AI Önerisi",
+    "fix_automatically": "Otomatik Düzelt",
+    "pro_tip": "Profesyonel İpucu",
+    "read_full_report": "Tam Raporu Oku",
+    "impact_high": "Yüksek Etki",
+    "impact_medium": "Orta Etki",
+    "impact_low": "Düşük Etki"
+  },
+  "geo_score": {
+    "denge_analizi": "Geo Denge Analizi",
+    "denge_analizi_sub": "Bu radar grafiği, projenizin 4 ana kategorideki dağılımını gösterir. Kusursuz bir GEO skoru için dengeli bir dağılım kritiktir.",
+    "projected_score": "Tahmini Skor",
+    "target": "Hedef",
+    "projected_sub": "Mevcut öneriler uygulandığında, skorunuz önümüzdeki 30 gün içinde %{score} seviyesine ulaşabilir.",
+    "view_ai_recommendations": "AI Önerilerini Görüntüle",
+    "score_breakdown": "Skor Kırılımı",
+    "deep_dive": "Skoru etkileyen başlıkların sade özeti",
+    "total_score": "Toplam Skor",
+    "strongest_area": "En güçlü alan",
+    "needs_attention": "Dikkat isteyen alan",
+    "breakdown_subtitle": "Bu ekran hangi başlıkların skoru taşıdığını kısa ve net gösterir.",
+    "benchmark_overlay_title": "Benchmark overlay",
+    "benchmark_overlay_subtitle": "THWS skorunu benchmark seviyesi ile yan yana gösterir.",
+    "benchmark_value": "Benchmark",
+    "time_delta_title": "Zaman farkı özeti",
+    "time_delta_subtitle": "İlk ölçüm, geçen hafta ve güncel durum tek blokta görünür.",
+    "visibility_value": "Görünürlük",
+    "citations_value": "Atıf",
+    "summary_gap_title": "Skor farkı notu",
+    "summary_gap_body": "THWS şu an %{current} seviyesinde. Lider görünen {leaderName} ise %{leader} seviyesinde."
+  },
+  "keywords": {
+    "title": "Takip Edilen Kelimeler",
+    "subtitle": "Görünürlüğü etkileyen temel arama terimlerinin özeti.",
+    "search_placeholder": "Kelime veya niyete göre filtrele...",
+    "add_keyword": "Kelime Ekle",
+    "table_header_keyword": "Anahtar Kelime",
+    "table_header_volume": "Hacim",
+    "table_header_intent": "Niyet",
+    "table_header_trend": "7G Trend",
+    "table_header_impact": "Etki",
+    "intent_commercial": "Ticari",
+    "intent_informational": "Bilgi",
+    "intent_transactional": "İşlem",
+    "intent_navigational": "Gezinme"
+  },
+  "ai_engines": {
+    "title": "Model Görünümü",
+    "subtitle": "Farklı modellerde marka görünümünüzün kısa özeti.",
+    "visibility_rate": "Görünürlük Oranı",
+    "citation_frequency": "Yüksek atıf frekansı",
+    "mentions_trend": "30 Günlük Atıf Trendi",
+    "perception_title": "Model Algısı",
+    "perception_desc": "Modellerin çoğu markanızı şöyle algılıyor:",
+    "perception_tag": "Güvenilir & Premium",
+    "sources_title": "Kaynak Atıfları",
+    "sources_subtitle": "Modellerin sizden bahsederken en çok atıf yaptığı platformlar."
+  },
+  "geo_insights": {
+    "title": "Bölgesel Görünüm",
+    "subtitle": "Bölgeler bazında görünürlüğün kısa özeti.",
+    "heatmap_title": "Küresel Görünürlük Isı Haritası",
+    "regional_scores": "Bölgesel Performans",
+    "regional_subtitle": "Kıtalara göre görünürlük kırılımı",
+    "language_distribution": "Dil Dağılımı",
+    "language_subtitle": "Dile göre AI atıf frekansı",
+    "top_cities": "Öne Çıkan Şehirler",
+    "top_cities_subtitle": "Yüksek etkili kentsel alanlar",
+    "view_city_breakdown": "Detaylı Şehir Analizini Görüntüle",
+    "high_visibility": "Yüksek Görünürlük",
+    "medium_visibility": "Orta Görünürlük",
+    "low_visibility": "Düşük Görünürlük"
+  },
+  "settings": {
+    "title": "Proje Ayarları",
+    "subtitle": "Bu proje için temel takip ayarları.",
+    "identity_title": "Proje Kimliği",
+    "identity_desc": "Proje adınızı, hedef alan adınızı ve ana sektör kategorinizi yönetin.",
+    "scan_title": "Tarama Sıklığı",
+    "scan_desc": "Motorlarımızın görünürlüğünüzü ne sıklıkla tarayacağını ve analiz edeceğini kontrol edin.",
+    "notifications_title": "Uyarı Bildirimleri",
+    "notifications_desc": "GEO skorunuz düştüğünde veya kritik sorunlar tespit edildiğinde bildirim alın.",
+    "privacy_title": "Gizlilik ve Erişim",
+    "privacy_desc": "Bu projeyi ve detaylı analiz raporlarını kimlerin görebileceğini yönetin.",
+    "danger_zone": "Tehlikeli Bölge",
+    "danger_desc": "Bu projeyi ve tüm geçmiş tarama verilerini kalıcı olarak silin.",
+    "delete_project": "Projeyi Sil",
+    "save_changes": "Tüm Değişiklikleri Kaydet",
+    "daily": "Günlük",
+    "weekly": "Haftalık",
+    "monthly": "Aylık"
+  },
+  "recommendations": {
+    "title": "Eylem Listesi",
+    "subtitle": "Takip için ayrılmış ek sayfalar burada kalır.",
+    "potential_impact": "Potansiyel Etki",
+    "total_recommendations": "Toplam Görev",
+    "high_impact": "Yüksek Etki",
+    "quick_wins": "Hızlı Adımlar",
+    "filter_all": "Tüm Eylemler",
+    "filter_technical": "Teknik",
+    "filter_content": "İçerik",
+    "filter_strategy": "Strateji",
+    "table_header_task": "Görev ve Not",
+    "table_header_impact": "Etki",
+    "table_header_effort": "Efor",
+    "table_header_gain": "Tahmini Kazanç",
+    "apply_fix": "Düzeltmeyi Uygula",
+    "mark_done": "Tamamlandı",
+    "impact_high": "Yüksek",
+    "impact_medium": "Orta",
+    "impact_low": "Düşük",
+    "effort_easy": "Kolay",
+    "effort_medium": "Orta",
+    "effort_hard": "Zor",
+    "task_1_title": "Gemini için Meta Açıklamaları Optimize Edin",
+    "task_1_desc": "Mevcut meta açıklamaları Gemini'nin özet motoru için çok uzun. 155 karaktere kısaltın.",
+    "task_2_title": "Semantik Şema İşaretlemesi Ekleyin",
+    "task_2_desc": "Perplexity'deki atıf sıklığını artırmak için Organizasyon ve Ürün şemalarını ekleyin.",
+    "task_3_title": "İçerik Boşluğu: AI Etiği",
+    "task_3_desc": "Alan adında bazı temel içerik başlıkları eksik görünüyor."
+  },
+  "thws": {
+    "mode_subtitle": "THWS modu",
+    "active_domain_label": "İzlenen alan adı",
+    "single_project_hint": "Bu akış tek proje üzerinden ilerler.",
+    "dashboard_badge": "Toplantıya hazır görünüm",
+    "dashboard_title": "Genel durum",
+    "dashboard_subtitle": "THWS için skor takibi, açık maddeler ve rapor akışını tek ekranda özetler.",
+    "open_detail": "Detay ekranını aç",
+    "request_report": "Toplu rapor iste",
+    "tracked_site": "Takip edilen site",
+    "current_score": "Güncel GEO skoru",
+    "score_delta": "Önceki ölçüme göre +{delta} puan",
+    "next_scan": "Sıradaki tarama",
+    "demo_note": "Demo veri ile çalışır.",
+    "score_flow_title": "Son skor akışı",
+    "score_flow_subtitle": "Haftalık hareketi kısa şekilde gösterir.",
+    "meeting_focus_title": "Toplantı odağı",
+    "meeting_focus_subtitle": "Paylaşılacak temel maddeler burada durur.",
+    "llm_center_title": "LLM yanıt merkezi",
+    "llm_center_subtitle": "Modellerin THWS hakkında ürettiği dummy yanıtların kısa özeti.",
+    "visibility_score": "Görünürlük",
+    "citation_count": "Atıf sayısı",
+    "trust_score": "Güven skoru",
+    "answer_tone": "Yanıt tonu",
+    "model_snapshot_title": "Model karşılaştırma özeti",
+    "model_snapshot_subtitle": "Dört modelin görünürlük seviyelerini yan yana gösterir.",
+    "time_delta_title": "Önce / sonra görünümü",
+    "time_delta_subtitle": "İlk ölçümden bugüne kısa fark görünümü.",
+    "benchmark_title": "Üniversite benchmark",
+    "benchmark_subtitle": "THWS için 2-3 dummy üniversite ile kısa kıyas.",
+    "benchmark_rank": "Sıra",
+    "citation_share": "Atıf payı",
+    "structured_signals": "Yapısal sinyaller",
+    "citation_table_title": "Kaynak / atıf tablosu",
+    "citation_table_subtitle": "Hangi THWS sayfasının hangi modelde daha çok döndüğünü gösterir.",
+    "citations_short": "atıf",
+    "confidence_short": "güven",
+    "benchmark_gap_title": "Kısa benchmark notu",
+    "benchmark_gap_body": "THWS şu an %{current} seviyesinde. Lider görünen {leaderName} ise %{leader} seviyesinde.",
+    "report_status_title": "Rapor durumu",
+    "expected_output": "Beklenen çıktı",
+    "single_project_badge": "Tek proje akışı",
+    "tracked_site_title": "THWS proje özeti",
+    "tracked_site_subtitle": "Proje seçimi olmadan tek alan adı için sade takip akışı sunar.",
+    "ready_reports": "Hazır raporlar",
+    "go_to_report_center": "Rapor merkezine git",
+    "summary_llm_teaser_title": "Model görünümü özeti",
+    "summary_llm_teaser_subtitle": "Detaya geçmeden önce en güçlü model sinyalini gösterir.",
+    "best_model_hint": "Şu an en güçlü model görünümü: {model}.",
+    "summary_benchmark_title": "Benchmark özeti",
+    "summary_benchmark_subtitle": "THWS'nin dummy üniversiteler arasındaki kısa konumu.",
+    "score_level": "Skor seviyesi",
+    "score_level_note": "Skor önceki ölçüme göre toparlanıyor.",
+    "next_scan_note": "Toplantı öncesi tekrar güncellenebilir.",
+    "report_recipient": "Rapor alıcısı",
+    "report_recipient_note": "PDF çıktı bu adrese yönlendirilir.",
+    "score_distribution": "Skor dağılımı",
+    "meeting_notes": "Toplantı notları",
+    "strengths_title": "Güçlü yanlar",
+    "weekly_score_summary": "Haftalık skor özeti",
+    "answer_comparison_title": "Model yanıt farkları",
+    "answer_comparison_subtitle": "Aynı soruda modellerin nasıl farklı yanıt verdiğini gösterir.",
+    "focus_matrix_title": "Odak matrisi",
+    "focus_matrix_subtitle": "Toplantıda söylenecek geliştirme alanlarını öncelik sırasıyla toplar.",
+    "benchmark_ladder_title": "Benchmark sıralaması",
+    "benchmark_ladder_subtitle": "THWS ve diğer üniversiteleri tek çizgide kıyaslar.",
+    "source_table_title": "Kaynak görünümü",
+    "source_table_subtitle": "Modellerin hangi THWS sayfasına daha çok dayandığını gösterir.",
+    "dashboard_detail_teaser_title": "Detay ekranında neler var?",
+    "dashboard_detail_teaser_subtitle": "Model cevapları, benchmark ve kaynak görünümü overview içinde daha detaylı yer alır.",
+    "detail_teaser_models": "Model görünümü",
+    "detail_teaser_benchmark": "Benchmark bloğu",
+    "detail_teaser_focus": "Odak alanı",
+    "dashboard_detail_teaser_note": "Ana ekran kısa karar özeti verir. Benchmark, model farkları ve kaynak detayları overview içinde yer alır.",
+    "score_flow_average": "Haftalık ortalama",
+    "score_flow_best_day": "En güçlü gün",
+    "score_flow_range": "Haftalık aralık"
+  },
+  "project_detail": {
+    "back_to_summary": "THWS özetine dön",
+    "refresh_score": "Skoru yenile",
+    "active_domain": "Aktif alan adı",
+    "last_scan": "Son tarama",
+    "current_geo_score": "Güncel GEO skoru"
+  },
+  "reports_center": {
+    "badge": "Yönetici rapor merkezi",
+    "title": "Raporlar",
+    "subtitle": "Taranan sayfaları, AI skor durumunu ve sayfa bazlı önerileri tek yerde inceleyin.",
+    "output_count_label": "Hazırlanacak çıktı",
+    "outputs": "rapor",
+    "default_recipient": "Varsayılan alıcı",
+    "quick_request_title": "Hızlı rapor talebi",
+    "report_type": "Rapor tipi",
+    "meeting_summary_pdf": "Toplantı özeti PDF",
+    "delivery_time": "Teslim zamanı",
+    "content_label": "İçerik",
+    "content_note": "Son skor, dikkat isteyen maddeler ve yönetici özeti tek sayfada paylaşılır.",
+    "request_cta": "Toplu rapor iste",
+    "pending_requests_title": "Bekleyen talepler",
+    "plan_label": "Plan",
+    "project_request_title": "Rapor talebi",
+    "project_request_subtitle": "Bu alan toplantı ve haftalık takip için net rapor talebi oluşturur.",
+    "new_request_title": "Yeni talep oluştur",
+    "target_recipient": "Hedef alıcı",
+    "project_request_note": "Skor özeti, açık maddeler ve yarınki görüşme için sade çıktı hazırlanır.",
+    "project_request_cta": "Bu raporu iste",
+    "existing_requests_title": "Mevcut talepler",
+    "total_pages": "Toplam sayfa",
+    "crawled_pages": "Taranan sayfa",
+    "scored_pages": "Puanlanan sayfa",
+    "project_score": "Proje ortalaması",
+    "crawl_ready_note": "İçeriği çıkarılmış sayfalar",
+    "page_level_note": "Tamamlanan sayfa bazlı AI skorları",
+    "score_waiting": "Skor bekleniyor",
+    "score_status_completed": "Tamamlandı",
+    "score_status_pending": "Skor bekleniyor",
+    "score_status_failed": "AI hatası",
+    "score_status_not_available": "Uygun değil",
+    "aggregate_score": "Domain genel skoru",
+    "page_list_title": "Sayfa rapor özeti",
+    "page_list_subtitle": "Domainlerden çekilen sayfalar; crawl durumu, AI skoru, içerik tipi ve detay erişimi.",
+    "search_placeholder": "URL veya başlık ara...",
+    "all_statuses": "Tüm durumlar",
+    "status_done": "Tamamlandı",
+    "status_pending": "Bekliyor",
+    "status_failed": "Hatalı",
+    "status_processing": "İşleniyor",
+    "apply_filters": "Uygula",
+    "table_page": "Sayfa",
+    "table_status": "Durum",
+    "table_score": "Puan",
+    "untitled_page": "Başlıksız sayfa",
+    "no_matching_pages": "Bu filtrelerle eşleşen sayfa yok.",
+    "detail_badge": "Sayfa bazlı GEO değerlendirmesi",
+    "detail_empty_title": "Sayfa seçilmedi",
+    "detail_empty_note": "Rapor detayını görmek için listeden bir sayfa seçin.",
+    "no_data_title": "Rapor verisi bulunamadı",
+    "no_data_note": "Backend çalışmıyor olabilir veya henüz proje verisi yok.",
+    "criteria": "Kriter",
+    "provider": "Model",
+    "executive_summary": "Yönetici özeti",
+    "summary_waiting": "Bu sayfa için LLM özeti henüz üretilmedi.",
+    "gaps_title": "Eksikler ve riskler",
+    "gaps_waiting": "Sayfa bazlı analiz tamamlandığında eksikler burada görünecek.",
+    "actions_title": "Önerilen aksiyonlar",
+    "actions_waiting": "AI değerlendirmesi tamamlandığında önerilen aksiyonlar burada görünecek.",
+    "page_excerpt": "Çıkarılan sayfa içeriği",
+    "excerpt_empty": "Bu sayfa için çıkarılmış içerik bulunamadı.",
+    "content_type": "İçerik tipi",
+    "criteria_breakdown": "Kriter kırılımı",
+    "criteria_waiting": "Kriter skorları analiz tamamlandığında burada görünecek.",
+    "step_outputs": "LLM step çıktıları",
+    "content_type_detection": "İçerik tipi tespiti",
+    "rendered_prompt_label": "Gönderilen prompt",
+    "raw_response_label": "Gemini ham cevabı",
+    "parsed_output_label": "Parse edilmiş çıktı",
+    "raw_empty": "Ham cevap bulunmuyor.",
+    "steps_waiting": "AI run tamamlandığında step çıktıları burada görünecek.",
+    "status_label": "Durum"
+  },
+  "thws_data": {
+    "sector": "Üniversite web sitesi",
+    "days": {
+      "mon": "Pzt",
+      "tue": "Sal",
+      "wed": "Çar",
+      "thu": "Per",
+      "fri": "Cum"
+    },
+    "score_breakdown": {
+      "brand_clarity": {
+        "title": "Marka anlatımı",
+        "note": "Ana mesaj kısa ve anlaşılır görünüyor."
+      },
+      "page_consistency": {
+        "title": "Sayfa tutarlılığı",
+        "note": "Temel sayfalar aynı anlatımı koruyor."
+      },
+      "structured_signals": {
+        "title": "Yapısal sinyaller",
+        "note": "İşaretleme ve teknik sinyaller tamamlanmalı."
+      },
+      "citation_visibility": {
+        "title": "Atıf görünürlüğü",
+        "note": "Kaynak görünürlüğü biraz daha güçlendirilmeli."
+      }
+    },
+    "open_points": {
+      "item_1": "Ana program ve hizmet anlatımı ilk ekranda daha net özetlenmeli.",
+      "item_2": "Kurumsal sayfalarda kullanılan dil aynı tona çekilmeli.",
+      "item_3": "Toplantı öncesi paylaşılacak özet PDF hazır tutulmalı."
+    },
+    "strengths": {
+      "item_1": "THWS adı ve alan adı tutarlı görünüyor.",
+      "item_2": "Temel yapı sade olduğu için anlatımı netleştirmek kolay.",
+      "item_3": "Demo veri ile skor hareketi rahatça gösterilebiliyor."
+    },
+    "reports": {
+      "meeting_summary": {
+        "title": "Toplantı özeti raporu",
+        "status": "Hazırlanıyor",
+        "eta": "Bugün 16:00",
+        "note": "Yarınki görüşme için sade PDF çıktı hazırlanır."
+      },
+      "weekly_summary": {
+        "title": "Haftalık skor özeti",
+        "status": "Planlandı",
+        "eta": "Her Pazartesi 09:00",
+        "note": "Skor değişimi ve açık maddeler tek sayfada toplanır."
+      }
+    },
+    "llm_models": {
+      "chatgpt": {
+        "name": "ChatGPT",
+        "summary": "Program anlatımını net veriyor ve ana sayfayı sık kullanıyor."
+      },
+      "gemini": {
+        "name": "Gemini",
+        "summary": "Kurumsal dili güçlü buluyor ancak kaynak çeşitliliği daha sınırlı."
+      },
+      "perplexity": {
+        "name": "Perplexity",
+        "summary": "Kaynak odaklı cevap veriyor, araştırma ve duyuru sayfalarını öne çıkarıyor."
+      },
+      "claude": {
+        "name": "Claude",
+        "summary": "Dengeli özet sunuyor, ancak uluslararası içerikte daha fazla bağlam arıyor."
+      }
+    },
+    "tones": {
+      "clear": "Kısa ve doğrudan",
+      "formal": "Kurumsal ve resmi",
+      "research": "Kaynak odaklı",
+      "balanced": "Dengeli ve açıklayıcı"
+    },
+    "sources": {
+      "study_programs": {
+        "title": "Program sayfaları"
+      },
+      "admissions": {
+        "title": "Başvuru ve kabul"
+      },
+      "research": {
+        "title": "Araştırma ve yayınlar"
+      },
+      "homepage": {
+        "title": "Ana sayfa"
+      },
+      "international_office": {
+        "title": "Uluslararası ofis"
+      }
+    },
+    "competitors": {
+      "thws": {
+        "name": "THWS",
+        "domain": "thws.de"
+      },
+      "uni_wuerzburg": {
+        "name": "Universität Würzburg",
+        "domain": "uni-wuerzburg.de"
+      },
+      "hs_ansbach": {
+        "name": "Hochschule Ansbach",
+        "domain": "hs-ansbach.de"
+      },
+      "uni_bamberg": {
+        "name": "Universität Bamberg",
+        "domain": "uni-bamberg.de"
+      }
+    },
+    "time_comparison": {
+      "baseline": "İlk ölçüm",
+      "last_week": "Geçen hafta",
+      "current": "Güncel durum"
+    },
+    "response_questions": {
+      "programs": "THWS hangi program ve alanlarda öne çıkıyor?",
+      "international": "THWS uluslararası öğrenciler için nasıl görünüyor?"
+    },
+    "llm_answers": {
+      "programs": {
+        "chatgpt": "THWS'yi uygulamalı programlar ve teknik alanlarda net konumlandırıyor.",
+        "gemini": "Program çeşitliliğini doğru aktarıyor ama örnek sayfa bağı daha zayıf kalıyor.",
+        "perplexity": "Program yanıtını kaynaklarla besliyor ve özellikle bölüm sayfalarını öne çıkarıyor.",
+        "claude": "Akademik yapı ve uygulama dengesini birlikte anlatıyor."
+      },
+      "international": {
+        "chatgpt": "Uluslararası ofis ve genel öğrenci desteğini öne çıkarıyor.",
+        "gemini": "Kurumsal tonu güçlü veriyor ama öğrenci deneyimi örnekleri sınırlı.",
+        "perplexity": "İngilizce sayfa ve başvuru akışını referanslayarak cevap kuruyor.",
+        "claude": "Destek alanlarını düzgün özetliyor, daha fazla örnek öğrenci bağlamı arıyor."
+      }
+    },
+    "focus_areas": {
+      "program_clarity": {
+        "title": "Program anlatımı",
+        "note": "İlk ekranda daha kısa ve karşılaştırmalı bir akademik özet gerekli."
+      },
+      "entity_markup": {
+        "title": "Entity ve schema işaretleri",
+        "note": "Kurumsal yapı ve bölüm ilişkileri daha net işaretlenmeli."
+      },
+      "international_pages": {
+        "title": "Uluslararası sayfalar",
+        "note": "İngilizce içerikte öğrenci yolculuğu daha görünür hale getirilmeli."
+      }
+    },
+    "impacts": {
+      "high": "Yüksek",
+      "medium": "Orta"
+    }
+  },
+  "auth": {
+    "login_title": "Oturum Aç",
+    "login_sub": "Hesabınıza erişmek için bilgilerinizi girin",
+    "email": "E-posta Adresi",
+    "password": "Şifre",
+    "forgot_password": "Şifremi unuttum?",
+    "remember_me": "Beni hatırla",
+    "sign_in": "Giriş Yap",
+    "no_account": "Hesabınız yok mu?",
+    "sign_up": "Ücretsiz kaydolun",
+    "register_title": "Hesap Oluştur",
+    "register_sub": "14 günlük ücretsiz denemenizi başlatmak için bilgilerinizi girin",
+    "full_name": "Ad Soyad",
+    "confirm_password": "Şifreyi Onayla",
+    "create_account": "Hesap Oluştur",
+    "have_account": "Zaten bir hesabınız var mı?",
+    "terms": "Kaydolarak Hizmet Şartlarımızı ve Gizlilik Politikamızı kabul etmiş olursunuz."
+  },
+  "ai_pipeline_admin": {
+    "badge": "Admin yapılandırması",
+    "title": "AI Pipeline",
+    "subtitle": "Content type, kriter mapping ve prompt metinlerini buradan yönet.",
+    "loading": "Pipeline yapılandırması yükleniyor...",
+    "config_error": "Pipeline yapılandırması alınamadı.",
+    "manual_run_title": "Manuel değerlendirme",
+    "manual_run_note": "Crawl edilmiş sayfalar için page-level GEO değerlendirmesini başlatır.",
+    "run": "Run başlat",
+    "running": "Flow çalışıyor...",
+    "running_short": "Run çalışıyor",
+    "run_done": "{count} sayfa için run tamamlandı.",
+    "run_redirecting": "{count} sayfa için run tamamlandı. Rapor Merkezi açılıyor...",
+    "run_error": "Run başlatılamadı.",
+    "mapping_title": "Content type kriter mapping",
+    "save": "Kaydet",
+    "saving": "Kaydediliyor",
+    "steps_title": "Prompt step’leri",
+    "save_prompt": "Prompt kaydet",
+    "depends_on": "bağlı step",
+    "fetch_site_title": "Site fetch et",
+    "fetch_site_note": "Yeni bir domaini projeye alır, sayfaları keşfeder ve içerik çıkarımını çalıştırır.",
+    "fetch_page_badge": "Crawl ve analiz başlangıcı",
+    "fetch_page_title": "Site Fetch",
+    "fetch_page_subtitle": "Yeni bir URL gir, sayfaları çek ve işlem bittiğinde doğrudan Rapor Merkezi sonucuna git.",
+    "fetch_site": "Fetch başlat",
+    "fetch_running_short": "Fetch ediliyor",
+    "site_url_placeholder": "https://example.com",
+    "sitemap_url_placeholder": "Opsiyonel sitemap URL",
+    "run_ai_after_fetch": "Fetch sonrası AI run",
+    "fetch_running": "Site fetch ediliyor...",
+    "fetch_done": "{domain} fetch edildi. AI run sayısı: {aiCount}.",
+    "fetch_redirecting": "{domain} fetch edildi. Rapor Merkezi açılıyor...",
+    "fetch_error": "Site fetch edilemedi.",
+    "fetch_scope_domain": "Bu URL seed olarak kullanılır. Sistem sadece aynı domain/host içindeki linkleri takip eder. Örneğin fiw.thws.de/studienangebot/ girilirse fiw.thws.de altında keşfedilen iç linkler discovery limit kadar alınır; başka domainlere çıkılmaz.",
+    "fetch_scope_single": "Sadece bu URL modu açık. Sistem verilen tek sayfayı alır, 1 sayfa crawl eder ve işaretliyse sadece bu sayfayı AI pipeline’a sokar.",
+    "single_page_only": "Sadece bu URL",
+    "discovery_limit": "Keşif limiti",
+    "worker_limit": "Crawl limiti",
+    "ai_limit": "AI limiti",
+    "content_types": {
+      "program_description": {
+        "name": "Program açıklaması",
+        "description": "Bachelor, Master veya sertifika programını; müfredatı, kabul şartlarını ya da kariyer çıktısını anlatan sayfalar."
+      },
+      "admissions": {
+        "name": "Başvuru",
+        "description": "Başvuru süreci, gerekli belgeler, son tarihler veya başvuru etkinliklerini anlatan sayfalar."
+      },
+      "contact_dates": {
+        "name": "İletişim & Tarihler",
+        "description": "Kişiler, departmanlar, telefonlar, e-posta adresleri, çalışma saatleri veya tarih ve deadline listeleri."
+      },
+      "faq": {
+        "name": "SSS",
+        "description": "Sık sorulan sorular ve cevapları şeklinde yapılandırılmış içerikler."
+      },
+      "advising_target_support": {
+        "name": "Danışmanlık & Hedef grup destekleri",
+        "description": "Danışmanlık, student ambassador programları veya özel hedef gruplara yönelik destek sayfaları."
+      },
+      "campus_life": {
+        "name": "Kampüs & Yaşam",
+        "description": "Öğrenci yaşamı, konaklama, kütüphane, tesisler, kulüpler veya kampüs olanakları."
+      },
+      "news_newsletter": {
+        "name": "Haberler, duyurular & newsletter",
+        "description": "Tarihli haberler, duyurular, basın bültenleri veya newsletter içerikleri."
+      }
+    },
+    "criteria": {
+      "direct_information_coverage": { "name": "Doğrudan bilgi kapsamı" },
+      "unique_reference_content": { "name": "Özgün referans içerik" },
+      "logical_correctness": { "name": "Mantıksal doğruluk" },
+      "contextual_integrity": { "name": "Bağlamsal bütünlük" },
+      "authority_signal": { "name": "Otorite sinyali" },
+      "citation_capability": { "name": "Alıntılanabilirlik" }
+    }
+  }
+}
