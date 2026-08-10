@@ -210,6 +210,7 @@ def sitemap_flow(
                 project_id=resolved_project_id,
                 url=page.url,
                 lastmod=_parse_lastmod(page.lastmod),
+                force_pending=True,
             )
             fallback_source_pages_by_url[url_obj.url] = url_obj
 

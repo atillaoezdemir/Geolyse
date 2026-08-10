@@ -15,8 +15,8 @@ class ProjectResponseDto(BaseModel):
     sitemap_url: str
     keywords: list[str]
     data_sources: list[dict[str, object]]
-    include_url_prefixes: list[str]
-    exclude_url_prefixes: list[str]
+    include_url_prefixes: list[str] = Field(default_factory=list)
+    exclude_url_prefixes: list[str] = Field(default_factory=list)
     scan_interval_minutes: int | None
     last_scan_at: datetime | None
     status: ProjectStatus

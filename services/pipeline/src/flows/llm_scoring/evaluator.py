@@ -1,0 +1,385 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from packages.core.db.models.LLMContentType import LLMContentType
+from packages.core.db.models.LLMContentTypeCriterion import LLMContentTypeCriterion
+from packages.core.db.models.LLMCriterion import LLMCriterion
+from packages.core.db.models.LLMCriterionStep import LLMCriterionStep
+from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
+from packages.core.db.models.LLMStepResult import LLMStepResult
+from packages.core.db.models.LLMStepRun import LLMStepRun
+from packages.core.db.models.URL import URL, URLStatus
+from packages.core.llm_pipeline.config_service import ensure_default_llm_config
+from .client import LLMClient
+from .parsers import ParsedStepOutput, parse_step_output
+
+
+CONTENT_TYPE_NAME_TO_CODE = {
+    "studiengangsbeschreibung": "program_description",
+    "bewerbung": "admissions",
+    "kontakt & termine": "contact_dates",
+    "faq": "faq",
+    "beratung & zielgruppenangebote": "advising_target_support",
+    "campus & leben": "campus_life",
+    "aktuelles, meldungen & newsletter": "news_newsletter",
+}
+
+
+@dataclass(frozen=True)
+class EvaluationSummary:
+    evaluation_run_id: UUID
+    url_id: UUID
+    status: str
+    final_score: float | None
+    scored_criteria: int
+
+
+def evaluate_project_pages(
+    session: Session,
+    project_id: UUID,
+    client: LLMClient,
+    limit: int = 20,
+    force: bool = False,
+    url_ids: list[UUID] | None = None,
+) -> list[EvaluationSummary]:
+    ensure_default_llm_config(session)
+    pages = _find_pages_to_evaluate(
+        session=session,
+        project_id=project_id,
+        limit=limit,
+        force=force,
+        url_ids=url_ids,
+    )
+    summaries = []
+    for page in pages:
+        summaries.append(evaluate_page(session=session, page=page, client=client))
+    return summaries
+
+
+def evaluate_page(session: Session, page: URL, client: LLMClient) -> EvaluationSummary:
+    ensure_default_llm_config(session)
+    content = (page.first_500_words or "").strip()
+    if not content:
+        raise ValueError(f"URL has no extracted content: {page.id}")
+
+    started_at = datetime.now()
+    evaluation = LLMPageEvaluationRun(
+        project_id=page.project_id,
+        url_id=page.id,
+        content_type_id=None,
+        page_url=page.url,
+        content_snapshot=content,
+        status="running",
+        provider=client.provider,
+        model=client.model,
+        trigger_source="manual",
+        final_score=None,
+        final_score_max=None,
+        summary=None,
+        gaps=[],
+        recommendations=[],
+        error_message=None,
+        started_at=started_at,
+        finished_at=None,
+    )
+    session.add(evaluation)
+    session.flush()
+
+    step_outputs: dict[str, ParsedStepOutput] = {}
+    step_raw_outputs: dict[str, str] = {}
+    failed_steps = 0
+
+    detect_step = _get_step(session, "detectContentType")
+    detect_result = _run_step(
+        session=session,
+        evaluation=evaluation,
+        page=page,
+        content_type_id=None,
+        criterion_id=None,
+        step=detect_step,
+        input_payload={"content": content},
+        client=client,
+    )
+    step_outputs[detect_step.code] = detect_result.parsed
+    step_raw_outputs[detect_step.code] = detect_result.raw_response
+    if detect_result.parsed.parse_status != "parsed":
+        failed_steps += 1
+
+    content_type = _resolve_content_type(session, detect_result.parsed.parsed_output)
+    if content_type is None:
+        content_type = _get_content_type_by_code(session, "program_description")
+    evaluation.content_type_id = content_type.id if content_type else None
+
+    criteria = _criteria_for_content_type(session, content_type.id if content_type else None)
+    criterion_scores: list[float] = []
+    gaps: list[str] = []
+    recommendations: list[str] = []
+    summaries: list[str] = []
+
+    for criterion in criteria:
+        criterion_steps = _steps_for_criterion(session, criterion.id)
+        latest_scoring_output: ParsedStepOutput | None = None
+        parent_step_run_id: UUID | None = None
+        for step in criterion_steps:
+            input_payload = _build_input_payload(
+                content=content,
+                step=step,
+                step_raw_outputs=step_raw_outputs,
+            )
+            run_result = _run_step(
+                session=session,
+                evaluation=evaluation,
+                page=page,
+                content_type_id=content_type.id if content_type else None,
+                criterion_id=criterion.id,
+                step=step,
+                input_payload=input_payload,
+                client=client,
+                parent_step_run_id=parent_step_run_id,
+            )
+            parent_step_run_id = run_result.step_run_id
+            step_outputs[step.code] = run_result.parsed
+            step_raw_outputs[step.code] = run_result.raw_response
+            if run_result.parsed.parse_status != "parsed":
+                failed_steps += 1
+            if run_result.parsed.score is not None:
+                latest_scoring_output = run_result.parsed
+            if run_result.parsed.gaps:
+                gaps.extend(run_result.parsed.gaps)
+            if run_result.parsed.recommendations:
+                recommendations.extend(run_result.parsed.recommendations)
+            if run_result.parsed.summary:
+                summaries.append(run_result.parsed.summary)
+
+        if latest_scoring_output:
+            criterion_scores.append(_normalize_score(latest_scoring_output))
+
+    final_score = round(sum(criterion_scores) / len(criterion_scores), 2) if criterion_scores else None
+    evaluation.final_score = final_score
+    evaluation.final_score_max = 100.0 if final_score is not None else None
+    evaluation.status = "completed" if failed_steps == 0 else "partial" if criterion_scores else "failed"
+    evaluation.summary = _join_unique(summaries[:3]) or None
+    evaluation.gaps = _unique(gaps)
+    evaluation.recommendations = _unique(recommendations)
+    evaluation.finished_at = datetime.now()
+    session.flush()
+
+    return EvaluationSummary(
+        evaluation_run_id=evaluation.id,
+        url_id=page.id,
+        status=evaluation.status,
+        final_score=evaluation.final_score,
+        scored_criteria=len(criterion_scores),
+    )
+
+
+@dataclass(frozen=True)
+class StepRunResult:
+    step_run_id: UUID
+    parsed: ParsedStepOutput
+    raw_response: str
+
+
+def _run_step(
+    session: Session,
+    evaluation: LLMPageEvaluationRun,
+    page: URL,
+    content_type_id: UUID | None,
+    criterion_id: UUID | None,
+    step: LLMCriterionStep,
+    input_payload: dict[str, object],
+    client: LLMClient,
+    parent_step_run_id: UUID | None = None,
+) -> StepRunResult:
+    started_at = datetime.now()
+    rendered_prompt = _render_prompt(step.prompt_template, input_payload)
+    step_run = LLMStepRun(
+        page_evaluation_run_id=evaluation.id,
+        project_id=page.project_id,
+        url_id=page.id,
+        content_type_id=content_type_id,
+        criterion_id=criterion_id,
+        step_id=step.id,
+        parent_step_run_id=parent_step_run_id,
+        page_url=page.url,
+        step_code=step.code,
+        status="running",
+        provider=client.provider,
+        model=client.model,
+        input_payload=input_payload,
+        prompt_template=step.prompt_template,
+        rendered_prompt=rendered_prompt,
+        error_message=None,
+        started_at=started_at,
+        finished_at=None,
+    )
+    session.add(step_run)
+    session.flush()
+
+    raw_response = ""
+    try:
+        raw_response = client.generate(rendered_prompt)
+        parsed = parse_step_output(step.parser_code, raw_response)
+        step_run.status = "completed" if parsed.parse_status == "parsed" else "parse_failed"
+    except Exception as exc:
+        parsed = ParsedStepOutput(
+            parsed_output={"error": str(exc)},
+            parse_status="failed",
+            gaps=[str(exc)],
+        )
+        step_run.status = "failed"
+        step_run.error_message = str(exc)
+
+    step_run.finished_at = datetime.now()
+    session.add(
+        LLMStepResult(
+            step_run_id=step_run.id,
+            raw_response=raw_response,
+            parsed_output=parsed.parsed_output,
+            parse_status=parsed.parse_status,
+            score=parsed.score,
+            score_max=parsed.score_max,
+            summary=parsed.summary,
+            gaps=parsed.gaps or [],
+            recommendations=parsed.recommendations or [],
+        )
+    )
+    session.flush()
+    return StepRunResult(step_run_id=step_run.id, parsed=parsed, raw_response=raw_response)
+
+
+def _find_pages_to_evaluate(
+    session: Session,
+    project_id: UUID,
+    limit: int,
+    force: bool,
+    url_ids: list[UUID] | None,
+) -> list[URL]:
+    stmt = (
+        select(URL)
+        .where(URL.project_id == project_id)
+        .where(URL.status == URLStatus.DONE)
+        .where(URL.first_500_words.is_not(None))
+        .order_by(URL.last_crawled.desc().nullslast(), URL.updated_at.desc())
+        .limit(max(1, min(limit, 100)))
+    )
+    if url_ids:
+        stmt = stmt.where(URL.id.in_(url_ids))
+    if not force:
+        completed = (
+            select(LLMPageEvaluationRun.url_id)
+            .where(LLMPageEvaluationRun.project_id == project_id)
+            .where(LLMPageEvaluationRun.status.in_(["completed", "partial"]))
+        )
+        stmt = stmt.where(URL.id.not_in(completed))
+    return list(session.scalars(stmt).all())
+
+
+def _get_step(session: Session, code: str) -> LLMCriterionStep:
+    step = session.scalar(
+        select(LLMCriterionStep)
+        .where(LLMCriterionStep.code == code)
+        .where(LLMCriterionStep.is_active.is_(True))
+        .limit(1)
+    )
+    if step is None:
+        raise ValueError(f"LLM step is not configured: {code}")
+    return step
+
+
+def _get_content_type_by_code(session: Session, code: str) -> LLMContentType | None:
+    return session.scalar(select(LLMContentType).where(LLMContentType.code == code).limit(1))
+
+
+def _resolve_content_type(
+    session: Session,
+    parsed_output: dict[str, object],
+) -> LLMContentType | None:
+    raw_content_type = str(parsed_output.get("content_type") or "").strip().lower()
+    for name, code in CONTENT_TYPE_NAME_TO_CODE.items():
+        if raw_content_type.startswith(name):
+            return _get_content_type_by_code(session, code)
+    return _get_content_type_by_code(session, raw_content_type)
+
+
+def _criteria_for_content_type(session: Session, content_type_id: UUID | None) -> list[LLMCriterion]:
+    if content_type_id is None:
+        return []
+    return list(
+        session.scalars(
+            select(LLMCriterion)
+            .join(LLMContentTypeCriterion, LLMContentTypeCriterion.criterion_id == LLMCriterion.id)
+            .where(LLMContentTypeCriterion.content_type_id == content_type_id)
+            .where(LLMContentTypeCriterion.is_enabled.is_(True))
+            .where(LLMCriterion.is_active.is_(True))
+            .order_by(LLMContentTypeCriterion.sort_order, LLMCriterion.sort_order)
+        ).all()
+    )
+
+
+def _steps_for_criterion(session: Session, criterion_id: UUID) -> list[LLMCriterionStep]:
+    return list(
+        session.scalars(
+            select(LLMCriterionStep)
+            .where(LLMCriterionStep.criterion_id == criterion_id)
+            .where(LLMCriterionStep.is_active.is_(True))
+            .order_by(LLMCriterionStep.sort_order)
+        ).all()
+    )
+
+
+def _build_input_payload(
+    content: str,
+    step: LLMCriterionStep,
+    step_raw_outputs: dict[str, str],
+) -> dict[str, object]:
+    payload: dict[str, object] = {"content": content}
+    if step.depends_on_step_code:
+        raw_dependency = step_raw_outputs.get(step.depends_on_step_code, "")
+        if step.code == "scoreCoverage":
+            payload["generated_questions"] = raw_dependency
+        elif step.code == "scoreUniqueness":
+            payload["detected_candidates"] = raw_dependency
+        elif step.code == "scoreRelationshipDepth":
+            payload["extracted_relationships"] = raw_dependency
+        elif step.code == "scoreAuthoritySignals":
+            payload["extracted_evidence"] = raw_dependency
+    return payload
+
+
+def _render_prompt(template: str, values: dict[str, object]) -> str:
+    rendered = template
+    for key, value in values.items():
+        rendered = rendered.replace("{{" + key + "}}", str(value))
+    return rendered
+
+
+def _normalize_score(output: ParsedStepOutput) -> float:
+    if output.score is None:
+        return 0.0
+    if output.score_max is None:
+        return float(output.score)
+    if output.score_max == 0:
+        return 0.0
+    return round((output.score / output.score_max) * 100, 2)
+
+
+def _unique(values: list[str]) -> list[str]:
+    seen = set()
+    result = []
+    for value in values:
+        clean = value.strip()
+        if clean and clean not in seen:
+            result.append(clean)
+            seen.add(clean)
+    return result
+
+
+def _join_unique(values: list[str]) -> str:
+    return " | ".join(_unique(values))
