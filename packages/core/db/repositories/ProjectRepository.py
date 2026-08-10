@@ -215,3 +215,13 @@ class ProjectRepository(BaseRepository[Project]):
         project.exclude_url_prefixes = exclude_url_prefixes
 
         return project
+
+    @staticmethod
+    def update(session: Session, project: Project, values: dict[str, Any]) -> Project:
+        for field_name, value in values.items():
+            setattr(project, field_name, value)
+        return project
+
+    @staticmethod
+    def delete(session: Session, project: Project) -> None:
+        session.delete(project)

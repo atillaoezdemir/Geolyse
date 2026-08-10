@@ -9,7 +9,9 @@ from packages.core.db.models.Base import BaseModel
 class ProjectGoogleMapsSource(BaseModel):
     __tablename__ = "project_google_maps_sources"
 
-    project_id: MappedColumn[UUID] = mapped_column(ForeignKey("projects.id"), nullable=False)
+    project_id: MappedColumn[UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
 
     google_maps_url: MappedColumn[str] = mapped_column(Text, nullable=False)
     place_id: MappedColumn[str] = mapped_column(String, nullable=True)
