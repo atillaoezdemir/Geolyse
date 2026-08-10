@@ -1,0 +1,627 @@
+{
+  "common": {
+    "welcome": "Welcome Back",
+    "welcome_sub": "Here's what's happening with your projects today.",
+    "search": "Search...",
+    "search_projects": "Search projects or domains...",
+    "filters": "Filters",
+    "create_project": "Create New Project",
+    "view_all": "View All",
+    "last_scan": "Last scan",
+    "status": "Status",
+    "active": "Active",
+    "warning": "Warning",
+    "critical": "Critical",
+    "all": "All",
+    "archived": "Archived",
+    "reset": "Reset",
+    "sync": "Sync Data",
+    "actions": "Actions",
+    "mapping_insights": "Mapping Insights...",
+    "error_loading": "Error loading visualization",
+    "layers": "Layers",
+    "drag_to_rotate": "Drag to Rotate"
+  },
+  "sidebar": {
+    "dashboard": "Dashboard",
+    "projects": "THWS Project Summary",
+    "create": "New Project",
+    "reports": "Reports Center",
+    "alerts": "Alerts",
+    "recommendations": "Report Request",
+    "integrations": "Integrations",
+    "billing": "Billing",
+    "support": "Support",
+    "settings": "Settings",
+    "light_mode": "Light Mode",
+    "dark_mode": "Dark Mode",
+    "pro_plan": "Pro Plan",
+    "enterprise_plan": "Enterprise Plan",
+    "logout": "Log Out",
+    "project_active": "Project Active",
+    "back_to_projects": "Back to Projects",
+    "search_placeholder": "Search...",
+    "sub_overview": "Overview",
+    "sub_geo_score": "Score Detail",
+    "sub_keywords": "Keywords",
+    "sub_ai_engines": "Model View",
+    "sub_geo_insights": "Regional View",
+    "sub_recommendations": "Report Request",
+    "sub_settings": "Settings",
+    "project_summary": "Single Project View",
+    "full_mode_section": "Expanded View",
+    "full_mode_title": "Open expanded view",
+    "full_mode_subtitle": "Show the existing frontend pages",
+    "thws_mode_title": "Back to THWS mode",
+    "thws_mode_subtitle": "Return to the single-project view",
+    "site_fetch": "Site Fetch",
+    "ai_pipeline": "AI Pipeline"
+  },
+  "dashboard": {
+    "total_projects": "Total Projects",
+    "system_health": "System Health",
+    "active_scans": "Active Scans",
+    "response_time": "Response Time",
+    "performance_analysis": "Performance Analysis",
+    "last_12_months": "Last 12 months",
+    "visibility_change_title": "Visibility Change",
+    "visibility_change_subtitle": "How much visibility increased across the last 12 months.",
+    "activities": "Recent Activities",
+    "activity_project": "A new project was added to the workspace.",
+    "activity_scan": "A scheduled scan completed successfully.",
+    "time_2h": "2 hours ago",
+    "time_5h": "5 hours ago"
+  },
+  "projects": {
+    "title": "Single Project View",
+    "subtitle": "This area keeps the flow focused on one project.",
+    "avg_geo_score": "Average GEO Score",
+    "total_analyzed": "Total Analyzed",
+    "critical_alerts": "Critical Alerts",
+    "project_domain": "Project & Domain",
+    "geo_score": "Geo Score",
+    "last_scan": "Last Scan",
+    "scans_count": "{count} scans",
+    "vs_last_month": "vs last month",
+    "platform_count": "Across all platforms",
+    "requires_action": "Requires immediate action"
+  },
+  "project_overview": {
+    "geo_visibility_trend": "GEO Visibility Trend",
+    "global_impact": "Global impact tracking over 12 months",
+    "current": "Current",
+    "previous": "Previous",
+    "top_issues": "Top Issues",
+    "ai_recommended": "AI Recommended",
+    "fix_automatically": "Fix Automatically",
+    "pro_tip": "Pro Tip",
+    "read_full_report": "Read Full Report",
+    "impact_high": "High Impact",
+    "impact_medium": "Medium Impact",
+    "impact_low": "Low Impact"
+  },
+  "geo_score": {
+    "denge_analizi": "Geo Balance Analysis",
+    "denge_analizi_sub": "This radar chart shows the distribution across 4 main categories. A balanced distribution is critical for a perfect GEO score.",
+    "projected_score": "Projected Score",
+    "target": "Target",
+    "projected_sub": "If current recommendations are implemented, your score could reach {score}% in the next 30 days.",
+    "view_ai_recommendations": "View AI Recommendations",
+    "score_breakdown": "Score Breakdown",
+    "deep_dive": "A concise summary of the score drivers",
+    "total_score": "Total Score",
+    "strongest_area": "Strongest area",
+    "needs_attention": "Needs attention",
+    "breakdown_subtitle": "This screen shows which topics currently carry the score.",
+    "benchmark_overlay_title": "Benchmark overlay",
+    "benchmark_overlay_subtitle": "Shows the THWS score next to the benchmark level.",
+    "benchmark_value": "Benchmark",
+    "time_delta_title": "Time delta summary",
+    "time_delta_subtitle": "Baseline, last week, and current state appear in one block.",
+    "visibility_value": "Visibility",
+    "citations_value": "Citations",
+    "summary_gap_title": "Score gap note",
+    "summary_gap_body": "THWS is currently at %{current}. The visible leader {leaderName} is at %{leader}."
+  },
+  "keywords": {
+    "title": "Tracked Keywords",
+    "subtitle": "A concise view of the search terms affecting visibility.",
+    "search_placeholder": "Filter keywords by name or intent...",
+    "add_keyword": "Add Keyword",
+    "table_header_keyword": "Keyword",
+    "table_header_volume": "Volume",
+    "table_header_intent": "Intent",
+    "table_header_trend": "7D Trend",
+    "table_header_impact": "Impact",
+    "intent_commercial": "Commercial",
+    "intent_informational": "Informational",
+    "intent_transactional": "Transactional",
+    "intent_navigational": "Navigational"
+  },
+  "ai_engines": {
+    "title": "Model View",
+    "subtitle": "A concise view of brand visibility across models.",
+    "visibility_rate": "Visibility Rate",
+    "citation_frequency": "High citation frequency",
+    "mentions_trend": "30D Mentions Trend",
+    "perception_title": "Model Perception",
+    "perception_desc": "Most models perceive your brand as",
+    "perception_tag": "Reliable & Premium",
+    "sources_title": "Source Citations",
+    "sources_subtitle": "Top platforms cited by AI models when mentioning you."
+  },
+  "geo_insights": {
+    "title": "Regional View",
+    "subtitle": "A concise view of visibility across regions.",
+    "heatmap_title": "Global Visibility Heatmap",
+    "regional_scores": "Regional Performance",
+    "regional_subtitle": "Visibility breakdown by continent",
+    "language_distribution": "Language Distribution",
+    "language_subtitle": "AI mention frequency by language",
+    "top_cities": "Top Cities",
+    "top_cities_subtitle": "High impact urban areas",
+    "view_city_breakdown": "View Detailed City Analytics",
+    "high_visibility": "High Visibility",
+    "medium_visibility": "Medium Visibility",
+    "low_visibility": "Low Visibility"
+  },
+  "settings": {
+    "title": "Project Settings",
+    "subtitle": "Core tracking settings for this project.",
+    "identity_title": "Project Identity",
+    "identity_desc": "Manage your project name, target domain, and primary industry category.",
+    "scan_title": "Scan Frequency",
+    "scan_desc": "Control how often our engines crawl and analyze your visibility across AI models.",
+    "notifications_title": "Alert Notifications",
+    "notifications_desc": "Get notified when your GEO score drops or when critical issues are detected.",
+    "privacy_title": "Privacy & Access",
+    "privacy_desc": "Manage who can view this project and its detailed analytics reports.",
+    "danger_zone": "Danger Zone",
+    "danger_desc": "Permanently delete this project and all its historical scan data.",
+    "delete_project": "Delete Project",
+    "save_changes": "Save All Changes",
+    "daily": "Daily",
+    "weekly": "Weekly",
+    "monthly": "Monthly"
+  },
+  "recommendations": {
+    "title": "Action List",
+    "subtitle": "Additional project pages remain available here.",
+    "potential_impact": "Potential Impact",
+    "total_recommendations": "Total Tasks",
+    "high_impact": "High Impact",
+    "quick_wins": "Quick Steps",
+    "filter_all": "All Actions",
+    "filter_technical": "Technical",
+    "filter_content": "Content",
+    "filter_strategy": "Strategy",
+    "table_header_task": "Task & Note",
+    "table_header_impact": "Impact",
+    "table_header_effort": "Effort",
+    "table_header_gain": "Est. Gain",
+    "apply_fix": "Apply Fix",
+    "mark_done": "Mark as Done",
+    "impact_high": "High",
+    "impact_medium": "Medium",
+    "impact_low": "Low",
+    "effort_easy": "Easy",
+    "effort_medium": "Medium",
+    "effort_hard": "Hard",
+    "task_1_title": "Optimize Meta Descriptions for Gemini",
+    "task_1_desc": "Current meta descriptions are too long for Gemini's summary engine. Shorten to 155 characters.",
+    "task_2_title": "Add Semantic Schema Markup",
+    "task_2_desc": "Include Organization and Product schema to improve citation frequency in Perplexity.",
+    "task_3_title": "Content Gap: AI Ethics",
+    "task_3_desc": "A few core content topics are still missing on the domain."
+  },
+  "thws": {
+    "mode_subtitle": "THWS mode",
+    "active_domain_label": "Tracked domain",
+    "single_project_hint": "This flow runs on a single project.",
+    "dashboard_badge": "Meeting-ready view",
+    "dashboard_title": "Overview",
+    "dashboard_subtitle": "Summarizes score tracking, open points, and reporting for THWS on one screen.",
+    "open_detail": "Open detail view",
+    "request_report": "Request grouped report",
+    "tracked_site": "Tracked site",
+    "current_score": "Current GEO score",
+    "score_delta": "+{delta} points compared to the previous reading",
+    "next_scan": "Next scan",
+    "demo_note": "Runs with demo data.",
+    "score_flow_title": "Recent score flow",
+    "score_flow_subtitle": "Shows the weekly movement in a short format.",
+    "meeting_focus_title": "Meeting focus",
+    "meeting_focus_subtitle": "Keeps the key talking points visible.",
+    "llm_center_title": "LLM response center",
+    "llm_center_subtitle": "A concise view of the dummy responses produced by the models about THWS.",
+    "visibility_score": "Visibility",
+    "citation_count": "Citations",
+    "trust_score": "Trust",
+    "answer_tone": "Answer tone",
+    "model_snapshot_title": "Model comparison snapshot",
+    "model_snapshot_subtitle": "Shows the visibility level of the four models side by side.",
+    "time_delta_title": "Before / after view",
+    "time_delta_subtitle": "A short difference view from the baseline to today.",
+    "benchmark_title": "University benchmark",
+    "benchmark_subtitle": "A short THWS comparison against 2-3 dummy universities.",
+    "benchmark_rank": "Rank",
+    "citation_share": "Citation share",
+    "structured_signals": "Structured signals",
+    "citation_table_title": "Source / citation table",
+    "citation_table_subtitle": "Shows which THWS page appears more often in which model.",
+    "citations_short": "cites",
+    "confidence_short": "confidence",
+    "benchmark_gap_title": "Benchmark note",
+    "benchmark_gap_body": "THWS is currently at %{current}. The visible leader {leaderName} is at %{leader}.",
+    "report_status_title": "Report status",
+    "expected_output": "Expected output",
+    "single_project_badge": "Single project flow",
+    "tracked_site_title": "THWS project summary",
+    "tracked_site_subtitle": "Keeps the demo focused on one domain without project selection.",
+    "ready_reports": "Prepared reports",
+    "go_to_report_center": "Go to reports center",
+    "summary_llm_teaser_title": "Model view summary",
+    "summary_llm_teaser_subtitle": "Shows the strongest model signal before going into detail.",
+    "best_model_hint": "The strongest model view right now: {model}.",
+    "summary_benchmark_title": "Benchmark summary",
+    "summary_benchmark_subtitle": "A short view of THWS among the dummy universities.",
+    "score_level": "Score level",
+    "score_level_note": "The score is recovering compared to the last reading.",
+    "next_scan_note": "Can be refreshed again before the meeting.",
+    "report_recipient": "Report recipient",
+    "report_recipient_note": "The PDF output will be routed to this address.",
+    "score_distribution": "Score distribution",
+    "meeting_notes": "Meeting notes",
+    "strengths_title": "Strengths",
+    "weekly_score_summary": "Weekly score summary",
+    "answer_comparison_title": "Model answer differences",
+    "answer_comparison_subtitle": "Shows how the models answer the same question differently.",
+    "focus_matrix_title": "Focus matrix",
+    "focus_matrix_subtitle": "Collects the improvement areas to mention in the meeting by priority.",
+    "benchmark_ladder_title": "Benchmark ladder",
+    "benchmark_ladder_subtitle": "Compares THWS and the other universities on one line.",
+    "source_table_title": "Source view",
+    "source_table_subtitle": "Shows which THWS page the models rely on more heavily.",
+    "dashboard_detail_teaser_title": "What is in the detail view?",
+    "dashboard_detail_teaser_subtitle": "Model answers, benchmark signals, and source visibility are shown in more detail in the overview.",
+    "detail_teaser_models": "Model view",
+    "detail_teaser_benchmark": "Benchmark block",
+    "detail_teaser_focus": "Focus area",
+    "dashboard_detail_teaser_note": "The main dashboard stays short. Benchmark, model differences, and source details live in the overview.",
+    "score_flow_average": "Weekly average",
+    "score_flow_best_day": "Strongest day",
+    "score_flow_range": "Weekly range"
+  },
+  "project_detail": {
+    "back_to_summary": "Back to THWS summary",
+    "refresh_score": "Refresh score",
+    "active_domain": "Active domain",
+    "last_scan": "Last scan",
+    "current_geo_score": "Current GEO score"
+  },
+  "reports_center": {
+    "badge": "Executive report center",
+    "title": "Reports",
+    "subtitle": "Review crawled pages, AI scoring status, and page-level recommendations in one place.",
+    "output_count_label": "Planned output",
+    "outputs": "reports",
+    "default_recipient": "Default recipient",
+    "quick_request_title": "Quick report request",
+    "report_type": "Report type",
+    "meeting_summary_pdf": "Meeting summary PDF",
+    "delivery_time": "Delivery time",
+    "content_label": "Content",
+    "content_note": "The latest score, open points, and an executive summary are shared on one page.",
+    "request_cta": "Request grouped report",
+    "pending_requests_title": "Pending requests",
+    "plan_label": "Plan",
+    "project_request_title": "Report request",
+    "project_request_subtitle": "This area creates a clear report request for meetings and weekly follow-up.",
+    "new_request_title": "Create new request",
+    "target_recipient": "Target recipient",
+    "project_request_note": "A concise output is prepared for tomorrow's meeting with the score summary and open points.",
+    "project_request_cta": "Request this report",
+    "existing_requests_title": "Existing requests",
+    "total_pages": "Total pages",
+    "crawled_pages": "Crawled pages",
+    "scored_pages": "Scored pages",
+    "project_score": "Project average",
+    "crawl_ready_note": "Pages with extracted content",
+    "page_level_note": "Completed page-level AI scores",
+    "score_waiting": "Score pending",
+    "score_status_completed": "Completed",
+    "score_status_pending": "Score pending",
+    "score_status_failed": "AI error",
+    "score_status_not_available": "Not available",
+    "aggregate_score": "Domain-wide score",
+    "page_list_title": "Page report overview",
+    "page_list_subtitle": "Crawled domain pages with crawl status, AI score, content type, and detail access.",
+    "search_placeholder": "Search URL or title...",
+    "all_statuses": "All statuses",
+    "status_done": "Done",
+    "status_pending": "Pending",
+    "status_failed": "Failed",
+    "status_processing": "Processing",
+    "apply_filters": "Apply",
+    "table_page": "Page",
+    "table_status": "Status",
+    "table_score": "Score",
+    "untitled_page": "Untitled page",
+    "no_matching_pages": "No pages match these filters.",
+    "detail_badge": "Page-level GEO evaluation",
+    "detail_empty_title": "No page selected",
+    "detail_empty_note": "Select a page from the list to inspect the report details.",
+    "no_data_title": "No report data found",
+    "no_data_note": "The backend may be unavailable or there may be no project data yet.",
+    "criteria": "Criteria",
+    "provider": "Model",
+    "executive_summary": "Executive summary",
+    "summary_waiting": "No LLM summary has been generated for this page yet.",
+    "gaps_title": "Gaps and risks",
+    "gaps_waiting": "Page-level gaps will appear here after analysis completes.",
+    "actions_title": "Recommended actions",
+    "actions_waiting": "Recommended actions will appear here after the AI evaluation completes.",
+    "page_excerpt": "Extracted page content",
+    "excerpt_empty": "No extracted content was found for this page.",
+    "content_type": "Content type",
+    "criteria_breakdown": "Criteria breakdown",
+    "criteria_waiting": "Criteria scores will appear after analysis completes.",
+    "step_outputs": "LLM step outputs",
+    "content_type_detection": "Content type detection",
+    "rendered_prompt_label": "Prompt sent to Gemini",
+    "raw_response_label": "Raw Gemini response",
+    "parsed_output_label": "Parsed output",
+    "raw_empty": "No raw response available.",
+    "steps_waiting": "Step outputs will appear after the AI run completes.",
+    "status_label": "Status"
+  },
+  "thws_data": {
+    "sector": "University website",
+    "days": {
+      "mon": "Mon",
+      "tue": "Tue",
+      "wed": "Wed",
+      "thu": "Thu",
+      "fri": "Fri"
+    },
+    "score_breakdown": {
+      "brand_clarity": {
+        "title": "Brand clarity",
+        "note": "The main message is short and understandable."
+      },
+      "page_consistency": {
+        "title": "Page consistency",
+        "note": "Core pages keep the same wording."
+      },
+      "structured_signals": {
+        "title": "Structured signals",
+        "note": "Markup and technical signals still need attention."
+      },
+      "citation_visibility": {
+        "title": "Citation visibility",
+        "note": "Source visibility should be strengthened further."
+      }
+    },
+    "open_points": {
+      "item_1": "The main program and service message should be summarized more clearly on the first screen.",
+      "item_2": "The wording across institutional pages should be aligned to one tone.",
+      "item_3": "The summary PDF for the meeting should stay ready to share."
+    },
+    "strengths": {
+      "item_1": "The THWS name and domain appear consistent.",
+      "item_2": "The core structure is simple, so message improvements are easy to show.",
+      "item_3": "Score movement can be demonstrated clearly even with demo data."
+    },
+    "reports": {
+      "meeting_summary": {
+        "title": "Meeting summary report",
+        "status": "In preparation",
+        "eta": "Today 16:00",
+        "note": "A concise PDF is prepared for tomorrow's meeting."
+      },
+      "weekly_summary": {
+        "title": "Weekly score summary",
+        "status": "Planned",
+        "eta": "Every Monday 09:00",
+        "note": "Score changes and open points are collected on one page."
+      }
+    },
+    "llm_models": {
+      "chatgpt": {
+        "name": "ChatGPT",
+        "summary": "Explains the program structure clearly and leans heavily on the homepage."
+      },
+      "gemini": {
+        "name": "Gemini",
+        "summary": "Reads the institutional tone well, but uses a narrower set of sources."
+      },
+      "perplexity": {
+        "name": "Perplexity",
+        "summary": "Answers with stronger sourcing and highlights research and news pages."
+      },
+      "claude": {
+        "name": "Claude",
+        "summary": "Provides a balanced summary, but looks for more context in international content."
+      }
+    },
+    "tones": {
+      "clear": "Short and direct",
+      "formal": "Institutional and formal",
+      "research": "Source-led",
+      "balanced": "Balanced and explanatory"
+    },
+    "sources": {
+      "study_programs": {
+        "title": "Program pages"
+      },
+      "admissions": {
+        "title": "Admissions"
+      },
+      "research": {
+        "title": "Research and publications"
+      },
+      "homepage": {
+        "title": "Homepage"
+      },
+      "international_office": {
+        "title": "International office"
+      }
+    },
+    "competitors": {
+      "thws": {
+        "name": "THWS",
+        "domain": "thws.de"
+      },
+      "uni_wuerzburg": {
+        "name": "University of Würzburg",
+        "domain": "uni-wuerzburg.de"
+      },
+      "hs_ansbach": {
+        "name": "Ansbach University of Applied Sciences",
+        "domain": "hs-ansbach.de"
+      },
+      "uni_bamberg": {
+        "name": "University of Bamberg",
+        "domain": "uni-bamberg.de"
+      }
+    },
+    "time_comparison": {
+      "baseline": "Baseline",
+      "last_week": "Last week",
+      "current": "Current state"
+    },
+    "response_questions": {
+      "programs": "Which programs and areas stand out at THWS?",
+      "international": "How does THWS look for international students?"
+    },
+    "llm_answers": {
+      "programs": {
+        "chatgpt": "Positions THWS clearly around applied programs and technical fields.",
+        "gemini": "Explains program variety correctly, but stays lighter on concrete page grounding.",
+        "perplexity": "Builds the answer with sources and highlights the program pages more strongly.",
+        "claude": "Describes the balance between academic structure and applied learning well."
+      },
+      "international": {
+        "chatgpt": "Highlights the international office and general student support.",
+        "gemini": "Keeps a strong institutional tone, but gives fewer student-experience examples.",
+        "perplexity": "Uses English pages and admission flow references more directly.",
+        "claude": "Summarizes support areas well, but looks for more student context."
+      }
+    },
+    "focus_areas": {
+      "program_clarity": {
+        "title": "Program clarity",
+        "note": "The first screen needs a shorter and more comparative academic summary."
+      },
+      "entity_markup": {
+        "title": "Entity and schema signals",
+        "note": "Institutional structure and department relations should be marked more clearly."
+      },
+      "international_pages": {
+        "title": "International pages",
+        "note": "The student journey should be more visible in the English content."
+      }
+    },
+    "impacts": {
+      "high": "High",
+      "medium": "Medium"
+    }
+  },
+  "auth": {
+    "login_title": "Sign In",
+    "login_sub": "Enter your credentials to access your account",
+    "email": "Email Address",
+    "password": "Password",
+    "forgot_password": "Forgot password?",
+    "remember_me": "Remember me",
+    "sign_in": "Sign In",
+    "no_account": "Don't have an account?",
+    "sign_up": "Sign up for free",
+    "register_title": "Create Account",
+    "register_sub": "Enter your details to start your 14-day free trial",
+    "full_name": "Full Name",
+    "confirm_password": "Confirm Password",
+    "create_account": "Create Account",
+    "have_account": "Already have an account?",
+    "terms": "By signing up, you agree to our Terms of Service and Privacy Policy."
+  },
+  "ai_pipeline_admin": {
+    "badge": "Admin configuration",
+    "title": "AI Pipeline",
+    "subtitle": "Manage content types, criteria mapping, and prompt text here.",
+    "loading": "Loading pipeline configuration...",
+    "config_error": "Could not load pipeline configuration.",
+    "manual_run_title": "Manual evaluation",
+    "manual_run_note": "Starts page-level GEO evaluation for crawled pages.",
+    "run": "Start run",
+    "running": "Flow is running...",
+    "running_short": "Running",
+    "run_done": "Run completed for {count} pages.",
+    "run_redirecting": "Run completed for {count} pages. Opening Report Center...",
+    "run_error": "Could not start run.",
+    "mapping_title": "Content type criteria mapping",
+    "save": "Save",
+    "saving": "Saving",
+    "steps_title": "Prompt steps",
+    "save_prompt": "Save prompt",
+    "depends_on": "depends on",
+    "fetch_site_title": "Fetch site",
+    "fetch_site_note": "Adds a new domain, discovers pages, and runs content extraction.",
+    "fetch_page_badge": "Crawl and analysis start",
+    "fetch_page_title": "Site Fetch",
+    "fetch_page_subtitle": "Enter a URL, fetch its pages, and jump directly to the Report Center result when the job finishes.",
+    "fetch_site": "Start fetch",
+    "fetch_running_short": "Fetching",
+    "site_url_placeholder": "https://example.com",
+    "sitemap_url_placeholder": "Optional sitemap URL",
+    "run_ai_after_fetch": "Run AI after fetch",
+    "fetch_running": "Fetching site...",
+    "fetch_done": "{domain} fetched. AI run count: {aiCount}.",
+    "fetch_redirecting": "{domain} fetched. Opening Report Center...",
+    "fetch_error": "Could not fetch site.",
+    "fetch_scope_domain": "This URL is used as the seed. The system only follows links on the same domain/host. For example, fiw.thws.de/studienangebot/ discovers internal links under fiw.thws.de up to the discovery limit; it does not leave the domain.",
+    "fetch_scope_single": "Single URL mode is enabled. The system fetches only the provided page, crawls 1 page, and if enabled sends only that page into the AI pipeline.",
+    "single_page_only": "Only this URL",
+    "discovery_limit": "Discovery limit",
+    "worker_limit": "Crawl limit",
+    "ai_limit": "AI limit",
+    "content_types": {
+      "program_description": {
+        "name": "Program Description",
+        "description": "Pages describing Bachelor, Master, or certificate programs, including curriculum, admission requirements, or career outcomes."
+      },
+      "admissions": {
+        "name": "Admissions",
+        "description": "Pages about the application process, required documents, deadlines, or admissions events."
+      },
+      "contact_dates": {
+        "name": "Contact & Dates",
+        "description": "Contact persons, departments, phone numbers, email addresses, office hours, or date and deadline lists."
+      },
+      "faq": {
+        "name": "FAQ",
+        "description": "Content structured as frequently asked questions and answers."
+      },
+      "advising_target_support": {
+        "name": "Advising & Target-Group Support",
+        "description": "Pages about advising, student ambassador programs, or support offers for specific target groups."
+      },
+      "campus_life": {
+        "name": "Campus & Life",
+        "description": "Pages about student life, housing, library, facilities, clubs, or campus services."
+      },
+      "news_newsletter": {
+        "name": "News, Announcements & Newsletter",
+        "description": "Dated news, announcements, press releases, or newsletter content."
+      }
+    },
+    "criteria": {
+      "direct_information_coverage": { "name": "Direct Information Coverage" },
+      "unique_reference_content": { "name": "Unique Reference Content" },
+      "logical_correctness": { "name": "Logical Correctness" },
+      "contextual_integrity": { "name": "Contextual Integrity" },
+      "authority_signal": { "name": "Authority Signal" },
+      "citation_capability": { "name": "Citation Capability" }
+    }
+  }
+}
