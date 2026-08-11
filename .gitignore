@@ -35,3 +35,8 @@ dist/
 
 *.swp
 *.swo
+
+frontend/geoAnalysis/node_modules/
+frontend/geoAnalysis/.next/
+frontend/geoAnalysis/.env.local
+frontend/geoAnalysis/.DS_Store

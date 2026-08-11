@@ -166,6 +166,7 @@ class URLRepository(BaseRepository[URL]):
         project_id: UUID,
         url: str,
         lastmod: datetime | None = None,
+        force_pending: bool = False,
     ) -> URL:
         """
         Insert or update a URL for a project.
@@ -195,6 +196,11 @@ class URLRepository(BaseRepository[URL]):
             session.flush()
 
             return new_url
+
+        if force_pending:
+            existing_url.status = URLStatus.PENDING
+            existing_url.error = None
+            existing_url.updated_at = _now()
 
         if lastmod is not None and existing_url.lastmod != lastmod:
             existing_url.lastmod = lastmod
