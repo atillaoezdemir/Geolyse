@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from packages.core.db.models.LLMContentType import LLMContentType
@@ -117,7 +117,7 @@ def evaluate_page(session: Session, page: URL, client: LLMClient) -> EvaluationS
     evaluation.content_type_id = content_type.id if content_type else None
 
     criteria = _criteria_for_content_type(session, content_type.id if content_type else None)
-    criterion_scores: list[float] = []
+    scored_criteria = 0
     gaps: list[str] = []
     recommendations: list[str] = []
     summaries: list[str] = []
@@ -158,12 +158,15 @@ def evaluate_page(session: Session, page: URL, client: LLMClient) -> EvaluationS
                 summaries.append(run_result.parsed.summary)
 
         if latest_scoring_output:
-            criterion_scores.append(_normalize_score(latest_scoring_output))
+            scored_criteria += 1
 
-    final_score = round(sum(criterion_scores) / len(criterion_scores), 2) if criterion_scores else None
-    evaluation.final_score = final_score
-    evaluation.final_score_max = 100.0 if final_score is not None else None
-    evaluation.status = "completed" if failed_steps == 0 else "partial" if criterion_scores else "failed"
+    # Criteria are independent measurements. No empirically justified aggregate exists.
+    evaluation.final_score = None
+    evaluation.final_score_max = None
+    if scored_criteria == 0:
+        evaluation.status = "failed"
+    else:
+        evaluation.status = "completed" if failed_steps == 0 else "partial"
     evaluation.summary = _join_unique(summaries[:3]) or None
     evaluation.gaps = _unique(gaps)
     evaluation.recommendations = _unique(recommendations)
@@ -175,7 +178,7 @@ def evaluate_page(session: Session, page: URL, client: LLMClient) -> EvaluationS
         url_id=page.id,
         status=evaluation.status,
         final_score=evaluation.final_score,
-        scored_criteria=len(criterion_scores),
+        scored_criteria=scored_criteria,
     )
 
 
@@ -276,12 +279,38 @@ def _find_pages_to_evaluate(
     if url_ids:
         stmt = stmt.where(URL.id.in_(url_ids))
     if not force:
-        completed = (
-            select(LLMPageEvaluationRun.url_id)
+        latest_status = (
+            select(LLMPageEvaluationRun.status)
             .where(LLMPageEvaluationRun.project_id == project_id)
-            .where(LLMPageEvaluationRun.status.in_(["completed", "partial"]))
+            .where(LLMPageEvaluationRun.url_id == URL.id)
+            .order_by(
+                LLMPageEvaluationRun.started_at.desc(),
+                LLMPageEvaluationRun.created_at.desc(),
+            )
+            .limit(1)
+            .scalar_subquery()
         )
-        stmt = stmt.where(URL.id.not_in(completed))
+        latest_content_snapshot = (
+            select(LLMPageEvaluationRun.content_snapshot)
+            .where(LLMPageEvaluationRun.project_id == project_id)
+            .where(LLMPageEvaluationRun.url_id == URL.id)
+            .order_by(
+                LLMPageEvaluationRun.started_at.desc(),
+                LLMPageEvaluationRun.created_at.desc(),
+            )
+            .limit(1)
+            .scalar_subquery()
+        )
+        stmt = stmt.where(
+            or_(
+                latest_status.is_(None),
+                latest_status == "failed",
+                and_(
+                    latest_status.in_(["completed", "partial"]),
+                    latest_content_snapshot != URL.first_500_words,
+                ),
+            )
+        )
     return list(session.scalars(stmt).all())
 
 
@@ -362,16 +391,6 @@ def _render_prompt(template: str, values: dict[str, object]) -> str:
     for key, value in values.items():
         rendered = rendered.replace("{{" + key + "}}", str(value))
     return rendered
-
-
-def _normalize_score(output: ParsedStepOutput) -> float:
-    if output.score is None:
-        return 0.0
-    if output.score_max is None:
-        return float(output.score)
-    if output.score_max == 0:
-        return 0.0
-    return round((output.score / output.score_max) * 100, 2)
 
 
 def _unique(values: list[str]) -> list[str]:

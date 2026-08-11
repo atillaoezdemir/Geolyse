@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from sqlalchemy import create_engine
@@ -39,7 +39,7 @@ def test_report_pages_return_pending_score_without_page_level_result(mocker) -> 
     assert report.pages[0].score is None
 
 
-def test_report_pages_map_completed_evaluation_and_project_average(mocker) -> None:
+def test_report_pages_expose_completed_evaluations_without_aggregate_score(mocker) -> None:
     session_factory = _build_session_factory()
 
     with session_factory() as session:
@@ -80,14 +80,139 @@ def test_report_pages_map_completed_evaluation_and_project_average(mocker) -> No
     report = services.get_project_report_pages(project_id=str(project.id))
 
     assert report is not None
-    assert report.project_score == 70
-    assert report.project_stars == 3.5
+    assert report.score_contract_version == "independent-content-criteria-v1"
+    assert report.aggregation_method == "none"
+    assert report.project_score is None
+    assert report.project_stars is None
     assert report.aggregate_score is None
     assert report.status_counts.scored == 2
-    assert [page.score for page in report.pages] == [60, 80]
+    assert [page.score for page in report.pages] == [None, None]
+    assert [page.stars for page in report.pages] == [None, None]
     assert {page.score_status for page in report.pages} == {"completed"}
     assert report.pages[1].summary == "Useful page summary."
     assert report.pages[1].gaps == ["Add more international details."]
+
+
+def test_scored_pages_uses_only_latest_evaluation_per_page(mocker) -> None:
+    session_factory = _build_session_factory()
+    baseline = datetime(2026, 6, 24, tzinfo=timezone.utc)
+
+    with session_factory() as session:
+        project = _create_project(session)
+        content_type = _create_content_type(session)
+        first_page = _create_url(
+            session,
+            project=project,
+            url="https://www.thws.de/studium/",
+        )
+        second_page = _create_url(
+            session,
+            project=project,
+            url="https://www.thws.de/international/",
+        )
+        _create_evaluation(
+            session,
+            project=project,
+            page=first_page,
+            content_type=content_type,
+            final_score=10,
+            started_at=baseline,
+        )
+        _create_evaluation(
+            session,
+            project=project,
+            page=first_page,
+            content_type=content_type,
+            final_score=90,
+            started_at=baseline + timedelta(hours=2),
+        )
+        _create_evaluation(
+            session,
+            project=project,
+            page=second_page,
+            content_type=content_type,
+            final_score=50,
+            started_at=baseline + timedelta(hours=1),
+        )
+        session.commit()
+
+    _patch_get_session(mocker=mocker, session_factory=session_factory)
+
+    report = services.get_project_report_pages(project_id=str(project.id))
+
+    assert report is not None
+    assert report.project_score is None
+    assert report.scored_pages == 2
+    assert {page.url: page.score for page in report.pages} == {
+        first_page.url: None,
+        second_page.url: None,
+    }
+
+
+def test_latest_failed_evaluation_does_not_fall_back_to_stale_score(mocker) -> None:
+    session_factory = _build_session_factory()
+    baseline = datetime(2026, 6, 24, tzinfo=timezone.utc)
+
+    with session_factory() as session:
+        project = _create_project(session)
+        content_type = _create_content_type(session)
+        page = _create_url(session, project=project)
+        _create_evaluation(
+            session,
+            project=project,
+            page=page,
+            content_type=content_type,
+            final_score=80,
+            started_at=baseline,
+        )
+        _create_evaluation(
+            session,
+            project=project,
+            page=page,
+            content_type=content_type,
+            final_score=None,
+            status="failed",
+            started_at=baseline + timedelta(hours=1),
+        )
+        session.commit()
+
+    _patch_get_session(mocker=mocker, session_factory=session_factory)
+
+    report = services.get_project_report_pages(project_id=str(project.id))
+
+    assert report is not None
+    assert report.project_score is None
+    assert report.scored_pages == 0
+    assert report.pages[0].score is None
+    assert report.pages[0].score_status == "failed"
+
+
+def test_partial_evaluation_is_not_reported_as_completed(mocker) -> None:
+    session_factory = _build_session_factory()
+
+    with session_factory() as session:
+        project = _create_project(session)
+        content_type = _create_content_type(session)
+        page = _create_url(session, project=project)
+        _create_evaluation(
+            session,
+            project=project,
+            page=page,
+            content_type=content_type,
+            final_score=50,
+            status="partial",
+        )
+        session.commit()
+
+    _patch_get_session(mocker=mocker, session_factory=session_factory)
+
+    report = services.get_project_report_pages(project_id=str(project.id))
+
+    assert report is not None
+    assert report.project_score is None
+    assert report.scored_pages == 1
+    assert report.pages[0].score is None
+    assert report.pages[0].score_status == "partial"
 
 
 def test_report_page_detail_returns_page_content_steps_and_actions(mocker) -> None:
@@ -251,8 +376,11 @@ def _create_evaluation(
     project: Project,
     page: URL,
     content_type: LLMContentType,
-    final_score: float,
+    final_score: float | None,
+    status: str = "completed",
+    started_at: datetime | None = None,
 ) -> LLMPageEvaluationRun:
+    evaluation_started_at = started_at or datetime(2026, 6, 24, tzinfo=timezone.utc)
     evaluation = LLMPageEvaluationRun(
         id=uuid4(),
         project_id=project.id,
@@ -260,7 +388,7 @@ def _create_evaluation(
         content_type_id=content_type.id,
         page_url=page.url,
         content_snapshot=page.first_500_words or "",
-        status="completed",
+        status=status,
         provider="gemini",
         model="gemini-test",
         trigger_source="manual",
@@ -269,8 +397,8 @@ def _create_evaluation(
         summary="Useful page summary.",
         gaps=["Add more international details."],
         recommendations=["Add concrete international admission facts."],
-        started_at=datetime(2026, 6, 24, tzinfo=timezone.utc),
-        finished_at=datetime(2026, 6, 24, 1, tzinfo=timezone.utc),
+        started_at=evaluation_started_at,
+        finished_at=evaluation_started_at + timedelta(hours=1),
     )
     session.add(evaluation)
     return evaluation

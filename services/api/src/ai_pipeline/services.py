@@ -12,6 +12,7 @@ from packages.core.db.models.LLMCriterion import LLMCriterion
 from packages.core.db.models.LLMCriterionStep import LLMCriterionStep
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from packages.core.llm_pipeline.config_service import ensure_default_llm_config
+from packages.core.llm_pipeline.score_contract import AGGREGATION_METHOD, SCORE_CONTRACT_VERSION
 from services.api.src.ai_pipeline.schemas import (
     AdminContentTypeDto,
     AdminCriterionDto,
@@ -41,6 +42,8 @@ def get_admin_pipeline_config() -> AdminPipelineConfigDto:
                 enabled_by_content_type.setdefault(mapping.content_type_id, []).append(criterion.code)
 
         return AdminPipelineConfigDto(
+            score_contract_version=SCORE_CONTRACT_VERSION,
+            aggregation_method=AGGREGATION_METHOD,
             content_types=[
                 AdminContentTypeDto(
                     id=str(content_type.id),

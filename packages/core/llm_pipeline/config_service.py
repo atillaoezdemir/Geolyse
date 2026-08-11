@@ -55,7 +55,7 @@ def ensure_default_llm_config(session: Session) -> None:
                 name=criterion_seed.name,
                 description=criterion_seed.description,
                 sort_order=criterion_seed.sort_order,
-                weight=criterion_seed.weight,
+                weight=None,
                 is_active=True,
             )
             session.add(criterion_row)
@@ -64,7 +64,7 @@ def ensure_default_llm_config(session: Session) -> None:
             criterion_row.name = criterion_seed.name
             criterion_row.description = criterion_seed.description
             criterion_row.sort_order = criterion_seed.sort_order
-            criterion_row.weight = criterion_seed.weight
+            criterion_row.weight = None
             criterion_row.updated_at = now
 
     session.flush()

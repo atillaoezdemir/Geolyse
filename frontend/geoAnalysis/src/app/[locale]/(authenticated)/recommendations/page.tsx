@@ -37,7 +37,7 @@ type ReportPage = {
   content_type: string | null;
   summary: string | null;
   gaps: string[];
-  score_status: "completed" | "pending" | "failed" | "not_available";
+  score_status: "completed" | "partial" | "pending" | "failed" | "not_available";
 };
 
 type ReportList = {
@@ -396,6 +396,9 @@ function ScoreBlock({
           />
         ))}
       </div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        {scoreStatusLabel(page.score_status, tReports)}
+      </p>
     </div>
   );
 }
@@ -664,6 +667,7 @@ function scoreStatusLabel(
 ) {
   const labels: Record<ReportPage["score_status"], string> = {
     completed: tReports("score_status_completed"),
+    partial: tReports("score_status_partial"),
     pending: tReports("score_status_pending"),
     failed: tReports("score_status_failed"),
     not_available: tReports("score_status_not_available"),

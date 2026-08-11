@@ -17,6 +17,7 @@ class CriterionSeed:
     name: str
     description: str
     sort_order: int
+    # Kept only so historical migrations remain reproducible. Runtime aggregation is disabled.
     weight: float = 1.0
 
 
@@ -82,38 +83,38 @@ CONTENT_TYPES = [
 CRITERIA = [
     CriterionSeed(
         code="direct_information_coverage",
-        name="Direct Information Coverage",
-        description="İçeriğin gerçek kullanıcı sorularını ne kadar doğrudan ve eksiksiz yanıtladığını ölçer.",
+        name="Estimated Information Coverage",
+        description="İçeriğin örnek kullanıcı sorularını ne kadar doğrudan yanıtladığına ilişkin bağımsız değerlendirme.",
         sort_order=10,
     ),
     CriterionSeed(
         code="unique_reference_content",
-        name="Unique Reference Content",
-        description="İçeriğin özgün veri, gözlem, deneyim veya profesyonel içgörü taşıyıp taşımadığını ölçer.",
+        name="Source-Specific Evidence",
+        description="İçerikte kaynak-özel veri, gözlem, deneyim veya içgörü sinyallerini bağımsız değerlendirir.",
         sort_order=20,
     ),
     CriterionSeed(
         code="logical_correctness",
-        name="Logical Correctness",
-        description="İçeriğin mantıksal tutarlılığını, iddia desteğini ve akışını ölçer.",
+        name="Textual Coherence and Support",
+        description="Metin içi tutarlılık, iddia desteği ve akışı değerlendirir; dışsal doğruluğu kanıtlamaz.",
         sort_order=30,
     ),
     CriterionSeed(
         code="contextual_integrity",
-        name="Contextual Integrity",
-        description="İçeriğin varlıklar, ihtiyaçlar, kanıtlar ve sonuçlar arasında açık ilişkiler kurma gücünü ölçer.",
+        name="Explicit Relationship Clarity",
+        description="Varlıklar, ihtiyaçlar, kanıtlar ve sonuçlar arasındaki açık ilişkileri bağımsız değerlendirir.",
         sort_order=40,
     ),
     CriterionSeed(
         code="authority_signal",
-        name="Authority Signal",
-        description="Metnin uzmanlık, güvenilirlik ve otorite sinyallerini ölçer.",
+        name="Textual Authority Evidence",
+        description="Metindeki kaynak, uzmanlık ve deneyim kanıtlarını değerlendirir; gerçek otoriteyi kanıtlamaz.",
         sort_order=50,
     ),
     CriterionSeed(
         code="citation_capability",
-        name="Citation Capability",
-        description="İçeriğin generative engine cevaplarına doğrudan alıntılanabilecek cümleler üretme gücünü ölçer.",
+        name="Citation Readiness",
+        description="Cümlelerin bağımsız alıntılanabilirliğini değerlendirir; gerçek citation olasılığını ölçmez.",
         sort_order=60,
     ),
 ]
