@@ -17,6 +17,7 @@ from packages.core.db.models.LLMStepRun import LLMStepRun
 from packages.core.db.models.Project import Project
 from packages.core.db.models.URL import URL
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
+from packages.core.llm_pipeline.score_contract import AGGREGATION_METHOD, SCORE_CONTRACT_VERSION
 from services.api.src.reports.schemas import (
     ReportCriterionDetailDto,
     ReportPageDetailDto,
@@ -58,9 +59,6 @@ def get_project_report_pages(
             status=status,
         )
         status_counts = _build_status_counts(session=session, project_id=resolved_project_id)
-        project_score = _normalize_score(
-            session.scalar(_project_page_score_stmt(project_id=resolved_project_id))
-        )
         scored_pages = session.scalar(_scored_pages_stmt(project_id=resolved_project_id)) or 0
 
         pages = _find_pages(
@@ -78,6 +76,8 @@ def get_project_report_pages(
         )
 
         return ReportPageListDto(
+            score_contract_version=SCORE_CONTRACT_VERSION,
+            aggregation_method=AGGREGATION_METHOD,
             project=_project_to_dto(project),
             status_counts=ReportStatusCountsDto(
                 total=status_counts["total"],
@@ -87,8 +87,8 @@ def get_project_report_pages(
                 failed=status_counts["failed"],
                 scored=scored_pages,
             ),
-            project_score=project_score,
-            project_stars=_score_to_stars(project_score),
+            project_score=None,
+            project_stars=None,
             aggregate_score=None,
             scored_pages=scored_pages,
             total_pages=total_pages,
@@ -222,7 +222,11 @@ def _find_latest_evaluations(
         .outerjoin(LLMContentType, LLMContentType.id == LLMPageEvaluationRun.content_type_id)
         .where(LLMPageEvaluationRun.project_id == project_id)
         .where(LLMPageEvaluationRun.url_id.in_(url_ids))
-        .order_by(LLMPageEvaluationRun.url_id, LLMPageEvaluationRun.started_at.desc())
+        .order_by(
+            LLMPageEvaluationRun.url_id,
+            LLMPageEvaluationRun.started_at.desc(),
+            LLMPageEvaluationRun.created_at.desc(),
+        )
     ).all()
 
     by_url_id: dict[UUID, LatestEvaluation] = {}
@@ -234,21 +238,33 @@ def _find_latest_evaluations(
     return by_url_id
 
 
-def _project_page_score_stmt(project_id: UUID):
+def _scored_pages_stmt(project_id: UUID):
+    latest = _latest_evaluation_rows(project_id=project_id)
     return (
-        select(func.avg(LLMPageEvaluationRun.final_score))
-        .where(LLMPageEvaluationRun.project_id == project_id)
-        .where(LLMPageEvaluationRun.status.in_(["completed", "partial"]))
-        .where(LLMPageEvaluationRun.final_score.is_not(None))
+        select(func.count(latest.c.url_id))
+        .where(latest.c.evaluation_rank == 1)
+        .where(latest.c.status.in_(["completed", "partial"]))
     )
 
 
-def _scored_pages_stmt(project_id: UUID):
+def _latest_evaluation_rows(project_id: UUID):
     return (
-        select(func.count(LLMPageEvaluationRun.id))
+        select(
+            LLMPageEvaluationRun.url_id.label("url_id"),
+            LLMPageEvaluationRun.status.label("status"),
+            LLMPageEvaluationRun.final_score.label("final_score"),
+            func.row_number()
+            .over(
+                partition_by=LLMPageEvaluationRun.url_id,
+                order_by=(
+                    LLMPageEvaluationRun.started_at.desc(),
+                    LLMPageEvaluationRun.created_at.desc(),
+                ),
+            )
+            .label("evaluation_rank"),
+        )
         .where(LLMPageEvaluationRun.project_id == project_id)
-        .where(LLMPageEvaluationRun.status.in_(["completed", "partial"]))
-        .where(LLMPageEvaluationRun.final_score.is_not(None))
+        .subquery()
     )
 
 
@@ -256,9 +272,6 @@ def _page_to_row_dto(
     page: URL,
     latest_evaluation: LatestEvaluation | None,
 ) -> ReportPageRowDto:
-    score = _normalize_score(
-        latest_evaluation.evaluation.final_score if latest_evaluation else None
-    )
     gaps = latest_evaluation.evaluation.gaps if latest_evaluation else []
 
     return ReportPageRowDto(
@@ -268,8 +281,8 @@ def _page_to_row_dto(
         h1=page.h1,
         status=getattr(page.status, "value", str(page.status)),
         last_crawled=page.last_crawled,
-        score=score,
-        stars=_score_to_stars(score),
+        score=None,
+        stars=None,
         content_type=latest_evaluation.content_type.name if latest_evaluation and latest_evaluation.content_type else None,
         summary=latest_evaluation.evaluation.summary if latest_evaluation else None,
         gaps=[_redact_secret_text(gap) for gap in gaps if isinstance(gap, str)],
@@ -348,8 +361,10 @@ def _resolve_score_status(
     latest_evaluation: LatestEvaluation | None,
 ) -> ScoreStatus:
     if latest_evaluation is not None:
-        if latest_evaluation.evaluation.status in {"completed", "partial"}:
+        if latest_evaluation.evaluation.status == "completed":
             return "completed"
+        if latest_evaluation.evaluation.status == "partial":
+            return "partial"
         if latest_evaluation.evaluation.status == "failed":
             return "failed"
         return "pending"
@@ -387,13 +402,6 @@ def _clean_recommended_actions(gaps: list[str]) -> list[str]:
 
 def _strip_action_prefix(value: str) -> str:
     return re.sub(r"^\s*İçeriği güçlendir:\s*", "", value).strip()
-
-
-def _score_to_stars(score: float | None) -> float | None:
-    if score is None:
-        return None
-
-    return round(max(0, min(score, 100)) / 20, 1)
 
 
 def _redact_secret_text(value: str) -> str:

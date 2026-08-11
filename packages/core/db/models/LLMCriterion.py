@@ -20,5 +20,6 @@ class LLMCriterion(BaseModel):
     expected_output_schema: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    weight: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    # Deprecated for aggregation. Independent criteria intentionally have no weight.
+    weight: Mapped[float | None] = mapped_column(Float, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

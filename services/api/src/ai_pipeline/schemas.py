@@ -8,7 +8,7 @@ class AdminCriterionDto(BaseModel):
     code: str
     name: str
     description: str
-    weight: float
+    weight: float | None
     is_active: bool
 
 
@@ -35,6 +35,8 @@ class AdminContentTypeDto(BaseModel):
 
 
 class AdminPipelineConfigDto(BaseModel):
+    score_contract_version: str
+    aggregation_method: str
     content_types: list[AdminContentTypeDto]
     criteria: list[AdminCriterionDto]
     steps: list[AdminStepDto]

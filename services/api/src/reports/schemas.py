@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 
-ScoreStatus = Literal["completed", "pending", "failed", "not_available"]
+ScoreStatus = Literal["completed", "partial", "pending", "failed", "not_available"]
 
 
 class ReportProjectDto(BaseModel):
@@ -41,6 +41,8 @@ class ReportPageRowDto(BaseModel):
 
 
 class ReportPageListDto(BaseModel):
+    score_contract_version: str
+    aggregation_method: str
     project: ReportProjectDto
     status_counts: ReportStatusCountsDto
     project_score: float | None

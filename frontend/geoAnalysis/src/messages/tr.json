@@ -331,6 +331,7 @@
     "page_level_note": "Tamamlanan sayfa bazlı AI skorları",
     "score_waiting": "Skor bekleniyor",
     "score_status_completed": "Tamamlandı",
+    "score_status_partial": "Kısmi sonuç",
     "score_status_pending": "Skor bekleniyor",
     "score_status_failed": "AI hatası",
     "score_status_not_available": "Uygun değil",
