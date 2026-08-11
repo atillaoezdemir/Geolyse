@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import cast
 from uuid import UUID
 from uuid import uuid4
 
@@ -277,7 +276,7 @@ class TestLLMServices:
         )
 
         assert response is not None
-        response = cast(LLMStepExecutionResponseDto, response)
+        assert isinstance(response, LLMStepExecutionResponseDto)
         assert response.status == LLMStepRunStatus.NOT_CONFIGURED
         assert response.context_pages == []
         assert response.result_score is None
@@ -402,7 +401,7 @@ class TestLLMServices:
         )
 
         assert response is not None
-        response = cast(LLMStepExecutionResponseDto, response)
+        assert isinstance(response, LLMStepExecutionResponseDto)
         assert response.status == LLMStepRunStatus.COMPLETED
         assert [page.dict() for page in response.context_pages] == [
             {
@@ -562,7 +561,7 @@ class TestLLMServices:
         )
 
         assert response is not None
-        response = cast(LLMStepBatchExecutionResponseDto, response)
+        assert isinstance(response, LLMStepBatchExecutionResponseDto)
         assert response.mode == LLMStepRunMode.PER_PAGE
         assert response.total_pages == 2
         assert response.completed_pages == 2

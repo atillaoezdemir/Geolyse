@@ -56,7 +56,7 @@ def get_admin_pipeline_config() -> AdminPipelineConfigDto:
                 AdminCriterionDto(
                     id=str(criterion.id),
                     code=criterion.code,
-                    name=criterion.name,
+                    name=criterion.name or criterion.code,
                     description=criterion.description,
                     weight=criterion.weight,
                     is_active=criterion.is_active,

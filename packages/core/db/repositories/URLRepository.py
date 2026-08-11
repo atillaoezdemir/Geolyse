@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import cast
-from urllib.parse import urldefrag, urlparse, urlunparse
 from uuid import UUID, uuid4
 
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
+from packages.core.crawl_priority import normalize_url_for_crawl
 from packages.core.db.models.URL import URL, URLStatus
 from packages.core.db.repositories.BaseRepository import BaseRepository
 
@@ -211,46 +211,12 @@ class URLRepository(BaseRepository[URL]):
 
 
 def _normalize_url_for_storage(url: str) -> str:
-    stripped_url = url.strip()
-    without_fragment, _ = urldefrag(stripped_url)
+    normalized_url = normalize_url_for_crawl(url, preserve_query=False)
 
-    parsed_url = urlparse(without_fragment)
+    if normalized_url is None:
+        return ""
 
-    scheme = parsed_url.scheme or "https"
-    netloc = parsed_url.netloc.lower()
-    path = parsed_url.path or ""
-
-    if not netloc:
-        reparsed_url = urlparse(f"https://{without_fragment}")
-        scheme = reparsed_url.scheme or "https"
-        netloc = reparsed_url.netloc.lower()
-        path = reparsed_url.path or ""
-
-    if netloc == "thws.de":
-        netloc = "www.thws.de"
-
-    if scheme == "http" and netloc == "www.thws.de":
-        scheme = "https"
-
-    if path in {"", "/"}:
-        path = ""
-    else:
-        path = path.rstrip("/")
-        last_segment = path.rsplit("/", 1)[-1]
-
-        if "." not in last_segment:
-            path = f"{path}/"
-
-    return urlunparse(
-        (
-            scheme,
-            netloc,
-            path,
-            "",
-            "",
-            "",
-        )
-    )
+    return normalized_url
 
 
 def _now() -> datetime:

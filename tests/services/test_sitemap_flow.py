@@ -36,6 +36,7 @@ class TestSitemapFlow:
             "flows.sitemap_flow.ProjectRepository.find_by_id",
             return_value=mocker.Mock(
                 id=project_id,
+                domain="example.com",
                 include_url_prefixes=[],
                 exclude_url_prefixes=[],
             ),
@@ -86,6 +87,7 @@ class TestSitemapFlow:
             "flows.sitemap_flow.ProjectRepository.find_by_id",
             return_value=mocker.Mock(
                 id=project_id,
+                domain="example.com",
                 include_url_prefixes=["/studium", "international", "/beratung-und-service/"],
                 exclude_url_prefixes=["/international/private-area", "/news"],
             ),
@@ -115,4 +117,56 @@ class TestSitemapFlow:
         assert (
             mock_upsert.call_args_list[1].kwargs["url"]
             == "https://example.com/international/overview"
+        )
+
+    def test_sitemap_flow_prioritizes_entries_before_limit(
+        self,
+        mocker,
+    ) -> None:
+        fake_session = mocker.Mock()
+        project_id = uuid4()
+        sitemap_entries = [
+            {"url": "https://www.thws.de/generic/", "lastmod": None},
+            {"url": "https://www.thws.de/studieninteressierte/bewerbung/", "lastmod": None},
+            {"url": "https://fiw.thws.de/fakultaet/", "lastmod": None},
+            {"url": "https://fiw.thws.de/studienangebot/informatik/", "lastmod": None},
+        ]
+
+        mocker.patch(
+            "flows.sitemap_flow.get_session",
+            return_value=_session_context(fake_session),
+        )
+        mocker.patch(
+            "flows.sitemap_flow.ProjectRepository.find_by_id",
+            return_value=mocker.Mock(
+                id=project_id,
+                domain="www.thws.de",
+                include_url_prefixes=[],
+                exclude_url_prefixes=[],
+            ),
+        )
+        mocker.patch(
+            "flows.sitemap_flow._fetch_sitemap_entries",
+            return_value=sitemap_entries,
+        )
+        mocker.patch("flows.sitemap_flow.UrlDiscoveryService.discover_pdf_links_for_pages")
+        mock_upsert = mocker.patch(
+            "flows.sitemap_flow.URLRepository.upsert",
+        )
+
+        sitemap_flow.fn(
+            project_id=project_id,
+            sitemap_url="https://www.thws.de/sitemap.xml",
+            seed_url="https://www.thws.de",
+            max_discovered_urls=2,
+        )
+
+        assert mock_upsert.call_count == 2
+        assert (
+            mock_upsert.call_args_list[0].kwargs["url"]
+            == "https://fiw.thws.de/studienangebot/informatik/"
+        )
+        assert (
+            mock_upsert.call_args_list[1].kwargs["url"]
+            == "https://www.thws.de/studieninteressierte/bewerbung/"
         )

@@ -46,7 +46,7 @@ class TestCrawlServices:
         assert run_id == created_run_id
         mock_create_run.assert_called_once_with(
             session=fake_session,
-            project_id=None,
+            project_id=UUID(payload.project_id) if payload.project_id else None,
             status=CrawlRunStatus.COMPLETED,
             started_at=payload.started_at,
             finished_at=payload.finished_at,

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from services.pipeline.src.flows.llm_scoring.parsers import (
+from flows.llm_scoring.parsers import (
     parse_authority_score,
     parse_candidate_claims,
     parse_citability,

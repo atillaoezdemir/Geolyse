@@ -2,7 +2,7 @@
   "status": "completed",
   "started_at": "2026-06-23T09:00:00Z",
   "finished_at": "2026-06-23T09:02:00Z",
-  "project_id": null,
+  "project_id": "12345678-1234-5678-1234-567812345678",
   "pages": [
     {
       "url": "https://example.com/page-1",
