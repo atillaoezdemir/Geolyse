@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { User, Lock, ArrowRight } from 'lucide-react';
-import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { AuthenticationError, login } from "@/lib/auth";
 
 // Vertex shader source code
 const vertexSmokeySource = `
@@ -210,18 +211,45 @@ export function SmokeyBackground({
  * A glassmorphism-style login form component with animated labels and Google login.
  */
 export function LoginForm({ dict, locale }: { dict: any, locale: string }) {
+  const router = useRouter();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setIsSubmitting(true);
+    try {
+      await login(username, password);
+      router.replace(`/${locale}/dashboard`);
+    } catch (loginError) {
+      setError(
+        loginError instanceof AuthenticationError
+          ? dict.invalid_credentials
+          : dict.login_error
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
   return (
     <div className="w-full max-w-sm p-8 space-y-6 bg-card/60 backdrop-blur-xl rounded-2xl border border-border shadow-2xl">
       <div className="text-center">
         <h2 className="text-3xl font-bold text-foreground">{dict.login_title}</h2>
         <p className="mt-2 text-sm text-muted-foreground">{dict.login_sub}</p>
       </div>
-      <form className="space-y-8">
+      <form className="space-y-8" onSubmit={handleSubmit}>
         {/* Email Input with Animated Label */}
         <div className="relative z-0">
           <input
-            type="email"
+            type="text"
             id="floating_email"
+            autoComplete="username"
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
             className="block py-2.5 px-0 w-full text-sm text-foreground bg-transparent border-0 border-b-2 border-border appearance-none focus:outline-none focus:ring-0 focus:border-primary peer"
             placeholder=" "
             required
@@ -239,6 +267,9 @@ export function LoginForm({ dict, locale }: { dict: any, locale: string }) {
           <input
             type="password"
             id="floating_password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
             className="block py-2.5 px-0 w-full text-sm text-foreground bg-transparent border-0 border-b-2 border-border appearance-none focus:outline-none focus:ring-0 focus:border-primary peer"
             placeholder=" "
             required
@@ -252,41 +283,17 @@ export function LoginForm({ dict, locale }: { dict: any, locale: string }) {
           </label>
         </div>
 
-        <div className="flex items-center justify-between">
-          <a href="#" className="text-xs text-muted-foreground hover:text-foreground transition">{dict.forgot_password}</a>
-        </div>
+        {error ? <p className="text-sm text-rose-500">{error}</p> : null}
 
         <button
-          type="button"
-          onClick={() => window.location.href = `/${locale}/dashboard`}
+          type="submit"
+          disabled={isSubmitting}
           className="group w-full flex items-center justify-center py-3 px-4 bg-primary hover:bg-primary/90 rounded-lg text-primary-foreground font-semibold focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-background focus:ring-primary transition-all duration-300"
         >
-          {dict.sign_in}
+          {isSubmitting ? dict.signing_in : dict.sign_in}
           <ArrowRight className="ml-2 h-5 w-5 transform group-hover:translate-x-1 transition-transform" />
         </button>
-
-        {/* Divider */}
-        <div className="relative flex py-2 items-center">
-          <div className="flex-grow border-t border-border"></div>
-          <span className="flex-shrink mx-4 text-muted-foreground text-[10px] font-bold tracking-widest">OR</span>
-          <div className="flex-grow border-t border-border"></div>
-        </div>
-
-        {/* Google Login Button */}
-        <button
-          type="button"
-          className="w-full flex items-center justify-center py-2.5 px-4 bg-secondary hover:bg-secondary/80 rounded-lg text-foreground font-semibold focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-background focus:ring-primary transition-all duration-300 border border-border"
-        >
-          <svg className="w-5 h-5 mr-2" viewBox="0 0 48 48">
-            <path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8c-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039L38.802 8.841C34.553 4.806 29.613 2.5 24 2.5C11.983 2.5 2.5 11.983 2.5 24s9.483 21.5 21.5 21.5S45.5 36.017 45.5 24c0-1.538-.135-3.022-.389-4.417z"></path><path fill="#FF3D00" d="M6.306 14.691l6.571 4.819C14.655 15.108 18.961 12.5 24 12.5c3.059 0 5.842 1.154 7.961 3.039l5.839-5.841C34.553 4.806 29.613 2.5 24 2.5C16.318 2.5 9.642 6.723 6.306 14.691z"></path><path fill="#4CAF50" d="M24 45.5c5.613 0 10.553-2.306 14.802-6.341l-5.839-5.841C30.842 35.846 27.059 38 24 38c-5.039 0-9.345-2.608-11.124-6.481l-6.571 4.819C9.642 41.277 16.318 45.5 24 45.5z"></path><path fill="#1976D2" d="M43.611 20.083H42V20H24v8h11.303c-.792 2.237-2.231 4.166-4.087 5.571l5.839 5.841C44.196 35.123 45.5 29.837 45.5 24c0-1.538-.135-3.022-.389-4.417z"></path>
-          </svg>
-          Google
-        </button>
-
       </form>
-      <p className="text-center text-xs text-muted-foreground mt-4">
-        {dict.no_account} <Link href={`/${locale}/auth/register`} className="font-semibold text-primary hover:underline transition">{dict.sign_up}</Link>
-      </p>
     </div>
   );
 }

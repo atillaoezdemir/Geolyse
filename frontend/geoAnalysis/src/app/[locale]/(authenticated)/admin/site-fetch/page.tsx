@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowRight, Bot, Globe2, Play } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { apiFetch } from "@/lib/auth";
 
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -35,7 +36,7 @@ export default function SiteFetchPage() {
 
   const loadProjects = useCallback(async () => {
     try {
-      const response = await fetch(`${apiBaseUrl}/projects/`, { cache: "no-store" });
+      const response = await apiFetch(`${apiBaseUrl}/projects/`, { cache: "no-store" });
       if (!response.ok) {
         return;
       }
@@ -59,7 +60,7 @@ export default function SiteFetchPage() {
     setIsFetching(true);
     setFetchState(t("fetch_running"));
     try {
-      const response = await fetch(`${apiBaseUrl}/admin/ai-pipeline/sites/fetch`, {
+      const response = await apiFetch(`${apiBaseUrl}/admin/ai-pipeline/sites/fetch`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -93,7 +94,7 @@ export default function SiteFetchPage() {
     setIsRunning(true);
     setRunState(t("running"));
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${apiBaseUrl}/admin/ai-pipeline/projects/${selectedProjectId}/runs`,
         {
           method: "POST",

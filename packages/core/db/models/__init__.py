@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from packages.core.db.models.AdminUser import AdminUser
+from packages.core.db.models.AuthSession import AuthSession
 from packages.core.db.models.LLMContentType import LLMContentType
 from packages.core.db.models.LLMContentTypeCriterion import LLMContentTypeCriterion
 from packages.core.db.models.LLMCriterion import LLMCriterion
@@ -25,6 +27,8 @@ from packages.core.db.models.URL import URL, URLStatus
 from packages.core.pipeline_runs import PipelineRunStatus
 
 __all__ = [
+    "AdminUser",
+    "AuthSession",
     "LLMContentType",
     "LLMContentTypeCriterion",
     "LLMCriterion",

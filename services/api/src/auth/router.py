@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy.orm import Session
+
+from packages.core.db.models.AdminUser import AdminUser
+from services.api.src.auth.config import AuthSettings, get_auth_settings
+from services.api.src.auth.dependencies import get_current_admin, get_db_session, unauthorized
+from services.api.src.auth.rate_limit import login_rate_limiter
+from services.api.src.auth.schemas import AccessTokenResponse, AdminResponse
+from services.api.src.auth.services import AuthenticationError
+from services.api.src.auth.services import login as login_admin
+from services.api.src.auth.services import logout as logout_admin
+from services.api.src.auth.services import refresh as refresh_admin
+
+
+router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+
+@router.post("/login", response_model=AccessTokenResponse)
+def login(
+    request: Request,
+    response: Response,
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    session: Session = Depends(get_db_session),
+) -> AccessTokenResponse:
+    client_host = request.client.host if request.client is not None else "unknown"
+    client_key = f"{client_host}:{form_data.username.strip().casefold()}"
+    retry_after = login_rate_limiter.retry_after(client_key)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    settings = get_auth_settings()
+    try:
+        tokens = login_admin(session, form_data.username, form_data.password, settings)
+    except AuthenticationError as exc:
+        login_rate_limiter.record_failure(client_key)
+        raise unauthorized() from exc
+
+    login_rate_limiter.reset(client_key)
+    _set_refresh_cookie(response, tokens.refresh_token, settings)
+    return AccessTokenResponse(
+        access_token=tokens.access_token,
+        expires_in=tokens.access_expires_in,
+    )
+
+
+@router.post("/refresh", response_model=AccessTokenResponse)
+def refresh(
+    request: Request,
+    response: Response,
+    session: Session = Depends(get_db_session),
+) -> AccessTokenResponse:
+    settings = get_auth_settings()
+    refresh_token = request.cookies.get(settings.refresh_cookie_name)
+    if not refresh_token:
+        raise unauthorized()
+
+    try:
+        tokens = refresh_admin(session, refresh_token, settings)
+    except AuthenticationError as exc:
+        _clear_refresh_cookie(response, settings)
+        raise unauthorized() from exc
+
+    _set_refresh_cookie(response, tokens.refresh_token, settings)
+    return AccessTokenResponse(
+        access_token=tokens.access_token,
+        expires_in=tokens.access_expires_in,
+    )
+
+
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+)
+def logout(
+    request: Request,
+    response: Response,
+    session: Session = Depends(get_db_session),
+) -> None:
+    settings = get_auth_settings()
+    refresh_token = request.cookies.get(settings.refresh_cookie_name)
+    if refresh_token:
+        logout_admin(session, refresh_token, settings)
+    _clear_refresh_cookie(response, settings)
+
+
+@router.get("/me", response_model=AdminResponse)
+def me(admin_user: AdminUser = Depends(get_current_admin)) -> AdminResponse:
+    return AdminResponse(id=admin_user.id, username=admin_user.username)
+
+
+def _set_refresh_cookie(response: Response, token: str, settings: AuthSettings) -> None:
+    response.set_cookie(
+        key=settings.refresh_cookie_name,
+        value=token,
+        max_age=settings.refresh_token_days * 24 * 60 * 60,
+        path="/auth",
+        secure=settings.refresh_cookie_secure,
+        httponly=True,
+        samesite="lax",
+    )
+
+
+def _clear_refresh_cookie(response: Response, settings: AuthSettings) -> None:
+    response.delete_cookie(
+        key=settings.refresh_cookie_name,
+        path="/auth",
+        secure=settings.refresh_cookie_secure,
+        httponly=True,
+        samesite="lax",
+    )
