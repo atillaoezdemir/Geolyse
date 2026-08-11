@@ -80,6 +80,60 @@ def test_limits_total_processed_pdfs(mocker) -> None:
     assert fetch_and_parse.call_count == 1
 
 
+def test_total_pdf_limit_processes_high_priority_pdf_first(mocker) -> None:
+    session, project_id, source_page = _create_session_with_project_and_page(
+        source_page_url="https://fiw.thws.de/studienangebot/",
+    )
+    fetch_and_parse = mocker.patch.object(
+        sitemap_flow.PdfDocumentService,
+        "fetch_and_parse",
+        side_effect=lambda pdf_url: _parsed_pdf_document(pdf_url),
+    )
+
+    summary = sitemap_flow._process_discovered_pdf_links(
+        session=session,
+        logger=logging.getLogger(__name__),
+        project_id=project_id,
+        source_pages_by_url={source_page.url: source_page},
+        pdf_links=[
+            DiscoveredPdfLink(
+                source_page_url="https://www.thws.de/generic/",
+                pdf_url="https://www.thws.de/docs/low.pdf",
+            ),
+            DiscoveredPdfLink(
+                source_page_url=source_page.url,
+                pdf_url="https://www.thws.de/docs/high.pdf",
+            ),
+        ],
+        process_pdfs=True,
+        max_pdf_documents=1,
+        max_pdfs_per_page=10,
+    )
+
+    assert summary.processed_pdf_count == 1
+    assert fetch_and_parse.call_args_list[0].args == ("https://www.thws.de/docs/high.pdf",)
+
+
+def test_duplicate_pdf_retains_highest_source_priority() -> None:
+    prioritized_links = sitemap_flow._prioritize_pdf_links(
+        [
+            DiscoveredPdfLink(
+                source_page_url="https://www.thws.de/generic/",
+                pdf_url="https://www.thws.de/docs/shared.pdf#page=2",
+            ),
+            DiscoveredPdfLink(
+                source_page_url="https://fiw.thws.de/studienangebot/",
+                pdf_url="https://www.thws.de/docs/shared.pdf",
+            ),
+        ]
+    )
+
+    assert len(prioritized_links) == 1
+    assert prioritized_links[0].pdf_url == "https://www.thws.de/docs/shared.pdf"
+    assert prioritized_links[0].source_page_url == "https://fiw.thws.de/studienangebot/"
+    assert prioritized_links[0].source_priority == 10
+
+
 def test_limits_pdfs_per_page(mocker) -> None:
     session, project_id, source_page = _create_session_with_project_and_page()
     fetch_and_parse = mocker.patch.object(
@@ -269,7 +323,9 @@ def test_sitemap_flow_completed_log_includes_final_counts(caplog) -> None:
     assert record.failed_pdf_count == 1
 
 
-def _create_session_with_project_and_page() -> tuple[Session, UUID, URL]:
+def _create_session_with_project_and_page(
+    source_page_url: str = "https://www.thws.de/studium/",
+) -> tuple[Session, UUID, URL]:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     session_factory = sessionmaker(bind=engine)
@@ -288,7 +344,7 @@ def _create_session_with_project_and_page() -> tuple[Session, UUID, URL]:
     source_page = URL(
         id=uuid4(),
         project_id=project.id,
-        url="https://www.thws.de/studium/",
+        url=source_page_url,
         status=URLStatus.DONE,
     )
     session.add(project)

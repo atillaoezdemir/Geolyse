@@ -14,7 +14,9 @@ from packages.core.db.models.Base import BaseModel
 
 class LLMStepRunStatus(str, enum.Enum):
     PENDING = "pending"
+    RUNNING = "running"
     COMPLETED = "completed"
+    PARSE_FAILED = "parse_failed"
     FAILED = "failed"
     NOT_CONFIGURED = "not_configured"
 

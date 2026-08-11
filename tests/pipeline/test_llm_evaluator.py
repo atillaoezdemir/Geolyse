@@ -14,7 +14,7 @@ from packages.core.db.models.LLMStepResult import LLMStepResult
 from packages.core.db.models.LLMStepRun import LLMStepRun
 from packages.core.db.models.Project import Project, ProjectStatus
 from packages.core.db.models.URL import URL, URLStatus
-from services.pipeline.src.flows.llm_scoring.evaluator import evaluate_project_pages
+from flows.llm_scoring.evaluator import evaluate_project_pages
 
 
 @dataclass

@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
+from packages.core.crawl_priority import normalize_url_for_crawl
 from packages.core.db.models.PdfDocument import PdfDocument
 from packages.core.db.repositories.BaseRepository import BaseRepository
 
@@ -32,10 +33,11 @@ class PdfDocumentRepository(BaseRepository[PdfDocument]):
         project_id: UUID,
         pdf_url: str,
     ) -> PdfDocument | None:
+        normalized_pdf_url = _normalize_pdf_url_for_storage(pdf_url)
         stmt: Select[tuple[PdfDocument]] = (
             select(PdfDocument)
             .where(PdfDocument.project_id == project_id)
-            .where(PdfDocument.pdf_url == pdf_url)
+            .where(PdfDocument.pdf_url == normalized_pdf_url)
             .limit(1)
         )
         return session.scalar(stmt)
@@ -49,10 +51,11 @@ class PdfDocumentRepository(BaseRepository[PdfDocument]):
         pdf_url: str,
         anchor_text: str | None,
     ) -> PdfDocument:
+        normalized_pdf_url = _normalize_pdf_url_for_storage(pdf_url)
         existing_document = PdfDocumentRepository.find_by_project_and_pdf_url(
             session=session,
             project_id=project_id,
-            pdf_url=pdf_url,
+            pdf_url=normalized_pdf_url,
         )
 
         if existing_document is not None:
@@ -66,7 +69,7 @@ class PdfDocumentRepository(BaseRepository[PdfDocument]):
             project_id=project_id,
             source_page_id=source_page_id,
             source_page_url=source_page_url,
-            pdf_url=pdf_url,
+            pdf_url=normalized_pdf_url,
             anchor_text=anchor_text,
         )
 
@@ -129,3 +132,14 @@ def is_successfully_parsed_pdf_document(
     )
 
     return pdf_document.error is None and bool(pdf_document.content_hash) and has_text
+
+
+def _normalize_pdf_url_for_storage(
+    pdf_url: str,
+) -> str:
+    normalized_url = normalize_url_for_crawl(pdf_url, preserve_query=True)
+
+    if normalized_url is None:
+        return ""
+
+    return normalized_url

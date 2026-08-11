@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import sys
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from logging import Logger, LoggerAdapter
 from typing import Any
@@ -13,6 +13,10 @@ from uuid import UUID
 from prefect import flow
 from sqlalchemy.orm import Session
 
+from packages.core.crawl_priority import (
+    calculate_url_priority,
+    normalize_url_for_crawl,
+)
 from flows.sitemap.pdf_document_service import (
     FailedPdfFetch,
     ParsedPdfDocument,
@@ -58,6 +62,15 @@ class PdfProcessingSummary:
     skipped_pdf_count: int = 0
     skipped_already_parsed_count: int = 0
     skipped_due_to_limit_count: int = 0
+
+
+@dataclass(frozen=True)
+class _PrioritizedSitemapEntry:
+    entry: dict[str, Any]
+    normalized_url: str
+    priority: int
+    priority_reason: str
+    discovery_order: int
 
 
 @flow(name="sitemap-flow")
@@ -119,7 +132,11 @@ def sitemap_flow(
                     len(filtered_sitemap_entries),
                 )
 
-            limited_sitemap_entries = filtered_sitemap_entries[:max_discovered_urls]
+            prioritized_sitemap_entries = _prioritize_sitemap_entries(filtered_sitemap_entries)
+            limited_sitemap_entries = [
+                prioritized_entry.entry
+                for prioritized_entry in prioritized_sitemap_entries[:max_discovered_urls]
+            ]
 
             if len(filtered_sitemap_entries) > len(limited_sitemap_entries):
                 logger.info(
@@ -338,6 +355,52 @@ def _filter_sitemap_entries(
     return filtered_entries
 
 
+def _prioritize_sitemap_entries(
+    sitemap_entries: list[dict[str, Any]],
+) -> list[_PrioritizedSitemapEntry]:
+    prioritized_entries: list[_PrioritizedSitemapEntry] = []
+
+    for discovery_order, entry in enumerate(sitemap_entries):
+        raw_url = str(entry.get("url", "")).strip()
+
+        if not raw_url:
+            continue
+
+        priority_result = calculate_url_priority(raw_url)
+
+        if priority_result.normalized_url is None:
+            continue
+
+        prioritized_entries.append(
+            _PrioritizedSitemapEntry(
+                entry=entry,
+                normalized_url=priority_result.normalized_url,
+                priority=int(priority_result.priority),
+                priority_reason=priority_result.reason,
+                discovery_order=discovery_order,
+            )
+        )
+        logger.debug(
+            "url_prioritized",
+            extra={
+                "url": priority_result.normalized_url,
+                "priority": int(priority_result.priority),
+                "priority_reason": priority_result.reason,
+                "discovery_depth": 0,
+                "source_url": None,
+            },
+        )
+
+    return sorted(
+        prioritized_entries,
+        key=lambda prioritized_entry: (
+            prioritized_entry.priority,
+            0,
+            prioritized_entry.discovery_order,
+        ),
+    )
+
+
 def _normalize_prefixes(prefixes: list[str]) -> list[str]:
     normalized_prefixes: list[str] = []
 
@@ -360,6 +423,70 @@ def _normalize_url_path(url: str) -> str:
     return path.rstrip("/") or "/"
 
 
+def _prioritize_pdf_links(
+    pdf_links: list[DiscoveredPdfLink],
+) -> list[DiscoveredPdfLink]:
+    best_pdf_links_by_url: dict[str, tuple[DiscoveredPdfLink, int]] = {}
+
+    for discovery_order, pdf_link in enumerate(pdf_links):
+        normalized_pdf_url = normalize_url_for_crawl(
+            pdf_link.pdf_url,
+            preserve_query=True,
+        )
+
+        if normalized_pdf_url is None:
+            continue
+
+        source_priority_result = calculate_url_priority(pdf_link.source_page_url)
+        source_priority = min(
+            pdf_link.source_priority,
+            int(source_priority_result.priority),
+        )
+        source_priority_reason = (
+            source_priority_result.reason
+            if int(source_priority_result.priority) <= pdf_link.source_priority
+            else pdf_link.source_priority_reason
+        )
+        prioritized_pdf_link = replace(
+            pdf_link,
+            pdf_url=normalized_pdf_url,
+            source_priority=source_priority,
+            source_priority_reason=source_priority_reason,
+        )
+        existing = best_pdf_links_by_url.get(normalized_pdf_url)
+        priority_key = (
+            prioritized_pdf_link.source_priority,
+            prioritized_pdf_link.discovery_depth,
+            discovery_order,
+        )
+
+        if existing is None:
+            best_pdf_links_by_url[normalized_pdf_url] = (prioritized_pdf_link, discovery_order)
+            continue
+
+        existing_link, existing_discovery_order = existing
+        existing_key = (
+            existing_link.source_priority,
+            existing_link.discovery_depth,
+            existing_discovery_order,
+        )
+
+        if priority_key < existing_key:
+            best_pdf_links_by_url[normalized_pdf_url] = (prioritized_pdf_link, discovery_order)
+
+    return [
+        pdf_link
+        for pdf_link, _ in sorted(
+            best_pdf_links_by_url.values(),
+            key=lambda item: (
+                item[0].source_priority,
+                item[0].discovery_depth,
+                item[1],
+            ),
+        )
+    ]
+
+
 def _process_discovered_pdf_links(
     session: Session,
     logger: Logger | LoggerAdapter[Any],
@@ -371,8 +498,9 @@ def _process_discovered_pdf_links(
     max_pdfs_per_page: int | None,
     verbose_pdf_logging: bool = False,
 ) -> PdfProcessingSummary:
+    prioritized_pdf_links = _prioritize_pdf_links(pdf_links)
     summary = PdfProcessingSummary(
-        discovered_pdf_count=len({pdf_link.pdf_url for pdf_link in pdf_links}),
+        discovered_pdf_count=len(prioritized_pdf_links),
     )
 
     if not process_pdfs:
@@ -393,7 +521,7 @@ def _process_discovered_pdf_links(
     processed_pdf_urls: set[str] = set()
     processed_pdf_count_by_page_url: dict[str, int] = {}
 
-    for pdf_link in pdf_links:
+    for pdf_link in prioritized_pdf_links:
         if pdf_link.pdf_url in processed_pdf_urls:
             summary.skipped_pdf_count += 1
             continue
@@ -412,6 +540,8 @@ def _process_discovered_pdf_links(
                     "anchor_text": pdf_link.anchor_text,
                     "max_pdf_documents": max_pdf_documents,
                     "max_pdfs_per_page": max_pdfs_per_page,
+                    "priority": pdf_link.source_priority,
+                    "priority_reason": pdf_link.source_priority_reason,
                 },
             )
             continue
@@ -450,6 +580,8 @@ def _process_discovered_pdf_links(
                     "source_page_id": str(source_page_id) if source_page_id else None,
                     "pdf_url": pdf_link.pdf_url,
                     "anchor_text": pdf_link.anchor_text,
+                    "priority": pdf_link.source_priority,
+                    "priority_reason": f"inherited_from_{pdf_link.source_priority_reason}",
                 },
             )
             _log_pdf_detail(
@@ -463,6 +595,8 @@ def _process_discovered_pdf_links(
                     "source_page_id": str(source_page_id) if source_page_id else None,
                     "pdf_url": pdf_link.pdf_url,
                     "anchor_text": pdf_link.anchor_text,
+                    "priority": pdf_link.source_priority,
+                    "priority_reason": f"inherited_from_{pdf_link.source_priority_reason}",
                 },
             )
 
@@ -480,6 +614,8 @@ def _process_discovered_pdf_links(
                         "pdf_url": pdf_link.pdf_url,
                         "file_name": pdf_document.file_name,
                         "anchor_text": pdf_link.anchor_text,
+                        "priority": pdf_link.source_priority,
+                        "priority_reason": f"inherited_from_{pdf_link.source_priority_reason}",
                     },
                 )
                 continue
@@ -502,6 +638,8 @@ def _process_discovered_pdf_links(
                         "anchor_text": pdf_link.anchor_text,
                         "max_pdf_documents": max_pdf_documents,
                         "max_pdfs_per_page": max_pdfs_per_page,
+                        "priority": pdf_link.source_priority,
+                        "priority_reason": f"inherited_from_{pdf_link.source_priority_reason}",
                     },
                 )
                 continue
@@ -519,6 +657,8 @@ def _process_discovered_pdf_links(
                     "pdf_url": pdf_link.pdf_url,
                     "file_name": pdf_document.file_name,
                     "anchor_text": pdf_link.anchor_text,
+                    "priority": pdf_link.source_priority,
+                    "priority_reason": f"inherited_from_{pdf_link.source_priority_reason}",
                 },
             )
 

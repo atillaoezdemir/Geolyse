@@ -13,7 +13,7 @@ from packages.core.db.models.LLMCriterion import LLMCriterion
 from packages.core.db.models.LLMCriterionStep import LLMCriterionStep
 from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
 from packages.core.db.models.LLMStepResult import LLMStepResult
-from packages.core.db.models.LLMStepRun import LLMStepRun
+from packages.core.db.models.LLMStepRun import LLMStepRun, LLMStepRunStatus
 from packages.core.db.models.URL import URL, URLStatus
 from packages.core.llm_pipeline.config_service import ensure_default_llm_config
 from .client import LLMClient
@@ -75,7 +75,7 @@ def evaluate_page(session: Session, page: URL, client: LLMClient) -> EvaluationS
         content_type_id=None,
         page_url=page.url,
         content_snapshot=content,
-        status="running",
+        status=LLMStepRunStatus.RUNNING,
         provider=client.provider,
         model=client.model,
         trigger_source="manual",
@@ -226,14 +226,18 @@ def _run_step(
     try:
         raw_response = client.generate(rendered_prompt)
         parsed = parse_step_output(step.parser_code, raw_response)
-        step_run.status = "completed" if parsed.parse_status == "parsed" else "parse_failed"
+        step_run.status = (
+            LLMStepRunStatus.COMPLETED
+            if parsed.parse_status == "parsed"
+            else LLMStepRunStatus.PARSE_FAILED
+        )
     except Exception as exc:
         parsed = ParsedStepOutput(
             parsed_output={"error": str(exc)},
             parse_status="failed",
             gaps=[str(exc)],
         )
-        step_run.status = "failed"
+        step_run.status = LLMStepRunStatus.FAILED
         step_run.error_message = str(exc)
 
     step_run.finished_at = datetime.now()
