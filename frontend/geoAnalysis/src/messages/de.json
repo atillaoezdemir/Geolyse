@@ -300,6 +300,7 @@
     "current_geo_score": "Aktueller GEO-Score"
   },
   "reports_center": {
+    "loading": "Berichtsdaten werden geladen...",
     "badge": "Executive Report Center",
     "title": "Berichte",
     "subtitle": "Gecrawlte Seiten, AI-Scoring-Status und seitenbasierte Empfehlungen an einem Ort prüfen.",
@@ -530,11 +531,14 @@
   "auth": {
     "login_title": "Anmelden",
     "login_sub": "Geben Sie Ihre Zugangsdaten ein, um auf Ihr Konto zuzugreifen",
-    "email": "E-Mail-Adresse",
+    "email": "Benutzername",
     "password": "Passwort",
     "forgot_password": "Passwort vergessen?",
     "remember_me": "Angemeldet bleiben",
     "sign_in": "Anmelden",
+    "signing_in": "Anmeldung läuft...",
+    "invalid_credentials": "Benutzername oder Passwort ist ungültig.",
+    "login_error": "Bei der Anmeldung ist ein Fehler aufgetreten.",
     "no_account": "Sie haben noch kein Konto?",
     "sign_up": "Kostenlos registrieren",
     "register_title": "Konto erstellen",

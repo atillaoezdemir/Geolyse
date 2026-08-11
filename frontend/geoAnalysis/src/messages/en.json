@@ -300,6 +300,7 @@
     "current_geo_score": "Current GEO score"
   },
   "reports_center": {
+    "loading": "Loading report data...",
     "badge": "Executive report center",
     "title": "Reports",
     "subtitle": "Review crawled pages, AI scoring status, and page-level recommendations in one place.",
@@ -530,11 +531,14 @@
   "auth": {
     "login_title": "Sign In",
     "login_sub": "Enter your credentials to access your account",
-    "email": "Email Address",
+    "email": "Username",
     "password": "Password",
     "forgot_password": "Forgot password?",
     "remember_me": "Remember me",
     "sign_in": "Sign In",
+    "signing_in": "Signing in...",
+    "invalid_credentials": "Invalid username or password.",
+    "login_error": "An error occurred while signing in.",
     "no_account": "Don't have an account?",
     "sign_up": "Sign up for free",
     "register_title": "Create Account",

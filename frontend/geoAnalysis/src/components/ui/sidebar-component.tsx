@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { trackedProject } from "@/lib/mock-project";
+import { logout } from "@/lib/auth";
 
 interface MenuItem {
   id: string;
@@ -38,6 +39,11 @@ export default function Sidebar({ locale = "tr" }: { locale?: string }) {
   const [mode, setMode] = useState<"thws" | "full">("thws");
   const pathname = usePathname();
   const router = useRouter();
+
+  async function handleLogout() {
+    await logout();
+    router.replace(`/${locale}/auth/login`);
+  }
 
   useEffect(() => {
     setMounted(true);
@@ -250,7 +256,7 @@ export default function Sidebar({ locale = "tr" }: { locale?: string }) {
               <p className="truncate text-xs text-muted-foreground">Demo sahibi</p>
             </div>
             <button
-              onClick={() => router.push(`/${locale}/auth/login`)}
+              onClick={handleLogout}
               className="rounded-xl p-2 transition-colors hover:bg-rose-500/10 hover:text-rose-500"
             >
               <LogOut size={16} />

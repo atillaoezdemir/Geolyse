@@ -300,6 +300,7 @@
     "current_geo_score": "Güncel GEO skoru"
   },
   "reports_center": {
+    "loading": "Rapor verileri yükleniyor...",
     "badge": "Yönetici rapor merkezi",
     "title": "Raporlar",
     "subtitle": "Taranan sayfaları, AI skor durumunu ve sayfa bazlı önerileri tek yerde inceleyin.",
@@ -530,11 +531,14 @@
   "auth": {
     "login_title": "Oturum Aç",
     "login_sub": "Hesabınıza erişmek için bilgilerinizi girin",
-    "email": "E-posta Adresi",
+    "email": "Kullanıcı Adı",
     "password": "Şifre",
     "forgot_password": "Şifremi unuttum?",
     "remember_me": "Beni hatırla",
     "sign_in": "Giriş Yap",
+    "signing_in": "Giriş yapılıyor...",
+    "invalid_credentials": "Kullanıcı adı veya şifre hatalı.",
+    "login_error": "Giriş sırasında bir hata oluştu.",
     "no_account": "Hesabınız yok mu?",
     "sign_up": "Ücretsiz kaydolun",
     "register_title": "Hesap Oluştur",

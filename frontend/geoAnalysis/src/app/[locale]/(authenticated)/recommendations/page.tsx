@@ -1,4 +1,8 @@
+"use client";
+
 import Link from "next/link";
+import { Suspense, useEffect, useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   ArrowRight,
@@ -10,7 +14,9 @@ import {
   Sparkles,
   Star,
 } from "lucide-react";
-import { getTranslations } from "next-intl/server";
+import { useTranslations } from "next-intl";
+
+import { apiFetch } from "@/lib/auth";
 
 type Project = {
   id: string;
@@ -86,36 +92,65 @@ type ReportDetail = ReportPage & {
   }>;
 };
 
-type SearchParams = Promise<Record<string, string | string[] | undefined>>;
-
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+type ReportsTranslator = ReturnType<typeof useTranslations>;
 
-export default async function ReportCenterPage({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ locale: string }>;
-  searchParams: SearchParams;
-}) {
-  const { locale } = await params;
-  const query = await searchParams;
-  const tReports = await getTranslations("reports_center");
-  const projects = await fetchProjects();
-  const selectedProjectId = readParam(query.projectId) ?? projects[0]?.id;
-  const search = readParam(query.search) ?? "";
-  const status = readParam(query.status) ?? "";
+export default function ReportCenterPage() {
+  return (
+    <Suspense fallback={null}>
+      <ReportCenterContent />
+    </Suspense>
+  );
+}
 
-  const report = selectedProjectId
-    ? await fetchReport({
-        projectId: selectedProjectId,
-        search,
-        status,
-      })
-    : null;
-  const selectedPageId = readParam(query.page) ?? report?.pages[0]?.page_id;
-  const detail = report && selectedPageId
-    ? await fetchReportDetail(report.project.id, selectedPageId)
-    : null;
+function ReportCenterContent() {
+  const { locale } = useParams<{ locale: string }>();
+  const query = useSearchParams();
+  const tReports = useTranslations("reports_center");
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [report, setReport] = useState<ReportList | null>(null);
+  const [detail, setDetail] = useState<ReportDetail | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const search = query.get("search") ?? "";
+  const status = query.get("status") ?? "";
+  const requestedProjectId = query.get("projectId");
+  const requestedPageId = query.get("page");
+
+  useEffect(() => {
+    let active = true;
+    async function loadReport() {
+      setIsLoading(true);
+      const loadedProjects = await fetchProjects();
+      const selectedProjectId = requestedProjectId ?? loadedProjects[0]?.id;
+      const loadedReport = selectedProjectId
+        ? await fetchReport({ projectId: selectedProjectId, search, status })
+        : null;
+      const selectedPageId = requestedPageId ?? loadedReport?.pages[0]?.page_id;
+      const loadedDetail = loadedReport && selectedPageId
+        ? await fetchReportDetail(loadedReport.project.id, selectedPageId)
+        : null;
+
+      if (active) {
+        setProjects(loadedProjects);
+        setReport(loadedReport);
+        setDetail(loadedDetail);
+        setIsLoading(false);
+      }
+    }
+    void loadReport();
+    return () => {
+      active = false;
+    };
+  }, [requestedPageId, requestedProjectId, search, status]);
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <Header title={tReports("title")} subtitle={tReports("subtitle")} badge={tReports("badge")} />
+        <EmptyState title={tReports("title")} note={tReports("loading")} />
+      </div>
+    );
+  }
 
   if (!projects.length || !report) {
     return (
@@ -126,7 +161,7 @@ export default async function ReportCenterPage({
     );
   }
 
-  const hrefBase = `/${locale}/recommendations`;
+  const hrefBase = `/${locale ?? "tr"}/recommendations`;
 
   return (
     <div className="space-y-8">
@@ -315,7 +350,7 @@ function StatusBadge({
   tReports,
 }: {
   status: string;
-  tReports: Awaited<ReturnType<typeof getTranslations>>;
+  tReports: ReportsTranslator;
 }) {
   const labelByStatus: Record<string, string> = {
     done: tReports("status_done"),
@@ -336,7 +371,7 @@ function ScoreBlock({
   tReports,
 }: {
   page: ReportPage;
-  tReports: Awaited<ReturnType<typeof getTranslations>>;
+  tReports: ReportsTranslator;
 }) {
   if (page.score === null) {
     return (
@@ -370,7 +405,7 @@ function PageDetail({
   tReports,
 }: {
   detail: ReportDetail;
-  tReports: Awaited<ReturnType<typeof getTranslations>>;
+  tReports: ReportsTranslator;
 }) {
   const criteria = detail.criteria ?? [];
   const steps = detail.steps ?? [];
@@ -625,7 +660,7 @@ function formatStepScore(score: number, scoreMax: number | null) {
 
 function scoreStatusLabel(
   status: ReportPage["score_status"],
-  tReports: Awaited<ReturnType<typeof getTranslations>>,
+  tReports: ReportsTranslator,
 ) {
   const labels: Record<ReportPage["score_status"], string> = {
     completed: tReports("score_status_completed"),
@@ -657,7 +692,7 @@ function EmptyState({ title, note }: { title: string; note: string }) {
 
 async function fetchProjects(): Promise<Project[]> {
   try {
-    const response = await fetch(`${apiBaseUrl}/projects/`, { cache: "no-store" });
+    const response = await apiFetch(`${apiBaseUrl}/projects/`, { cache: "no-store" });
     if (!response.ok) {
       return [];
     }
@@ -687,7 +722,7 @@ async function fetchReport({
   }
 
   try {
-    const response = await fetch(url, { cache: "no-store" });
+    const response = await apiFetch(url, { cache: "no-store" });
     if (!response.ok) {
       return null;
     }
@@ -700,7 +735,7 @@ async function fetchReport({
 
 async function fetchReportDetail(projectId: string, pageId: string): Promise<ReportDetail | null> {
   try {
-    const response = await fetch(
+    const response = await apiFetch(
       `${apiBaseUrl}/reports/projects/${projectId}/pages/${pageId}`,
       { cache: "no-store" }
     );
@@ -712,14 +747,6 @@ async function fetchReportDetail(projectId: string, pageId: string): Promise<Rep
   } catch {
     return null;
   }
-}
-
-function readParam(value: string | string[] | undefined): string | undefined {
-  if (Array.isArray(value)) {
-    return value[0];
-  }
-
-  return value;
 }
 
 function formatScore(score: number | null): string {

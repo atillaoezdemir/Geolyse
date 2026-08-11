@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bot, Check, Save, Settings2 } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { apiFetch } from "@/lib/auth";
 
 type Criterion = {
   id: string;
@@ -51,7 +52,7 @@ export default function AiPipelineAdminPage() {
 
   const loadConfig = useCallback(async () => {
     try {
-      const response = await fetch(`${apiBaseUrl}/admin/ai-pipeline/config`, { cache: "no-store" });
+      const response = await apiFetch(`${apiBaseUrl}/admin/ai-pipeline/config`, { cache: "no-store" });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }
@@ -68,7 +69,7 @@ export default function AiPipelineAdminPage() {
   async function saveStep(step: Step) {
     setSavingId(step.id);
     try {
-      const response = await fetch(`${apiBaseUrl}/admin/ai-pipeline/steps/${step.id}`, {
+      const response = await apiFetch(`${apiBaseUrl}/admin/ai-pipeline/steps/${step.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -93,7 +94,7 @@ export default function AiPipelineAdminPage() {
   async function saveMapping(contentType: ContentType) {
     setSavingId(contentType.id);
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${apiBaseUrl}/admin/ai-pipeline/content-types/${contentType.id}/criteria`,
         {
           method: "PUT",
