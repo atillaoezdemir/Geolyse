@@ -1,30 +1,28 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { 
-  Settings, 
-  Trash2, 
-  Save, 
   Bell,
   Lock,
   Globe,
   RefreshCcw,
+  ChevronDown,
   ChevronRight,
-  ShieldAlert,
   Info,
   Check,
-  ToggleLeft,
-  ToggleRight,
-  Database,
-  ShieldCheck,
-  UserPlus
+  UserPlus,
+  Bot,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTranslations } from "next-intl";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { trackedProject } from "@/lib/mock-project";
 
-const SettingItem = ({ icon: Icon, title, description, children, i, className }: any) => (
+const SettingItem = ({ icon: Icon, title, description, children, i, className, id }: any) => (
   <motion.div 
+    id={id}
     initial={{ opacity: 0, y: 10 }}
     animate={{ opacity: 1, y: 0 }}
     transition={{ duration: 0.3, delay: i * 0.1 }}
@@ -55,20 +53,53 @@ const SettingItem = ({ icon: Icon, title, description, children, i, className }:
 
 const CustomSelect = ({ value, options, onChange, onOpenChange }: any) => {
   const [isOpen, setIsOpen] = useState(false);
+  const selectRef = useRef<HTMLDivElement>(null);
+  const onOpenChangeRef = useRef(onOpenChange);
+
+  useEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  }, [onOpenChange]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     setIsOpen(nextOpen);
     onOpenChange?.(nextOpen);
   };
 
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!selectRef.current?.contains(event.target as Node)) {
+        setIsOpen(false);
+        onOpenChangeRef.current?.(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsOpen(false);
+        onOpenChangeRef.current?.(false);
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen]);
+
   return (
-    <div className={cn("relative", isOpen && "z-[120]")}>
-      <button 
+    <div ref={selectRef} className={cn("relative", isOpen && "z-[120]")}>
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
         onClick={() => handleOpenChange(!isOpen)}
-        className="h-12 pl-6 pr-12 bg-muted border border-border rounded-xl text-[10px] font-black uppercase tracking-[0.2em] outline-none focus:ring-2 focus:ring-primary/20 flex items-center justify-between min-w-[200px] hover:bg-sidebar-accent transition-all relative z-10"
+        className="inline-flex h-12 w-full items-center justify-between rounded-xl border border-border bg-muted px-5 text-left text-[10px] font-black uppercase tracking-[0.2em] outline-none transition-all hover:border-primary/50 hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-primary/50 active:scale-[0.98] md:w-52"
       >
         <span className="truncate pr-2">{value}</span>
-        <ChevronRight className={cn("absolute right-4 transition-transform duration-300", isOpen ? "rotate-90" : "rotate-0")} size={14} />
+        <ChevronDown className={cn("shrink-0 transition-transform duration-300", isOpen ? "rotate-180" : "rotate-0")} size={14} />
       </button>
       <AnimatePresence>
         {isOpen && (
@@ -84,6 +115,9 @@ const CustomSelect = ({ value, options, onChange, onOpenChange }: any) => {
                 {options.map((opt: string) => (
                   <button
                     key={opt}
+                    type="button"
+                    role="option"
+                    aria-selected={value === opt}
                     onClick={() => {
                       onChange(opt);
                       handleOpenChange(false);
@@ -108,19 +142,11 @@ const CustomSelect = ({ value, options, onChange, onOpenChange }: any) => {
 
 export default function ProjectSettingsPage() {
   const tSettings = useTranslations("settings");
-  const tCommon = useTranslations("common");
+  const params = useParams();
+  const locale = (params.locale as string) || "en";
   const [notifications, setNotifications] = useState(true);
-  const [activeTab, setActiveTab] = useState("general");
-  const [sector, setSector] = useState("E-Commerce");
   const [frequency, setFrequency] = useState("Daily");
   const [isFrequencyOpen, setIsFrequencyOpen] = useState(false);
-
-  const tabs = [
-    { id: "general", label: "General", icon: Settings },
-    { id: "scan", label: "Scanning", icon: RefreshCcw },
-    { id: "notifications", label: "Alerts", icon: Bell },
-    { id: "security", label: "Security", icon: Lock },
-  ];
 
   return (
     <div className="space-y-8 pb-32 relative">
@@ -134,174 +160,99 @@ export default function ProjectSettingsPage() {
           <h1 className="text-4xl font-black text-foreground uppercase tracking-tight">{tSettings("title")}</h1>
           <p className="text-sm font-bold text-muted-foreground uppercase tracking-widest mt-1">{tSettings("subtitle")}</p>
         </div>
-        
-        <div className="bg-muted p-1.5 rounded-2xl flex gap-1 border border-border overflow-x-auto no-scrollbar">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={cn(
-                "px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 transition-all whitespace-nowrap",
-                activeTab === tab.id 
-                  ? "bg-card text-primary shadow-lg" 
-                  : "text-muted-foreground hover:text-foreground hover:bg-card/50"
-              )}
-            >
-              <tab.icon size={14} />
-              {tab.label}
-            </button>
-          ))}
-        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
         <div className="lg:col-span-2 space-y-6">
-          <AnimatePresence mode="wait">
-            {activeTab === "general" && (
-              <motion.div 
-                key="general"
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 20 }}
-                className="space-y-4"
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="space-y-4"
+          >
+            <SettingItem
+              i={0}
+              id="project-identity"
+              icon={Globe}
+              title={tSettings("identity_title")}
+              description={tSettings("identity_desc")}
+            >
+              <Link
+                href="#project-identity"
+                className="inline-flex h-12 w-full items-center justify-between rounded-xl border border-border bg-muted px-5 text-[10px] font-black uppercase tracking-[0.2em] transition-all hover:border-primary/50 hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 active:scale-[0.98] md:w-52"
               >
-                <SettingItem 
-                  i={0}
-                  icon={Globe} 
-                  title={tSettings("identity_title")} 
-                  description={tSettings("identity_desc")}
-                >
-                  <button className="h-12 px-6 bg-muted border border-border rounded-xl text-[10px] font-black uppercase tracking-[0.2em] hover:bg-sidebar-accent transition-all flex items-center gap-2">
-                    Edit Profile <ChevronRight size={14} />
-                  </button>
-                </SettingItem>
+                Edit Profile <ChevronRight size={14} />
+              </Link>
+            </SettingItem>
 
-                <SettingItem 
-                  i={1}
-                  icon={Database} 
-                  title="Project Sector" 
-                  description="Select your industry to improve AI engine benchmarking accuracy."
-                >
-                  <CustomSelect 
-                    value={sector} 
-                    options={["E-Commerce", "SaaS / Tech", "Finance"]} 
-                    onChange={setSector} 
-                  />
-                </SettingItem>
-              </motion.div>
-            )}
+            <SettingItem
+              i={1}
+              icon={RefreshCcw}
+              title={tSettings("scan_title")}
+              description={tSettings("scan_desc")}
+              className={cn(isFrequencyOpen && "z-[140]")}
+            >
+              <CustomSelect
+                value={frequency}
+                options={[tSettings("daily"), tSettings("weekly"), tSettings("monthly")]}
+                onChange={setFrequency}
+                onOpenChange={setIsFrequencyOpen}
+              />
+            </SettingItem>
 
-            {activeTab === "scan" && (
-              <motion.div 
-                key="scan"
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 20 }}
-                className="space-y-4"
+            <SettingItem
+              i={2}
+              icon={Bell}
+              title={tSettings("notifications_title")}
+              description={tSettings("notifications_desc")}
+            >
+              <button
+                onClick={() => setNotifications(!notifications)}
+                type="button"
+                aria-pressed={notifications}
+                className={cn(
+                  "relative h-8 w-16 rounded-full p-1 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 active:scale-95",
+                  notifications ? "bg-primary shadow-lg shadow-primary/20" : "bg-muted border border-border"
+                )}
               >
-                <SettingItem 
-                  i={0}
-                  icon={RefreshCcw} 
-                  title={tSettings("scan_title")} 
-                  description={tSettings("scan_desc")}
-                  className={cn(isFrequencyOpen && "z-[140]")}
+                <motion.div
+                  animate={{ x: notifications ? 32 : 0 }}
+                  className="size-6 bg-white rounded-full shadow-md flex items-center justify-center"
                 >
-                  <CustomSelect 
-                    value={frequency} 
-                    options={[tSettings("daily"), tSettings("weekly"), tSettings("monthly")]} 
-                    onChange={setFrequency} 
-                    onOpenChange={setIsFrequencyOpen}
-                  />
-                </SettingItem>
-
-                <SettingItem 
-                  i={1}
-                  icon={ShieldCheck} 
-                  title="Engine Deep Scan" 
-                  description="Enable comprehensive analysis for Perplexity and Gemini models (Credit intensive)."
-                >
-                   <button className="w-16 h-8 rounded-full bg-primary p-1 flex items-center justify-end">
-                      <div className="size-6 bg-white rounded-full shadow-inner" />
-                   </button>
-                </SettingItem>
-              </motion.div>
-            )}
-
-            {activeTab === "notifications" && (
-              <motion.div 
-                key="notifications"
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 20 }}
-                className="space-y-4"
-              >
-                <SettingItem 
-                  i={0}
-                  icon={Bell} 
-                  title={tSettings("notifications_title")} 
-                  description={tSettings("notifications_desc")}
-                >
-                  <button 
-                    onClick={() => setNotifications(!notifications)}
-                    className={cn(
-                      "w-16 h-8 rounded-full transition-all relative p-1",
-                      notifications ? "bg-primary shadow-lg shadow-primary/20" : "bg-muted border border-border"
-                    )}
-                  >
-                    <motion.div 
-                      animate={{ x: notifications ? 32 : 0 }}
-                      className="size-6 bg-white rounded-full shadow-md flex items-center justify-center"
-                    >
-                      {notifications && <Check size={12} className="text-primary" />}
-                    </motion.div>
-                  </button>
-                </SettingItem>
-              </motion.div>
-            )}
-
-            {activeTab === "security" && (
-              <motion.div 
-                key="security"
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 20 }}
-                className="space-y-4"
-              >
-                <SettingItem 
-                  i={0}
-                  icon={Lock} 
-                  title={tSettings("privacy_title")} 
-                  description={tSettings("privacy_desc")}
-                >
-                  <button className="h-12 px-6 bg-muted border border-border rounded-xl text-[10px] font-black uppercase tracking-[0.2em] hover:bg-sidebar-accent transition-all flex items-center gap-2">
-                    <UserPlus size={14} /> {tCommon("actions")}
-                  </button>
-                </SettingItem>
-
-                <motion.div 
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ delay: 0.5 }}
-                  className="p-10 bg-rose-500/5 border border-rose-500/10 rounded-[2.5rem] flex flex-col md:flex-row md:items-center justify-between gap-8 relative overflow-hidden group shadow-2xl shadow-rose-500/5"
-                >
-                  <div className="absolute top-0 right-0 w-64 h-64 bg-rose-500/5 blur-[80px] -mr-32 -mt-32 pointer-events-none" />
-                  <div className="space-y-3 relative z-10">
-                    <div className="flex items-center gap-3">
-                      <div className="size-10 rounded-xl bg-rose-500/10 flex items-center justify-center text-rose-500">
-                        <ShieldAlert size={20} />
-                      </div>
-                      <h2 className="text-2xl font-black text-rose-500 uppercase tracking-tight">{tSettings("danger_zone")}</h2>
-                    </div>
-                    <p className="text-sm font-bold text-muted-foreground max-w-md">{tSettings("danger_desc")}</p>
-                  </div>
-                  <button className="relative z-10 h-14 px-8 bg-rose-500 text-white rounded-2xl text-[10px] font-black uppercase tracking-[0.2em] hover:bg-rose-600 transition-all shadow-xl shadow-rose-500/20 flex items-center gap-2 group-hover:scale-105">
-                    <Trash2 size={16} />
-                    {tSettings("delete_project")}
-                  </button>
+                  {notifications && <Check size={12} className="text-primary" />}
                 </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+              </button>
+            </SettingItem>
+
+            <SettingItem
+              i={3}
+              id="access-permissions"
+              icon={Lock}
+              title={tSettings("access_title")}
+              description={tSettings("access_desc")}
+            >
+              <Link
+                href="#access-permissions"
+                className="inline-flex h-12 w-full items-center justify-between rounded-xl border border-border bg-muted px-5 text-[10px] font-black uppercase tracking-[0.2em] transition-all hover:border-primary/50 hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 active:scale-[0.98] md:w-52"
+              >
+                <span className="inline-flex items-center gap-2"><UserPlus size={14} /> Manage Access</span>
+                <ChevronRight size={14} />
+              </Link>
+            </SettingItem>
+
+            <SettingItem
+              i={4}
+              icon={Bot}
+              title="AI Pipeline"
+              description="Manage content types, criteria mapping, and prompt templates for the AI scoring pipeline."
+            >
+              <Link
+                href={`/${locale}/admin/ai-pipeline`}
+                className="inline-flex h-12 w-full items-center justify-between rounded-xl border border-primary bg-primary px-5 text-[10px] font-black uppercase tracking-[0.2em] text-primary-foreground transition-all hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 active:scale-[0.98] md:w-52"
+              >
+                Open Pipeline <ChevronRight size={14} />
+              </Link>
+            </SettingItem>
+          </motion.div>
         </div>
 
         <div className="space-y-6">
@@ -319,7 +270,8 @@ export default function ProjectSettingsPage() {
               {[
                 { label: "Scan Status", value: "Active", color: "text-emerald-500" },
                 { label: "Engines", value: "4/4 Active", color: "text-primary" },
-                { label: "Target", value: "shop.example.com", color: "text-foreground" },
+                { label: "Domain", value: trackedProject.domain, color: "text-foreground" },
+                { label: "Last Scan", value: trackedProject.lastScan, color: "text-muted-foreground" },
                 { label: "Last Saved", value: "2 hours ago", color: "text-muted-foreground" },
               ].map((info, i) => (
                 <div key={i} className="flex justify-between items-center py-3 border-b border-border/50 last:border-0">
@@ -332,16 +284,6 @@ export default function ProjectSettingsPage() {
         </div>
       </div>
 
-      <motion.div 
-        initial={{ y: 100 }}
-        animate={{ y: 0 }}
-        className="fixed bottom-12 left-1/2 -translate-x-1/2 z-50 w-full max-w-screen-xl px-4 flex justify-center lg:justify-end"
-      >
-        <button className="h-16 px-10 bg-primary text-primary-foreground rounded-2xl text-[11px] font-black uppercase tracking-[0.25em] hover:scale-105 transition-all shadow-2xl shadow-primary/40 flex items-center gap-3">
-          <Save size={20} />
-          {tSettings("save_changes")}
-        </button>
-      </motion.div>
     </div>
   );
 }

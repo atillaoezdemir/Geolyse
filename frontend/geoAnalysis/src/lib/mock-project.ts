@@ -6,6 +6,7 @@ export const trackedProject = {
   currentScore: 72,
   previousScore: 68,
   lastScan: "2026-07-09 09:10",
+  lastReport: "2026-07-09 09:45",
   nextScan: "2026-07-10 09:00",
   reportContact: "kommunikation@thws.de",
 };
