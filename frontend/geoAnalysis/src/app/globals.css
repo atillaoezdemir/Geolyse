@@ -106,3 +106,35 @@
     font-feature-settings: "rlig" 1, "calt" 1;
   }
 }
+
+/* Sidebar nav: thin scrollbar that appears on hover */
+.sidebar-nav {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.sidebar-nav:hover {
+  scrollbar-color: var(--sidebar-border) transparent;
+}
+
+/* Webkit-based browsers */
+.sidebar-nav::-webkit-scrollbar {
+  width: 4px;
+}
+
+.sidebar-nav::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 9999px;
+}
+
+.sidebar-nav:hover::-webkit-scrollbar-thumb {
+  background: var(--sidebar-border);
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb:hover {
+  background: var(--muted-foreground);
+}
