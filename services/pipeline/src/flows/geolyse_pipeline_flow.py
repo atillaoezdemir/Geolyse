@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Coroutine, cast
+import inspect
+from collections.abc import Callable
+from decimal import Decimal
+from typing import Any, Awaitable, Coroutine, cast
 from uuid import UUID
 
 from prefect import flow, get_run_logger
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from flows.domain_sample_classification_flow import domain_sample_classification_flow
-from flows.sitemap_flow import sitemap_flow
+from flows.llm_scoring.llm_scoring import page_level_geo_evaluation_flow
+from flows.sitemap_flow import pdf_processing_flow, sitemap_flow
 from flows.thws_project import (
     THWS_DOMAIN,
     THWS_SEED_URL,
@@ -18,8 +23,14 @@ from flows.thws_project import (
 from flows.worker_flow import worker_flow
 from infra.db.session import get_session
 from packages.core.db.models.PipelineRun import PipelineRun
+from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
+from packages.core.db.models.PdfDocument import PdfDocument
+from packages.core.db.models.Project import Project
+from packages.core.db.models.URL import URL, URLStatus
 from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepository
+from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from packages.core.pipeline_runs import (
+    PipelineStageName,
     PipelineRunStatus,
     sanitized_pipeline_exception_message,
     sanitized_pipeline_exception_type,
@@ -29,9 +40,10 @@ from packages.core.pipeline_runs import (
 DEFAULT_DISCOVERY_LIMIT = 200
 DEFAULT_WORKER_LIMIT = 20
 DEFAULT_CLASSIFICATION_LIMIT = 200
+DEFAULT_AI_LIMIT = 20
 
 
-@flow(name="geolyse-pipeline-flow")
+@flow(name="project-analysis-flow")
 async def geolyse_pipeline_flow(
     pipeline_run_id: UUID | str | None = None,
     project_id: UUID | None = None,
@@ -41,11 +53,18 @@ async def geolyse_pipeline_flow(
     discovery_limit: int = DEFAULT_DISCOVERY_LIMIT,
     worker_limit: int = DEFAULT_WORKER_LIMIT,
     classification_limit: int = DEFAULT_CLASSIFICATION_LIMIT,
+    ai_limit: int = DEFAULT_AI_LIMIT,
+    run_ai: bool = True,
+    force_ai: bool = False,
+    process_pdfs: bool = True,
+    max_pdf_documents: int | None = 10,
+    llm_only: bool = False,
+    url_ids: list[UUID | str] | None = None,
 ) -> None:
     logger = get_run_logger()
     pipeline_run_tracker = PipelineRunTracker(
         pipeline_run_id=pipeline_run_id,
-        pipeline_name="geolyse-pipeline-flow",
+        pipeline_name="project-analysis",
         prefect_flow_run_id=_current_prefect_flow_run_id(),
     )
 
@@ -53,6 +72,10 @@ async def geolyse_pipeline_flow(
         pipeline_run_tracker.mark_running()
 
         resolved_project_id = project_id or get_or_create_thws_project_id()
+        project = _load_project(resolved_project_id)
+        resolved_sitemap_url = project.sitemap_url or sitemap_url
+        resolved_seed_url = project.website_url or seed_url
+        resolved_domain = project.domain or domain
 
         logger.info(
             "geolyse_pipeline_started",
@@ -67,21 +90,87 @@ async def geolyse_pipeline_flow(
             },
         )
 
-        sitemap_flow(
-            project_id=resolved_project_id,
-            sitemap_url=sitemap_url,
-            seed_url=seed_url,
-            max_discovered_urls=discovery_limit,
-        )
+        if not llm_only:
+            await pipeline_run_tracker.run_stage(
+                PipelineStageName.DISCOVERY,
+                lambda: sitemap_flow(
+                    project_id=resolved_project_id,
+                    sitemap_url=resolved_sitemap_url or None,
+                    seed_url=resolved_seed_url,
+                    max_discovered_urls=discovery_limit,
+                    process_pdfs=False,
+                ),
+            )
 
-        await worker_flow(
-            project_id=resolved_project_id,
-            limit=worker_limit,
-        )
+            await pipeline_run_tracker.run_stage(
+                PipelineStageName.HTML_CRAWL,
+                lambda: worker_flow(project_id=resolved_project_id, limit=worker_limit),
+            )
 
-        domain_sample_classification_flow(
-            domain=domain,
-            limit=classification_limit,
+            if process_pdfs:
+                await pipeline_run_tracker.run_stage(
+                    PipelineStageName.PDF_PROCESSING,
+                    lambda: pdf_processing_flow(
+                        project_id=resolved_project_id,
+                        seed_url=resolved_seed_url,
+                        max_pdf_documents=max_pdf_documents,
+                    ),
+                )
+            else:
+                pipeline_run_tracker.mark_stage_skipped(
+                    PipelineStageName.PDF_PROCESSING,
+                    reason="PDF processing disabled by run configuration",
+                )
+
+            await pipeline_run_tracker.run_stage(
+                PipelineStageName.PAGE_CLASSIFICATION,
+                lambda: domain_sample_classification_flow(
+                    domain=resolved_domain,
+                    limit=classification_limit,
+                ),
+            )
+        else:
+            for skipped_stage in (
+                PipelineStageName.DISCOVERY,
+                PipelineStageName.HTML_CRAWL,
+                PipelineStageName.PDF_PROCESSING,
+                PipelineStageName.PAGE_CLASSIFICATION,
+            ):
+                pipeline_run_tracker.mark_stage_skipped(
+                    skipped_stage,
+                    reason="Skipped for LLM-only run",
+                )
+
+        if run_ai:
+            await pipeline_run_tracker.run_stage(
+                PipelineStageName.LLM_EVALUATION,
+                lambda: page_level_geo_evaluation_flow(
+                    project_id=resolved_project_id,
+                    limit=ai_limit,
+                    force=force_ai,
+                    url_ids=[UUID(value) if isinstance(value, str) else value for value in url_ids]
+                    if url_ids
+                    else None,
+                    pipeline_run_id=pipeline_run_tracker.pipeline_run_id,
+                ),
+            )
+        else:
+            pipeline_run_tracker.mark_stage_skipped(
+                PipelineStageName.LLM_EVALUATION,
+                reason="LLM evaluation disabled by run configuration",
+            )
+
+        aggregation = await pipeline_run_tracker.run_stage(
+            PipelineStageName.PROJECT_AGGREGATION,
+            lambda: _aggregate_project(resolved_project_id),
+        )
+        await pipeline_run_tracker.run_stage(
+            PipelineStageName.COMPARISON_REPORT,
+            lambda: _build_comparison_report(
+                project_id=resolved_project_id,
+                pipeline_run_id=pipeline_run_tracker.pipeline_run_id,
+                aggregation=_coerce_metrics(aggregation),
+            ),
         )
 
         pipeline_run_tracker.mark_succeeded()
@@ -141,6 +230,131 @@ class PipelineRunTracker:
                 pipeline_run=pipeline_run,
                 error_type=sanitized_pipeline_exception_type(exc),
                 error_message=sanitized_pipeline_exception_message(exc),
+            )
+
+    async def run_stage(
+        self,
+        stage_name: PipelineStageName,
+        operation: Callable[[], Any | Awaitable[Any]],
+    ) -> Any:
+        if self.pipeline_run_id is None:
+            result = operation()
+            return await result if inspect.isawaitable(result) else result
+
+        with get_session() as session:
+            pipeline_run = self._find_pipeline_run(session=session)
+            stage = PipelineRunRepository.start_stage(
+                session=session,
+                pipeline_run=pipeline_run,
+                stage_name=stage_name.value,
+                prefect_flow_run_id=self.prefect_flow_run_id,
+            )
+            stage_id = stage.id
+        get_run_logger().info(
+            "pipeline_stage_started",
+            extra={
+                "pipeline_run_id": str(self.pipeline_run_id),
+                "stage_name": stage_name.value,
+            },
+        )
+
+        try:
+            result = operation()
+            if inspect.isawaitable(result):
+                result = await result
+            metrics = _coerce_metrics(result)
+            if metrics.get("skipped") is True:
+                reason = str(metrics.get("skip_reason") or f"{stage_name.value} was skipped")
+                with get_session() as session:
+                    pipeline_run = self._find_pipeline_run(session=session)
+                    stage = _find_stage(session=session, stage_id=stage_id)
+                    PipelineRunRepository.skip_stage(
+                        session=session,
+                        pipeline_run=pipeline_run,
+                        stage=stage,
+                        reason=reason,
+                        metrics=metrics,
+                    )
+                    _apply_run_metrics(
+                        session=session,
+                        pipeline_run=pipeline_run,
+                        stage_name=stage_name,
+                        metrics=metrics,
+                    )
+                get_run_logger().warning(
+                    "pipeline_stage_skipped",
+                    extra={
+                        "pipeline_run_id": str(self.pipeline_run_id),
+                        "stage_name": stage_name.value,
+                        "reason": reason,
+                    },
+                )
+                return result
+
+            _validate_stage_outcome(stage_name=stage_name, metrics=metrics)
+            error_count = _stage_error_count(stage_name=stage_name, metrics=metrics)
+            with get_session() as session:
+                pipeline_run = self._find_pipeline_run(session=session)
+                stage = _find_stage(session=session, stage_id=stage_id)
+                PipelineRunRepository.complete_stage(
+                    session=session,
+                    pipeline_run=pipeline_run,
+                    stage=stage,
+                    metrics=metrics,
+                    error_count=error_count,
+                )
+                _apply_run_metrics(
+                    session=session,
+                    pipeline_run=pipeline_run,
+                    stage_name=stage_name,
+                    metrics=metrics,
+                )
+            get_run_logger().info(
+                "pipeline_stage_completed",
+                extra={
+                    "pipeline_run_id": str(self.pipeline_run_id),
+                    "stage_name": stage_name.value,
+                    "metrics": metrics,
+                    "error_count": error_count,
+                },
+            )
+            return result
+        except Exception as exc:
+            with get_session() as session:
+                pipeline_run = self._find_pipeline_run(session=session)
+                stage = _find_stage(session=session, stage_id=stage_id)
+                PipelineRunRepository.fail_stage(
+                    session=session,
+                    pipeline_run=pipeline_run,
+                    stage=stage,
+                    failure_reason=sanitized_pipeline_exception_message(exc),
+                )
+            get_run_logger().exception(
+                "pipeline_stage_failed",
+                extra={
+                    "pipeline_run_id": str(self.pipeline_run_id),
+                    "stage_name": stage_name.value,
+                    "error_type": sanitized_pipeline_exception_type(exc),
+                },
+            )
+            raise
+
+    def mark_stage_skipped(self, stage_name: PipelineStageName, reason: str) -> None:
+        if self.pipeline_run_id is None:
+            return
+        with get_session() as session:
+            pipeline_run = self._find_pipeline_run(session=session)
+            stage = PipelineRunRepository.start_stage(
+                session=session,
+                pipeline_run=pipeline_run,
+                stage_name=stage_name.value,
+                prefect_flow_run_id=self.prefect_flow_run_id,
+            )
+            PipelineRunRepository.skip_stage(
+                session=session,
+                pipeline_run=pipeline_run,
+                stage=stage,
+                reason=reason,
             )
 
     def _transition(
@@ -217,6 +431,222 @@ def _current_prefect_flow_run_id() -> str | None:
         return None
 
     return str(flow_run_id)
+
+
+def _load_project(project_id: UUID) -> Project:
+    with get_session() as session:
+        project = ProjectRepository.find_by_id(session=session, entity_id=project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+        session.expunge(project)
+        return project
+
+
+def _find_stage(session: Session, stage_id: UUID):
+    from packages.core.db.models.PipelineRunStage import PipelineRunStage
+
+    stage = session.get(PipelineRunStage, stage_id)
+    if stage is None:
+        raise RuntimeError(f"Pipeline stage not found: {stage_id}")
+    return stage
+
+
+def _coerce_metrics(result: Any) -> dict[str, Any]:
+    if result is None:
+        return {}
+    if isinstance(result, dict):
+        return cast(dict[str, Any], _json_safe(result))
+    if isinstance(result, list):
+        completed = sum(1 for item in result if item.get("status") == "completed")
+        partial = sum(1 for item in result if item.get("status") == "partial")
+        failed = sum(1 for item in result if item.get("status") == "failed")
+        first = result[0] if result else {}
+        costs = [
+            Decimal(str(item["estimated_cost"])) for item in result if item.get("estimated_cost")
+        ]
+        return cast(
+            dict[str, Any],
+            _json_safe(
+                {
+                    "page_count": len(result),
+                    "completed_page_count": completed,
+                    "partial_page_count": partial,
+                    "failed_page_count": failed,
+                    "provider": first.get("provider"),
+                    "model": first.get("model"),
+                    "input_tokens": sum(int(item.get("input_tokens") or 0) for item in result),
+                    "output_tokens": sum(int(item.get("output_tokens") or 0) for item in result),
+                    "total_tokens": sum(int(item.get("total_tokens") or 0) for item in result),
+                    "estimated_cost": str(sum(costs, Decimal("0"))) if costs else None,
+                    "cost_currency": "USD" if costs else None,
+                }
+            ),
+        )
+    values = getattr(result, "__dict__", None)
+    if isinstance(values, dict):
+        return cast(
+            dict[str, Any],
+            _json_safe(
+                {
+                    key: value.value if hasattr(value, "value") else value
+                    for key, value in values.items()
+                }
+            ),
+        )
+    return {"result": str(result)}
+
+
+def _json_safe(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, dict):
+        return {
+            str(key.value if hasattr(key, "value") else key): _json_safe(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple, set)):
+        return [_json_safe(item) for item in value]
+    if hasattr(value, "value"):
+        return _json_safe(value.value)
+    if hasattr(value, "__dict__"):
+        return _json_safe(value.__dict__)
+    return str(value)
+
+
+def _stage_error_count(stage_name: PipelineStageName, metrics: dict[str, Any]) -> int:
+    if stage_name == PipelineStageName.HTML_CRAWL:
+        return int(metrics.get("failed_url_count") or 0)
+    if stage_name == PipelineStageName.PDF_PROCESSING:
+        return int(metrics.get("failed_pdf_count") or 0)
+    if stage_name == PipelineStageName.LLM_EVALUATION:
+        return int(metrics.get("failed_page_count") or 0) + int(
+            metrics.get("partial_page_count") or 0
+        )
+    return 0
+
+
+def _validate_stage_outcome(stage_name: PipelineStageName, metrics: dict[str, Any]) -> None:
+    if (
+        stage_name == PipelineStageName.HTML_CRAWL
+        and int(metrics.get("selected_url_count") or 0) > 0
+        and int(metrics.get("processed_url_count") or 0) == 0
+    ):
+        raise RuntimeError("HTML crawl failed for every selected URL")
+    if (
+        stage_name == PipelineStageName.LLM_EVALUATION
+        and int(metrics.get("page_count") or 0) > 0
+        and int(metrics.get("completed_page_count") or 0)
+        + int(metrics.get("partial_page_count") or 0)
+        == 0
+    ):
+        raise RuntimeError("LLM evaluation failed for every selected page")
+
+
+def _apply_run_metrics(
+    session: Session,
+    pipeline_run: PipelineRun,
+    stage_name: PipelineStageName,
+    metrics: dict[str, Any],
+) -> None:
+    values: dict[str, Any] = {}
+    if stage_name == PipelineStageName.DISCOVERY:
+        values["urls_discovered"] = int(metrics.get("discovered_url_count") or 0)
+    elif stage_name == PipelineStageName.HTML_CRAWL:
+        values["urls_processed"] = int(metrics.get("processed_url_count") or 0)
+    elif stage_name == PipelineStageName.PDF_PROCESSING:
+        values["pdfs_discovered"] = int(metrics.get("discovered_pdf_count") or 0)
+        values["pdfs_parsed"] = int(metrics.get("parsed_pdf_count") or 0)
+    elif stage_name == PipelineStageName.LLM_EVALUATION:
+        values.update(
+            pages_sent_to_llm=int(metrics.get("page_count") or 0),
+            provider=metrics.get("provider"),
+            model=metrics.get("model"),
+            input_tokens=int(metrics.get("input_tokens") or 0),
+            output_tokens=int(metrics.get("output_tokens") or 0),
+            total_tokens=int(metrics.get("total_tokens") or 0),
+            estimated_cost=Decimal(str(metrics["estimated_cost"]))
+            if metrics.get("estimated_cost") is not None
+            else None,
+            cost_currency=metrics.get("cost_currency"),
+        )
+    elif stage_name == PipelineStageName.COMPARISON_REPORT:
+        values["result_summary"] = metrics
+    PipelineRunRepository.update_metrics(session=session, pipeline_run=pipeline_run, **values)
+
+
+def _aggregate_project(project_id: UUID) -> dict[str, Any]:
+    with get_session() as session:
+        total_urls = (
+            session.scalar(select(func.count(URL.id)).where(URL.project_id == project_id)) or 0
+        )
+        crawled_urls = (
+            session.scalar(
+                select(func.count(URL.id)).where(
+                    URL.project_id == project_id,
+                    URL.status == URLStatus.DONE,
+                )
+            )
+            or 0
+        )
+        parsed_pdfs = (
+            session.scalar(
+                select(func.count(PdfDocument.id)).where(
+                    PdfDocument.project_id == project_id,
+                    PdfDocument.extracted_text.is_not(None),
+                )
+            )
+            or 0
+        )
+        evaluated_pages = (
+            session.scalar(
+                select(func.count(func.distinct(LLMPageEvaluationRun.url_id))).where(
+                    LLMPageEvaluationRun.project_id == project_id,
+                    LLMPageEvaluationRun.status.in_(["completed", "partial"]),
+                )
+            )
+            or 0
+        )
+    return {
+        "total_urls": total_urls,
+        "crawled_urls": crawled_urls,
+        "parsed_pdfs": parsed_pdfs,
+        "evaluated_pages": evaluated_pages,
+    }
+
+
+def _build_comparison_report(
+    project_id: UUID,
+    pipeline_run_id: UUID | None,
+    aggregation: dict[str, Any],
+) -> dict[str, Any]:
+    previous_summary: dict[str, Any] = {}
+    if pipeline_run_id is not None:
+        with get_session() as session:
+            previous = session.scalar(
+                select(PipelineRun)
+                .where(PipelineRun.project_id == project_id)
+                .where(PipelineRun.id != pipeline_run_id)
+                .where(PipelineRun.status == PipelineRunStatus.SUCCEEDED)
+                .order_by(PipelineRun.completed_at.desc())
+                .limit(1)
+            )
+            if previous is not None:
+                previous_summary = previous.result_summary or {}
+    previous_aggregation = previous_summary.get("aggregation", {})
+    deltas = {
+        key: int(value) - int(previous_aggregation.get(key, 0))
+        for key, value in aggregation.items()
+        if isinstance(value, int)
+    }
+    return {
+        "aggregation": aggregation,
+        "comparison_to_previous_run": deltas,
+        "report_ready": True,
+    }
 
 
 if __name__ == "__main__":

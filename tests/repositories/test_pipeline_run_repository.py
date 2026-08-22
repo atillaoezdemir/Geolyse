@@ -7,10 +7,40 @@ from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepos
 from packages.core.pipeline_runs import (
     InvalidPipelineRunTransitionError,
     PipelineRunStatus,
+    PipelineRunStageStatus,
 )
 
 
 class TestPipelineRunRepository:
+    def test_stage_lifecycle_updates_run_metrics(self, db_session) -> None:
+        pipeline_run = PipelineRunRepository.create_queued(
+            session=db_session,
+            pipeline_name="project-analysis",
+            config_snapshot={"discovery_limit": 20},
+        )
+        stage = PipelineRunRepository.start_stage(
+            session=db_session,
+            pipeline_run=pipeline_run,
+            stage_name="discovery",
+        )
+        PipelineRunRepository.complete_stage(
+            session=db_session,
+            pipeline_run=pipeline_run,
+            stage=stage,
+            metrics={"discovered_url_count": 12},
+        )
+        PipelineRunRepository.update_metrics(
+            session=db_session,
+            pipeline_run=pipeline_run,
+            urls_discovered=12,
+        )
+
+        assert stage.status == PipelineRunStageStatus.SUCCEEDED
+        assert stage.metrics == {"discovered_url_count": 12}
+        assert pipeline_run.current_stage == "discovery"
+        assert pipeline_run.urls_discovered == 12
+        assert pipeline_run.config_snapshot == {"discovery_limit": 20}
+
     def test_create_queued_and_transition_to_success(
         self,
         db_session,

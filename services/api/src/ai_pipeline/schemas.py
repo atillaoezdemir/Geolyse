@@ -61,6 +61,8 @@ class TriggerEvaluationResponse(BaseModel):
     project_id: str
     count: int
     runs: list[dict[str, object]]
+    pipeline_run_id: str | None = None
+    status: str | None = None
 
 
 class FetchSiteRequest(BaseModel):
@@ -83,3 +85,5 @@ class FetchSiteResponse(BaseModel):
     worker_limit: int
     ai_run_count: int
     ai_runs: list[dict[str, object]]
+    pipeline_run_id: str | None = None
+    status: str | None = None

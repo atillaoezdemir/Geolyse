@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import enum
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import DateTime, Enum as SqlEnum, ForeignKey, JSON, String, Text
+from sqlalchemy import DateTime, Enum as SqlEnum, ForeignKey, Integer, JSON, Numeric, String, Text
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -32,6 +33,7 @@ class LLMStepRun(BaseModel):
     __tablename__ = "llm_step_runs"
 
     project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    pipeline_run_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("pipeline_runs.id", ondelete="SET NULL"), nullable=True, index=True)
     criterion_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("llm_criteria.id", ondelete="RESTRICT"), nullable=True, index=True)
     page_evaluation_run_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("llm_page_evaluation_runs.id", ondelete="CASCADE"), nullable=True, index=True)
     url_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("urls.id", ondelete="CASCADE"), nullable=True, index=True)
@@ -51,3 +53,8 @@ class LLMStepRun(BaseModel):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    estimated_cost: Mapped[Decimal | None] = mapped_column(Numeric(14, 6), nullable=True)
+    cost_currency: Mapped[str | None] = mapped_column(String(3), nullable=True)

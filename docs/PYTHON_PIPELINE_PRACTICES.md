@@ -67,11 +67,17 @@ Public contracts:
 - `GET /pipeline-runs/{run_id}` returns the current persisted execution state and sanitized
   failure summary.
 
-Current default pipeline:
+Current canonical pipeline:
 
-- Supported pipeline name: `geolyse-pipeline-flow`
-- Default Prefect deployment name: `geolyse-pipeline-flow/geolyse-pipeline-flow`
-- Deployment override environment variable: `GEOLYSE_PIPELINE_DEPLOYMENT_NAME`
+- Supported pipeline name: `project-analysis` (`geolyse-pipeline-flow` remains a legacy alias)
+- Default Prefect deployment name: `project-analysis-flow/project-analysis`
+- Deployment override environment variable: `PROJECT_ANALYSIS_DEPLOYMENT_NAME`
+- Deployment definition: root `prefect.yaml`
+
+API requests must identify a persisted project. The flow resolves `website_url`, `sitemap_url`,
+and `domain` from that project instead of trusting duplicated request values. API and admin
+triggers return immediately; frontend clients poll `GET /pipeline-runs/{run_id}` for stage and
+metric progress.
 
 State-machine rules:
 

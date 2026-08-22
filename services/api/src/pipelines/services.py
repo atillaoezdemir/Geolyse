@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from prefect.deployments import run_deployment
 from infra.db.session import get_session
 from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepository
+from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from packages.core.logging import get_logger
 from packages.core.pipeline_runs import (
     sanitized_pipeline_exception_message,
@@ -39,6 +41,10 @@ class PipelineTriggerError(RuntimeError):
     pass
 
 
+class InvalidPipelineRequestError(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class PipelineDefinition:
     pipeline_name: str
@@ -51,10 +57,15 @@ class PipelineDefinition:
 
 
 SUPPORTED_PIPELINES = {
+    "project-analysis": PipelineDefinition(
+        pipeline_name="project-analysis",
+        deployment_env_var="PROJECT_ANALYSIS_DEPLOYMENT_NAME",
+        default_deployment_name="project-analysis-flow/project-analysis",
+    ),
     "geolyse-pipeline-flow": PipelineDefinition(
         pipeline_name="geolyse-pipeline-flow",
         deployment_env_var="GEOLYSE_PIPELINE_DEPLOYMENT_NAME",
-        default_deployment_name="geolyse-pipeline-flow/geolyse-pipeline-flow",
+        default_deployment_name="project-analysis-flow/project-analysis",
     ),
 }
 
@@ -66,11 +77,20 @@ def trigger_pipeline_run(
 ) -> PipelineRunTriggerResponseDto:
     pipeline = _get_supported_pipeline(pipeline_name)
 
+    if pipeline.pipeline_name == "project-analysis" and request.project_id is None:
+        raise InvalidPipelineRequestError("project_id is required for project-analysis")
+
+    if request.project_id is not None:
+        with get_session() as session:
+            if ProjectRepository.find_by_id(session=session, entity_id=request.project_id) is None:
+                raise InvalidPipelineRequestError("Project not found")
+
     with get_session() as session:
         pipeline_run = PipelineRunRepository.create_queued(
             session=session,
             pipeline_name=pipeline.pipeline_name,
             project_id=request.project_id,
+            config_snapshot=json.loads(request.json(exclude_none=True)),
         )
         pipeline_run_id = pipeline_run.id
 
@@ -130,11 +150,33 @@ def get_pipeline_run(
             session=session,
             entity_id=run_id,
         )
+        if pipeline_run is None:
+            return None
+        stages = PipelineRunRepository.find_stages(
+            session=session,
+            pipeline_run_id=pipeline_run.id,
+        )
 
-    if pipeline_run is None:
-        return None
+    return PipelineRunResponseDto.from_model(pipeline_run, stages=stages)
 
-    return PipelineRunResponseDto.from_model(pipeline_run)
+
+def get_project_pipeline_runs(
+    project_id: UUID,
+    limit: int = 20,
+) -> list[PipelineRunResponseDto]:
+    with get_session() as session:
+        runs = PipelineRunRepository.find_by_project(
+            session=session,
+            project_id=project_id,
+            limit=limit,
+        )
+        return [
+            PipelineRunResponseDto.from_model(
+                pipeline_run,
+                stages=PipelineRunRepository.find_stages(session, pipeline_run.id),
+            )
+            for pipeline_run in runs
+        ]
 
 
 def _get_supported_pipeline(pipeline_name: str) -> PipelineDefinition:
@@ -162,6 +204,13 @@ def _build_flow_parameters(
         "discovery_limit": request.discovery_limit,
         "worker_limit": request.worker_limit,
         "classification_limit": request.classification_limit,
+        "ai_limit": request.ai_limit,
+        "run_ai": False if not request.run_ai else None,
+        "force_ai": True if request.force_ai else None,
+        "process_pdfs": False if not request.process_pdfs else None,
+        "max_pdf_documents": request.max_pdf_documents,
+        "llm_only": True if request.llm_only else None,
+        "url_ids": [str(url_id) for url_id in request.url_ids] if request.url_ids else None,
     }
 
     for key, value in optional_values.items():

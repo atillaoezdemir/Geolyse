@@ -14,6 +14,25 @@ type Project = {
   domain: string;
 };
 
+type PipelineRun = {
+  id: string;
+  status: "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
+  current_stage: string | null;
+  error_message: string | null;
+  urls_discovered: number;
+  urls_processed: number;
+  pdfs_discovered: number;
+  pdfs_parsed: number;
+  pages_sent_to_llm: number;
+  error_count: number;
+};
+
+type ActiveRun = {
+  id: string;
+  projectId: string;
+  source: "fetch" | "evaluation";
+};
+
 export default function SiteFetchPage() {
   const t = useTranslations("ai_pipeline_admin");
   const router = useRouter();
@@ -33,6 +52,7 @@ export default function SiteFetchPage() {
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [runState, setRunState] = useState<string>("");
   const [isRunning, setIsRunning] = useState(false);
+  const [activeRun, setActiveRun] = useState<ActiveRun | null>(null);
 
   const loadProjects = useCallback(async () => {
     try {
@@ -51,6 +71,82 @@ export default function SiteFetchPage() {
   useEffect(() => {
     void loadProjects();
   }, [loadProjects]);
+
+  useEffect(() => {
+    if (!activeRun) {
+      return;
+    }
+    const runContext = activeRun;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    async function pollRun() {
+      try {
+        const response = await apiFetch(`${apiBaseUrl}/pipeline-runs/${runContext.id}`, {
+          cache: "no-store",
+        });
+        const run: PipelineRun = await response.json();
+        if (!response.ok) {
+          throw new Error((run as unknown as { detail?: string }).detail ?? `HTTP ${response.status}`);
+        }
+        if (cancelled) {
+          return;
+        }
+
+        const progress = [
+          run.current_stage ?? run.status,
+          `${run.urls_processed}/${run.urls_discovered} URL`,
+          `${run.pdfs_parsed}/${run.pdfs_discovered} PDF`,
+          `${run.pages_sent_to_llm} LLM`,
+        ].join(" · ");
+        if (runContext.source === "fetch") {
+          setFetchState(progress);
+        } else {
+          setRunState(progress);
+        }
+
+        if (run.status === "SUCCEEDED") {
+          await loadProjects();
+          router.push(`/${locale}/recommendations?projectId=${runContext.projectId}`);
+          return;
+        }
+        if (run.status === "FAILED" || run.status === "CANCELLED") {
+          const message = run.error_message ?? `Pipeline ${run.status.toLowerCase()}`;
+          if (runContext.source === "fetch") {
+            setFetchState(message);
+            setIsFetching(false);
+          } else {
+            setRunState(message);
+            setIsRunning(false);
+          }
+          setActiveRun(null);
+          return;
+        }
+        timer = setTimeout(() => void pollRun(), 2000);
+      } catch (pollError) {
+        if (!cancelled) {
+          const message = pollError instanceof Error ? pollError.message : "Pipeline status error";
+          if (runContext.source === "fetch") {
+            setFetchState(message);
+            setIsFetching(false);
+          } else {
+            setRunState(message);
+            setIsRunning(false);
+          }
+          setActiveRun(null);
+        }
+      }
+    }
+
+    void pollRun();
+    return () => {
+      cancelled = true;
+      if (timer) {
+        clearTimeout(timer);
+      }
+    };
+  }, [activeRun, loadProjects, locale, router]);
 
   async function fetchSite() {
     if (!siteUrl.trim() || isFetching) {
@@ -77,9 +173,15 @@ export default function SiteFetchPage() {
         throw new Error(payload.detail ?? `HTTP ${response.status}`);
       }
 
-      setFetchState(t("fetch_redirecting", { domain: payload.domain }));
-      await loadProjects();
-      router.push(`/${locale}/recommendations?projectId=${payload.project_id}`);
+      if (!payload.pipeline_run_id) {
+        throw new Error("Pipeline run ID is missing");
+      }
+      setFetchState(`${payload.status ?? "QUEUED"} · ${payload.domain}`);
+      setActiveRun({
+        id: payload.pipeline_run_id,
+        projectId: payload.project_id,
+        source: "fetch",
+      });
     } catch (fetchError) {
       setFetchState(fetchError instanceof Error ? fetchError.message : t("fetch_error"));
       setIsFetching(false);
@@ -106,8 +208,15 @@ export default function SiteFetchPage() {
       if (!response.ok) {
         throw new Error(payload.detail ?? `HTTP ${response.status}`);
       }
-      setRunState(t("run_redirecting", { count: payload.count }));
-      router.push(`/${locale}/recommendations?projectId=${selectedProjectId}`);
+      if (!payload.pipeline_run_id) {
+        throw new Error("Pipeline run ID is missing");
+      }
+      setRunState(payload.status ?? "QUEUED");
+      setActiveRun({
+        id: payload.pipeline_run_id,
+        projectId: selectedProjectId,
+        source: "evaluation",
+      });
     } catch (runError) {
       setRunState(runError instanceof Error ? runError.message : t("run_error"));
       setIsRunning(false);

@@ -22,9 +22,10 @@ from packages.core.db.models.Page import Page
 from packages.core.db.models.PageSnapshot import PageSnapshot
 from packages.core.db.models.PdfDocument import PdfDocument
 from packages.core.db.models.PipelineRun import PipelineRun
+from packages.core.db.models.PipelineRunStage import PipelineRunStage
 from packages.core.db.models.Project import Project, ProjectStatus
 from packages.core.db.models.URL import URL, URLStatus
-from packages.core.pipeline_runs import PipelineRunStatus
+from packages.core.pipeline_runs import PipelineRunStageStatus, PipelineRunStatus, PipelineStageName
 
 __all__ = [
     "AdminUser",
@@ -49,7 +50,10 @@ __all__ = [
     "PageSnapshot",
     "PdfDocument",
     "PipelineRun",
+    "PipelineRunStage",
+    "PipelineRunStageStatus",
     "PipelineRunStatus",
+    "PipelineStageName",
     "Project",
     "ProjectStatus",
     "URL",

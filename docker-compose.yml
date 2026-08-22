@@ -16,6 +16,9 @@ services:
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
       GEMINI_TIMEOUT_SECONDS: ${GEMINI_TIMEOUT_SECONDS:-90}
       GEMINI_RETRY_COUNT: ${GEMINI_RETRY_COUNT:-3}
+      GEMINI_INPUT_USD_PER_MILLION_TOKENS: ${GEMINI_INPUT_USD_PER_MILLION_TOKENS:-0}
+      GEMINI_OUTPUT_USD_PER_MILLION_TOKENS: ${GEMINI_OUTPUT_USD_PER_MILLION_TOKENS:-0}
+      PROJECT_ANALYSIS_DEPLOYMENT_NAME: ${PROJECT_ANALYSIS_DEPLOYMENT_NAME:-project-analysis-flow/project-analysis}
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?AUTH_JWT_SECRET must be set}
       AUTH_REFRESH_COOKIE_SECURE: ${AUTH_REFRESH_COOKIE_SECURE:-false}
       API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
@@ -65,15 +68,21 @@ services:
         prefect server start --host 0.0.0.0
 
   worker:
-    image: prefecthq/prefect:2-latest
+    build:
+      context: .
     depends_on:
       - prefect
     environment:
       PREFECT_API_URL: http://prefect:4200/api
+      PREFECT_RESULTS_PERSIST_BY_DEFAULT: "true"
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
       PYTHONPATH: /app/services/pipeline/src:/app
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
+      GEMINI_INPUT_USD_PER_MILLION_TOKENS: ${GEMINI_INPUT_USD_PER_MILLION_TOKENS:-0}
+      GEMINI_OUTPUT_USD_PER_MILLION_TOKENS: ${GEMINI_OUTPUT_USD_PER_MILLION_TOKENS:-0}
+    volumes:
+      - prefect_results:/root/.prefect/storage
     command:
       - /bin/bash
       - -lc
@@ -93,7 +102,9 @@ services:
 
         echo 'Prefect API is ready!'
         prefect work-pool create default-pool --type process || true
+        prefect deploy --all
         prefect worker start --pool default-pool
 
 volumes:
   postgres_data:
+  prefect_results:

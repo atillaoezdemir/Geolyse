@@ -323,6 +323,13 @@ def test_sitemap_flow_completed_log_includes_final_counts(caplog) -> None:
     assert record.failed_pdf_count == 1
 
 
+def test_flow_logger_uses_prefect_run_logger_when_context_exists(mocker) -> None:
+    prefect_logger = mocker.Mock()
+    mocker.patch.object(sitemap_flow, "get_run_logger", return_value=prefect_logger)
+
+    assert sitemap_flow._get_flow_logger() is prefect_logger
+
+
 def _create_session_with_project_and_page(
     source_page_url: str = "https://www.thws.de/studium/",
 ) -> tuple[Session, UUID, URL]:

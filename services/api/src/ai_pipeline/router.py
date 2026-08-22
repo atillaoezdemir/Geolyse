@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from importlib import import_module
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, status
 
 from services.api.src.ai_pipeline.schemas import (
     AdminContentTypeDto,
@@ -22,6 +21,11 @@ from services.api.src.ai_pipeline.services import (
     get_or_create_site_project,
     update_content_type_criteria,
     update_step_prompt,
+)
+from services.api.src.pipelines.schemas import PipelineRunCreateRequestDto
+from services.api.src.pipelines.services import (
+    PipelineTriggerError,
+    trigger_pipeline_run,
 )
 
 
@@ -77,36 +81,28 @@ def put_content_type_criteria(
 @router.post(
     "/sites/fetch",
     response_model=FetchSiteResponse,
+    status_code=status.HTTP_202_ACCEPTED,
     summary="Fetch a site and optionally run page-level GEO evaluation",
 )
-async def post_fetch_site(payload: FetchSiteRequest) -> FetchSiteResponse:
+def post_fetch_site(payload: FetchSiteRequest) -> FetchSiteResponse:
     try:
-        project_id, project_name, domain, website_url, sitemap_url = get_or_create_site_project(
+        project_id, project_name, domain, website_url, _ = get_or_create_site_project(
             website_url=payload.website_url,
             name=payload.name,
             sitemap_url=payload.sitemap_url,
         )
-        sitemap_flow = import_module("flows.sitemap_flow").sitemap_flow
-        worker_flow = import_module("flows.worker_flow").worker_flow
-        sitemap_flow(
-            project_id=project_id,
-            sitemap_url=payload.sitemap_url or sitemap_url or None,
-            seed_url=website_url,
-            max_discovered_urls=payload.discovery_limit,
-            process_pdfs=False,
-        )
-        await worker_flow(project_id=project_id, limit=payload.worker_limit)
-
-        ai_runs: list[dict[str, object]] = []
-        if payload.run_ai:
-            page_level_geo_evaluation_flow = import_module(
-                "flows.llm_scoring.llm_scoring"
-            ).page_level_geo_evaluation_flow
-            ai_runs = await page_level_geo_evaluation_flow(
+        pipeline_run = trigger_pipeline_run(
+            pipeline_name="project-analysis",
+            request=PipelineRunCreateRequestDto(
                 project_id=project_id,
-                limit=payload.ai_limit,
-                force=payload.force_ai,
-            )
+                discovery_limit=payload.discovery_limit,
+                worker_limit=payload.worker_limit,
+                ai_limit=payload.ai_limit,
+                run_ai=payload.run_ai,
+                force_ai=payload.force_ai,
+                process_pdfs=True,
+            ),
+        )
         return build_fetch_site_response(
             project_id=project_id,
             project_name=project_name,
@@ -114,10 +110,14 @@ async def post_fetch_site(payload: FetchSiteRequest) -> FetchSiteResponse:
             website_url=website_url,
             discovery_limit=payload.discovery_limit,
             worker_limit=payload.worker_limit,
-            ai_runs=ai_runs,
+            ai_runs=[],
+            pipeline_run_id=pipeline_run.id,
+            status=pipeline_run.status.value,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except PipelineTriggerError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -125,25 +125,38 @@ async def post_fetch_site(payload: FetchSiteRequest) -> FetchSiteResponse:
 @router.post(
     "/projects/{project_id}/runs",
     response_model=TriggerEvaluationResponse,
+    status_code=status.HTTP_202_ACCEPTED,
     summary="Run manual page-level GEO evaluation",
 )
-async def post_project_evaluation_run(
+def post_project_evaluation_run(
     project_id: str,
     payload: TriggerEvaluationRequest,
 ) -> TriggerEvaluationResponse:
     try:
-        page_level_geo_evaluation_flow = import_module(
-            "flows.llm_scoring.llm_scoring"
-        ).page_level_geo_evaluation_flow
-        runs = await page_level_geo_evaluation_flow(
-            project_id=UUID(project_id),
-            limit=payload.limit,
-            force=payload.force,
-            url_ids=[UUID(url_id) for url_id in payload.url_ids] if payload.url_ids else None,
+        pipeline_run = trigger_pipeline_run(
+            pipeline_name="project-analysis",
+            request=PipelineRunCreateRequestDto(
+                project_id=UUID(project_id),
+                discovery_limit=1,
+                worker_limit=1,
+                classification_limit=1,
+                ai_limit=payload.limit,
+                run_ai=True,
+                force_ai=payload.force,
+                process_pdfs=False,
+                llm_only=True,
+                url_ids=[UUID(url_id) for url_id in payload.url_ids] if payload.url_ids else None,
+            ),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    return TriggerEvaluationResponse(project_id=project_id, count=len(runs), runs=runs)
+    return TriggerEvaluationResponse(
+        project_id=project_id,
+        count=0,
+        runs=[],
+        pipeline_run_id=pipeline_run.id,
+        status=pipeline_run.status.value,
+    )

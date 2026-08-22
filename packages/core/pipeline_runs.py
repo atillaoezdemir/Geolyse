@@ -12,6 +12,24 @@ class PipelineRunStatus(str, enum.Enum):
     CANCELLED = "CANCELLED"
 
 
+class PipelineRunStageStatus(str, enum.Enum):
+    QUEUED = "QUEUED"
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    SKIPPED = "SKIPPED"
+
+
+class PipelineStageName(str, enum.Enum):
+    DISCOVERY = "discovery"
+    HTML_CRAWL = "html_crawl"
+    PDF_PROCESSING = "pdf_processing"
+    PAGE_CLASSIFICATION = "page_classification"
+    LLM_EVALUATION = "llm_evaluation"
+    PROJECT_AGGREGATION = "project_aggregation"
+    COMPARISON_REPORT = "comparison_report"
+
+
 class InvalidPipelineRunTransitionError(ValueError):
     def __init__(self, current_status: PipelineRunStatus, new_status: PipelineRunStatus) -> None:
         super().__init__(

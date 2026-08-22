@@ -10,7 +10,8 @@ import pytest
 
 import packages.core.db.models  # noqa: F401
 from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepository
-from packages.core.pipeline_runs import PipelineRunStatus
+from packages.core.db.models.Project import Project
+from packages.core.pipeline_runs import PipelineRunStageStatus, PipelineRunStatus
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "pipeline" / "src"))
 
@@ -26,15 +27,47 @@ async def _noop_worker_flow(**kwargs) -> None:
     return None
 
 
+async def _noop_llm_flow(**kwargs) -> list[dict[str, object]]:
+    return []
+
+
+async def _skipped_llm_flow(**kwargs) -> dict[str, object]:
+    return {
+        "skipped": True,
+        "skip_reason": "GEMINI_API_KEY is not configured",
+        "page_count": 0,
+        "provider": "gemini",
+    }
+
+
+def _create_project(db_session) -> Project:
+    project = Project(
+        name="Example",
+        domain=f"{uuid4()}.example.com",
+        base_url="https://example.com",
+        website_url="https://example.com",
+        sitemap_url="https://example.com/sitemap.xml",
+        keywords=[],
+        data_sources=[],
+        include_url_prefixes=[],
+        exclude_url_prefixes=[],
+    )
+    db_session.add(project)
+    db_session.flush()
+    return project
+
+
 class TestGeolysePipelineRunTracking:
     def test_geolyse_pipeline_flow_marks_run_succeeded(
         self,
         db_session,
         mocker,
     ) -> None:
+        project = _create_project(db_session)
         pipeline_run = PipelineRunRepository.create_queued(
             session=db_session,
             pipeline_name="geolyse-pipeline-flow",
+            project_id=project.id,
         )
         db_session.flush()
 
@@ -44,14 +77,28 @@ class TestGeolysePipelineRunTracking:
         )
         mocker.patch("flows.geolyse_pipeline_flow.get_run_logger", return_value=mocker.Mock())
         mocker.patch("flows.geolyse_pipeline_flow._current_prefect_flow_run_id", return_value=None)
-        mocker.patch("flows.geolyse_pipeline_flow.sitemap_flow")
+        mocker.patch(
+            "flows.geolyse_pipeline_flow.sitemap_flow",
+            return_value={"discovered_url_count": 1},
+        )
         mocker.patch("flows.geolyse_pipeline_flow.worker_flow", side_effect=_noop_worker_flow)
-        mocker.patch("flows.geolyse_pipeline_flow.domain_sample_classification_flow")
+        mocker.patch(
+            "flows.geolyse_pipeline_flow.pdf_processing_flow",
+            return_value={"discovered_pdf_count": 0, "parsed_pdf_count": 0},
+        )
+        mocker.patch(
+            "flows.geolyse_pipeline_flow.domain_sample_classification_flow",
+            return_value={"successfully_fetched": 0, "failed_fetches": 0},
+        )
+        mocker.patch(
+            "flows.geolyse_pipeline_flow.page_level_geo_evaluation_flow",
+            side_effect=_noop_llm_flow,
+        )
 
         asyncio.run(
             geolyse_pipeline_flow.fn(
                 pipeline_run_id=pipeline_run.id,
-                project_id=uuid4(),
+                project_id=project.id,
                 discovery_limit=1,
                 worker_limit=1,
                 classification_limit=1,
@@ -61,15 +108,27 @@ class TestGeolysePipelineRunTracking:
         assert pipeline_run.status == PipelineRunStatus.SUCCEEDED
         assert pipeline_run.started_at is not None
         assert pipeline_run.completed_at is not None
+        stages = PipelineRunRepository.find_stages(db_session, pipeline_run.id)
+        assert [stage.stage_name for stage in stages] == [
+            "discovery",
+            "html_crawl",
+            "pdf_processing",
+            "page_classification",
+            "llm_evaluation",
+            "project_aggregation",
+            "comparison_report",
+        ]
 
     def test_geolyse_pipeline_flow_marks_run_failed_and_reraises(
         self,
         db_session,
         mocker,
     ) -> None:
+        project = _create_project(db_session)
         pipeline_run = PipelineRunRepository.create_queued(
             session=db_session,
             pipeline_name="geolyse-pipeline-flow",
+            project_id=project.id,
         )
         db_session.flush()
 
@@ -88,7 +147,7 @@ class TestGeolysePipelineRunTracking:
             asyncio.run(
                 geolyse_pipeline_flow.fn(
                     pipeline_run_id=pipeline_run.id,
-                    project_id=uuid4(),
+                    project_id=project.id,
                     discovery_limit=1,
                     worker_limit=1,
                     classification_limit=1,
@@ -99,3 +158,42 @@ class TestGeolysePipelineRunTracking:
         assert pipeline_run.error_type == "RuntimeError"
         assert pipeline_run.error_message == "sitemap failed"
         assert pipeline_run.completed_at is not None
+
+    def test_geolyse_pipeline_flow_skips_unconfigured_llm_and_continues(
+        self,
+        db_session,
+        mocker,
+    ) -> None:
+        project = _create_project(db_session)
+        pipeline_run = PipelineRunRepository.create_queued(
+            session=db_session,
+            pipeline_name="project-analysis",
+            project_id=project.id,
+        )
+        db_session.flush()
+
+        mocker.patch(
+            "flows.geolyse_pipeline_flow.get_session",
+            side_effect=lambda: _session_context(db_session),
+        )
+        mocker.patch("flows.geolyse_pipeline_flow.get_run_logger", return_value=mocker.Mock())
+        mocker.patch("flows.geolyse_pipeline_flow._current_prefect_flow_run_id", return_value=None)
+        mocker.patch(
+            "flows.geolyse_pipeline_flow.page_level_geo_evaluation_flow",
+            side_effect=_skipped_llm_flow,
+        )
+
+        asyncio.run(
+            geolyse_pipeline_flow.fn(
+                pipeline_run_id=pipeline_run.id,
+                project_id=project.id,
+                llm_only=True,
+            )
+        )
+
+        assert pipeline_run.status == PipelineRunStatus.SUCCEEDED
+        stages = PipelineRunRepository.find_stages(db_session, pipeline_run.id)
+        llm_stage = next(stage for stage in stages if stage.stage_name == "llm_evaluation")
+        assert llm_stage.status == PipelineRunStageStatus.SKIPPED
+        assert llm_stage.failure_reason == "GEMINI_API_KEY is not configured"
+        assert llm_stage.metrics["provider"] == "gemini"

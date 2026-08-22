@@ -17,7 +17,7 @@ class Worker:
         self.db = db
         self.client = HTTPClient()
 
-    async def process(self, obj: URL) -> None:
+    async def process(self, obj: URL) -> bool:
         try:
             URLRepository.mark_processing(
                 session=self.db,
@@ -54,6 +54,7 @@ class Worker:
                 session=self.db,
                 url_obj=obj,
             )
+            return True
 
         except Exception as exc:
             logger.exception(
@@ -69,3 +70,4 @@ class Worker:
                 url_obj=obj,
                 error=str(exc),
             )
+            return False
