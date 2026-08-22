@@ -10,7 +10,11 @@ from services.api.src.pipelines.schemas import (
     PipelineRunResponseDto,
     PipelineRunTriggerResponseDto,
 )
-from services.api.src.pipelines.services import PipelineTriggerError, UnknownPipelineError
+from services.api.src.pipelines.services import (
+    InvalidPipelineRequestError,
+    PipelineTriggerError,
+    UnknownPipelineError,
+)
 
 
 class TestPipelineRouter:
@@ -58,6 +62,17 @@ class TestPipelineRouter:
 
         assert response.status_code == 404
         assert response.json() == {"detail": "Pipeline not found"}
+
+    def test_project_analysis_requires_project_id(self, client: TestClient, mocker) -> None:
+        mocker.patch(
+            "services.api.src.pipelines.router.trigger_pipeline_run",
+            side_effect=InvalidPipelineRequestError("project_id is required for project-analysis"),
+        )
+
+        response = client.post("/pipelines/project-analysis/runs", json={})
+
+        assert response.status_code == 422
+        assert response.json() == {"detail": "project_id is required for project-analysis"}
 
     def test_trigger_pipeline_run_prefect_failure_returns_bad_gateway(
         self,

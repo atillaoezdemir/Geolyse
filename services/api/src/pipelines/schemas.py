@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Self
+from decimal import Decimal
+from typing import Any, Self
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
 from packages.core.db.models.PipelineRun import PipelineRun
-from packages.core.pipeline_runs import PipelineRunStatus
+from packages.core.db.models.PipelineRunStage import PipelineRunStage
+from packages.core.pipeline_runs import PipelineRunStageStatus, PipelineRunStatus
 
 
 class PipelineRunCreateRequestDto(BaseModel):
@@ -18,6 +20,41 @@ class PipelineRunCreateRequestDto(BaseModel):
     discovery_limit: int | None = Field(default=None, ge=1)
     worker_limit: int | None = Field(default=None, ge=1)
     classification_limit: int | None = Field(default=None, ge=1)
+    ai_limit: int | None = Field(default=None, ge=1, le=100)
+    run_ai: bool = True
+    force_ai: bool = False
+    process_pdfs: bool = True
+    max_pdf_documents: int | None = Field(default=None, ge=1)
+    llm_only: bool = False
+    url_ids: list[UUID] | None = None
+
+
+class PipelineRunStageResponseDto(BaseModel):
+    id: str
+    name: str
+    status: PipelineRunStageStatus
+    attempt: int
+    prefect_flow_run_id: str | None
+    started_at: datetime | None
+    completed_at: datetime | None
+    metrics: dict[str, Any]
+    error_count: int
+    failure_reason: str | None
+
+    @classmethod
+    def from_model(cls, stage: PipelineRunStage) -> Self:
+        return cls(
+            id=str(stage.id),
+            name=stage.stage_name,
+            status=stage.status,
+            attempt=stage.attempt,
+            prefect_flow_run_id=stage.prefect_flow_run_id,
+            started_at=stage.started_at,
+            completed_at=stage.completed_at,
+            metrics=stage.metrics or {},
+            error_count=stage.error_count,
+            failure_reason=stage.failure_reason,
+        )
 
 
 class PipelineRunTriggerResponseDto(BaseModel):
@@ -47,18 +84,58 @@ class PipelineRunResponseDto(BaseModel):
     completed_at: datetime | None
     error_type: str | None
     error_message: str | None
+    current_stage: str | None = None
+    config: dict[str, Any] = Field(default_factory=dict)
+    result_summary: dict[str, Any] = Field(default_factory=dict)
+    urls_discovered: int = 0
+    urls_processed: int = 0
+    pdfs_discovered: int = 0
+    pdfs_parsed: int = 0
+    pages_sent_to_llm: int = 0
+    error_count: int = 0
+    provider: str | None = None
+    model: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    estimated_cost: Decimal | None = None
+    cost_currency: str | None = None
+    stages: list[PipelineRunStageResponseDto] = Field(default_factory=list)
 
     @classmethod
-    def from_model(cls, pipeline_run: PipelineRun) -> Self:
+    def from_model(
+        cls,
+        pipeline_run: PipelineRun,
+        stages: list[PipelineRunStage] | None = None,
+    ) -> Self:
         return cls(
             id=str(pipeline_run.id),
             pipeline=pipeline_run.pipeline_name,
             status=pipeline_run.status,
             prefect_flow_run_id=pipeline_run.prefect_flow_run_id,
-            project_id=str(pipeline_run.project_id) if pipeline_run.project_id is not None else None,
+            project_id=str(pipeline_run.project_id)
+            if pipeline_run.project_id is not None
+            else None,
             created_at=pipeline_run.created_at,
             started_at=pipeline_run.started_at,
             completed_at=pipeline_run.completed_at,
             error_type=pipeline_run.error_type,
             error_message=pipeline_run.error_message,
+            current_stage=pipeline_run.current_stage,
+            config=pipeline_run.config_snapshot or {},
+            result_summary=pipeline_run.result_summary or {},
+            urls_discovered=pipeline_run.urls_discovered,
+            urls_processed=pipeline_run.urls_processed,
+            pdfs_discovered=pipeline_run.pdfs_discovered,
+            pdfs_parsed=pipeline_run.pdfs_parsed,
+            pages_sent_to_llm=pipeline_run.pages_sent_to_llm,
+            error_count=pipeline_run.error_count,
+            provider=pipeline_run.provider,
+            model=pipeline_run.model,
+            input_tokens=pipeline_run.input_tokens,
+            output_tokens=pipeline_run.output_tokens,
+            total_tokens=pipeline_run.total_tokens,
+            estimated_cost=pipeline_run.estimated_cost,
+            cost_currency=pipeline_run.cost_currency,
+            stages=[PipelineRunStageResponseDto.from_model(stage) for stage in stages or []],
         )

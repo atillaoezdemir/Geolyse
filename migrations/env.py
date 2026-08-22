@@ -5,6 +5,7 @@ from alembic import context
 import os
 
 from packages.core.db.models.Base import Base
+import packages.core.db.models  # noqa: F401
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 

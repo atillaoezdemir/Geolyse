@@ -55,7 +55,8 @@ Current project API:
 - `services/api/src/project/router.py`: FastAPI route declarations
 - `services/api/src/project/services.py`: use-case functions and DB sessions
 - `services/api/src/project/schemas.py`: Pydantic v1 response DTOs
-- `services/api/src/pipelines/`: API-triggered Prefect pipeline runs and status retrieval
+- `services/api/src/pipelines/`: API-triggered Prefect pipeline runs, stage progress, metrics and
+  status retrieval
 
 Best practice:
 
@@ -86,6 +87,18 @@ API and flow modules.
 values, terminal states, transition validation, and sanitized failure helpers live in
 `packages/core/pipeline_runs.py`; API services, repositories, and Prefect flows must share that
 domain component instead of duplicating state-machine rules.
+
+`pipeline_run_stages` stores the ordered stage lifecycle and stage metrics. The canonical
+`project-analysis` run resolves URL/domain settings from the persisted project and executes:
+
+```text
+discovery -> HTML crawl -> PDF processing -> page classification -> LLM evaluation
+-> project aggregation -> comparison/report snapshot
+```
+
+The admin site-fetch endpoint is a compatibility wrapper: it creates or resolves the project and
+then triggers this same deployment. It must not execute crawler or LLM flows inside the API
+process.
 
 `infra/db/session.py` provides `get_session()`, which commits on normal exit, rolls back on
 exceptions, and closes the session. Be careful not to double-commit accidentally inside nested

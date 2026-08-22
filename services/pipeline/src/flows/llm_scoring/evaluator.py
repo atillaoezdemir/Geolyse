@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import and_, or_, select
@@ -16,7 +17,7 @@ from packages.core.db.models.LLMStepResult import LLMStepResult
 from packages.core.db.models.LLMStepRun import LLMStepRun, LLMStepRunStatus
 from packages.core.db.models.URL import URL, URLStatus
 from packages.core.llm_pipeline.config_service import ensure_default_llm_config
-from .client import LLMClient
+from .client import LLMClient, LLMGeneration
 from .parsers import ParsedStepOutput, parse_step_output
 
 
@@ -38,6 +39,20 @@ class EvaluationSummary:
     status: str
     final_score: float | None
     scored_criteria: int
+    provider: str
+    model: str
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    estimated_cost: Decimal | None
+
+
+@dataclass(frozen=True)
+class EvaluationUsage:
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    estimated_cost: Decimal | None
 
 
 def evaluate_project_pages(
@@ -47,6 +62,7 @@ def evaluate_project_pages(
     limit: int = 20,
     force: bool = False,
     url_ids: list[UUID] | None = None,
+    pipeline_run_id: UUID | None = None,
 ) -> list[EvaluationSummary]:
     ensure_default_llm_config(session)
     pages = _find_pages_to_evaluate(
@@ -58,11 +74,23 @@ def evaluate_project_pages(
     )
     summaries = []
     for page in pages:
-        summaries.append(evaluate_page(session=session, page=page, client=client))
+        summaries.append(
+            evaluate_page(
+                session=session,
+                page=page,
+                client=client,
+                pipeline_run_id=pipeline_run_id,
+            )
+        )
     return summaries
 
 
-def evaluate_page(session: Session, page: URL, client: LLMClient) -> EvaluationSummary:
+def evaluate_page(
+    session: Session,
+    page: URL,
+    client: LLMClient,
+    pipeline_run_id: UUID | None = None,
+) -> EvaluationSummary:
     ensure_default_llm_config(session)
     content = (page.first_500_words or "").strip()
     if not content:
@@ -71,6 +99,7 @@ def evaluate_page(session: Session, page: URL, client: LLMClient) -> EvaluationS
     started_at = datetime.now()
     evaluation = LLMPageEvaluationRun(
         project_id=page.project_id,
+        pipeline_run_id=pipeline_run_id,
         url_id=page.id,
         content_type_id=None,
         page_url=page.url,
@@ -78,7 +107,7 @@ def evaluate_page(session: Session, page: URL, client: LLMClient) -> EvaluationS
         status=LLMStepRunStatus.RUNNING,
         provider=client.provider,
         model=client.model,
-        trigger_source="manual",
+        trigger_source="pipeline" if pipeline_run_id else "manual",
         final_score=None,
         final_score_max=None,
         summary=None,
@@ -105,6 +134,7 @@ def evaluate_page(session: Session, page: URL, client: LLMClient) -> EvaluationS
         step=detect_step,
         input_payload={"content": content},
         client=client,
+        pipeline_run_id=pipeline_run_id,
     )
     step_outputs[detect_step.code] = detect_result.parsed
     step_raw_outputs[detect_step.code] = detect_result.raw_response
@@ -142,6 +172,7 @@ def evaluate_page(session: Session, page: URL, client: LLMClient) -> EvaluationS
                 input_payload=input_payload,
                 client=client,
                 parent_step_run_id=parent_step_run_id,
+                pipeline_run_id=pipeline_run_id,
             )
             parent_step_run_id = run_result.step_run_id
             step_outputs[step.code] = run_result.parsed
@@ -173,12 +204,19 @@ def evaluate_page(session: Session, page: URL, client: LLMClient) -> EvaluationS
     evaluation.finished_at = datetime.now()
     session.flush()
 
+    usage = _evaluation_usage(session=session, evaluation_id=evaluation.id)
     return EvaluationSummary(
         evaluation_run_id=evaluation.id,
         url_id=page.id,
         status=evaluation.status,
         final_score=evaluation.final_score,
         scored_criteria=scored_criteria,
+        provider=client.provider,
+        model=client.model,
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        total_tokens=usage.total_tokens,
+        estimated_cost=usage.estimated_cost,
     )
 
 
@@ -199,12 +237,14 @@ def _run_step(
     input_payload: dict[str, object],
     client: LLMClient,
     parent_step_run_id: UUID | None = None,
+    pipeline_run_id: UUID | None = None,
 ) -> StepRunResult:
     started_at = datetime.now()
     rendered_prompt = _render_prompt(step.prompt_template, input_payload)
     step_run = LLMStepRun(
         page_evaluation_run_id=evaluation.id,
         project_id=page.project_id,
+        pipeline_run_id=pipeline_run_id,
         url_id=page.id,
         content_type_id=content_type_id,
         criterion_id=criterion_id,
@@ -227,7 +267,13 @@ def _run_step(
 
     raw_response = ""
     try:
-        raw_response = client.generate(rendered_prompt)
+        generation = _generate_with_usage(client=client, prompt=rendered_prompt)
+        raw_response = generation.text
+        step_run.input_tokens = generation.input_tokens
+        step_run.output_tokens = generation.output_tokens
+        step_run.total_tokens = generation.total_tokens
+        step_run.estimated_cost = generation.estimated_cost
+        step_run.cost_currency = generation.cost_currency
         parsed = parse_step_output(step.parser_code, raw_response)
         step_run.status = (
             LLMStepRunStatus.COMPLETED
@@ -259,6 +305,28 @@ def _run_step(
     )
     session.flush()
     return StepRunResult(step_run_id=step_run.id, parsed=parsed, raw_response=raw_response)
+
+
+def _generate_with_usage(client: LLMClient, prompt: str) -> LLMGeneration:
+    generate_with_usage = getattr(client, "generate_with_usage", None)
+    if callable(generate_with_usage):
+        return generate_with_usage(prompt)
+    return LLMGeneration(text=client.generate(prompt))
+
+
+def _evaluation_usage(session: Session, evaluation_id: UUID) -> EvaluationUsage:
+    step_runs = list(
+        session.scalars(
+            select(LLMStepRun).where(LLMStepRun.page_evaluation_run_id == evaluation_id)
+        ).all()
+    )
+    costs = [step_run.estimated_cost for step_run in step_runs if step_run.estimated_cost]
+    return EvaluationUsage(
+        input_tokens=sum(step_run.input_tokens for step_run in step_runs),
+        output_tokens=sum(step_run.output_tokens for step_run in step_runs),
+        total_tokens=sum(step_run.total_tokens for step_run in step_runs),
+        estimated_cost=sum(costs, Decimal("0")) if costs else None,
+    )
 
 
 def _find_pages_to_evaluate(
@@ -341,7 +409,9 @@ def _resolve_content_type(
     return _get_content_type_by_code(session, raw_content_type)
 
 
-def _criteria_for_content_type(session: Session, content_type_id: UUID | None) -> list[LLMCriterion]:
+def _criteria_for_content_type(
+    session: Session, content_type_id: UUID | None
+) -> list[LLMCriterion]:
     if content_type_id is None:
         return []
     return list(

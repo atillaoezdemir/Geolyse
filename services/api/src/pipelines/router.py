@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from services.api.src.pipelines.schemas import (
     PipelineRunCreateRequestDto,
@@ -11,7 +11,9 @@ from services.api.src.pipelines.schemas import (
 )
 from services.api.src.pipelines.services import (
     PipelineTriggerError,
+    InvalidPipelineRequestError,
     UnknownPipelineError,
+    get_project_pipeline_runs,
     get_pipeline_run,
     trigger_pipeline_run,
 )
@@ -36,6 +38,9 @@ def post_pipeline_run(
         )
     except UnknownPipelineError as exc:
         raise HTTPException(status_code=404, detail="Pipeline not found") from exc
+    except InvalidPipelineRequestError as exc:
+        status_code = 404 if str(exc) == "Project not found" else 422
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
     except PipelineTriggerError as exc:
         raise HTTPException(status_code=502, detail="Could not trigger pipeline") from exc
 
@@ -52,3 +57,15 @@ def get_pipeline_run_status(run_id: UUID) -> PipelineRunResponseDto:
         raise HTTPException(status_code=404, detail="Pipeline run not found")
 
     return response
+
+
+@router.get(
+    "/projects/{project_id}/pipeline-runs",
+    response_model=list[PipelineRunResponseDto],
+    summary="List recent project pipeline runs",
+)
+def list_project_pipeline_runs(
+    project_id: UUID,
+    limit: int = Query(20, ge=1, le=100),
+) -> list[PipelineRunResponseDto]:
+    return get_project_pipeline_runs(project_id=project_id, limit=limit)

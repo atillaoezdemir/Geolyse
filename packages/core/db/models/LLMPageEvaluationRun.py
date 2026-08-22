@@ -19,6 +19,12 @@ class LLMPageEvaluationRun(BaseModel):
         nullable=False,
         index=True,
     )
+    pipeline_run_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("pipeline_runs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     url_id: Mapped[UUID] = mapped_column(
         PGUUID(as_uuid=True),
         ForeignKey("urls.id", ondelete="CASCADE"),

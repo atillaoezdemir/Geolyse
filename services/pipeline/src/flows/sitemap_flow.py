@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import urlparse
 from uuid import UUID
 
-from prefect import flow
+from prefect import flow, get_run_logger
 from sqlalchemy.orm import Session
 
 from packages.core.crawl_priority import (
@@ -83,11 +83,12 @@ def sitemap_flow(
     max_pdf_documents: int | None = DEFAULT_MAX_PDF_DOCUMENTS,
     max_pdfs_per_page: int | None = DEFAULT_MAX_PDFS_PER_PAGE,
     verbose_pdf_logging: bool = False,
-) -> None:
+) -> dict[str, int]:
     _ensure_application_logging_configured(verbose_pdf_logging=verbose_pdf_logging)
+    flow_logger = _get_flow_logger()
     resolved_project_id = project_id or get_or_create_thws_project_id()
 
-    logger.info(
+    flow_logger.info(
         "sitemap_flow_started",
         extra={
             "project_id": str(resolved_project_id),
@@ -115,7 +116,7 @@ def sitemap_flow(
         )
 
         if sitemap_entries:
-            logger.info("Fetched %d URLs from sitemap", len(sitemap_entries))
+            flow_logger.info("Fetched %d URLs from sitemap", len(sitemap_entries))
             page_urls: list[str] = []
             source_pages_by_url: dict[str, URL] = {}
 
@@ -126,7 +127,7 @@ def sitemap_flow(
             )
 
             if len(filtered_sitemap_entries) != len(sitemap_entries):
-                logger.info(
+                flow_logger.info(
                     "Filtered sitemap URLs from %d to %d entries",
                     len(sitemap_entries),
                     len(filtered_sitemap_entries),
@@ -139,7 +140,7 @@ def sitemap_flow(
             ]
 
             if len(filtered_sitemap_entries) > len(limited_sitemap_entries):
-                logger.info(
+                flow_logger.info(
                     "Limiting sitemap URLs from %d to %d entries",
                     len(filtered_sitemap_entries),
                     len(limited_sitemap_entries),
@@ -162,7 +163,7 @@ def sitemap_flow(
                 project_id=str(resolved_project_id),
             )
             _log_page_pdf_links_found(
-                logger=logger,
+                logger=flow_logger,
                 project_id=resolved_project_id,
                 source_pages_by_url=source_pages_by_url,
                 h1_by_page_url={},
@@ -170,7 +171,7 @@ def sitemap_flow(
             )
             summary = _process_discovered_pdf_links(
                 session=session,
-                logger=logger,
+                logger=flow_logger,
                 project_id=resolved_project_id,
                 source_pages_by_url=source_pages_by_url,
                 pdf_links=[
@@ -184,23 +185,26 @@ def sitemap_flow(
                 verbose_pdf_logging=verbose_pdf_logging,
             )
             _log_pdf_processing_summary(
-                logger=logger,
+                logger=flow_logger,
                 project_id=resolved_project_id,
                 summary=summary,
                 max_pdf_documents=max_pdf_documents,
                 max_pdfs_per_page=max_pdfs_per_page,
             )
 
-            logger.info("Upserted %d sitemap URLs", len(limited_sitemap_entries))
+            flow_logger.info("Upserted %d sitemap URLs", len(limited_sitemap_entries))
             _log_sitemap_flow_completed(
-                logger=logger,
+                logger=flow_logger,
                 project_id=resolved_project_id,
                 processed_html_page_count=len(limited_sitemap_entries),
                 summary=summary,
             )
-            return
+            return _summary_to_metrics(
+                discovered_url_count=len(limited_sitemap_entries),
+                summary=summary,
+            )
 
-        logger.info(
+        flow_logger.info(
             "No sitemap configured/found. Falling back to internal link discovery.",
         )
 
@@ -211,10 +215,10 @@ def sitemap_flow(
             project_id=str(resolved_project_id),
         )
 
-        logger.info("Discovered %d URLs without sitemap", len(discovered_pages))
+        flow_logger.info("Discovered %d URLs without sitemap", len(discovered_pages))
 
         for page in discovered_pages[:20]:
-            logger.debug(
+            flow_logger.debug(
                 "internal_discovery_url_discovered",
                 extra={"project_id": str(resolved_project_id), "page_url": page.url},
             )
@@ -232,46 +236,119 @@ def sitemap_flow(
             fallback_source_pages_by_url[url_obj.url] = url_obj
 
         _log_page_pdf_links_found(
-            logger=logger,
+            logger=flow_logger,
             project_id=resolved_project_id,
             source_pages_by_url=fallback_source_pages_by_url,
             h1_by_page_url={page.url: page.h1 for page in discovered_pages},
             pdf_links_by_page_url={
-                page.url: list(page.pdf_links)
-                for page in discovered_pages
-                if page.pdf_links
+                page.url: list(page.pdf_links) for page in discovered_pages if page.pdf_links
             },
         )
         summary = _process_discovered_pdf_links(
             session=session,
-            logger=logger,
+            logger=flow_logger,
             project_id=resolved_project_id,
             source_pages_by_url=fallback_source_pages_by_url,
-            pdf_links=[
-                pdf_link
-                for page in discovered_pages
-                for pdf_link in page.pdf_links
-            ],
+            pdf_links=[pdf_link for page in discovered_pages for pdf_link in page.pdf_links],
             process_pdfs=process_pdfs,
             max_pdf_documents=max_pdf_documents,
             max_pdfs_per_page=max_pdfs_per_page,
             verbose_pdf_logging=verbose_pdf_logging,
         )
         _log_pdf_processing_summary(
-            logger=logger,
+            logger=flow_logger,
             project_id=resolved_project_id,
             summary=summary,
             max_pdf_documents=max_pdf_documents,
             max_pdfs_per_page=max_pdfs_per_page,
         )
 
-        logger.info("Upserted %d discovered URLs", len(discovered_pages))
+        flow_logger.info("Upserted %d discovered URLs", len(discovered_pages))
         _log_sitemap_flow_completed(
-            logger=logger,
+            logger=flow_logger,
             project_id=resolved_project_id,
             processed_html_page_count=len(discovered_pages),
             summary=summary,
         )
+        return _summary_to_metrics(
+            discovered_url_count=len(discovered_pages),
+            summary=summary,
+        )
+
+
+@flow(name="pdf-processing-flow")
+def pdf_processing_flow(
+    project_id: UUID,
+    seed_url: str,
+    max_pdf_documents: int | None = DEFAULT_MAX_PDF_DOCUMENTS,
+    max_pdfs_per_page: int | None = DEFAULT_MAX_PDFS_PER_PAGE,
+    verbose_pdf_logging: bool = False,
+) -> dict[str, int]:
+    _ensure_application_logging_configured(verbose_pdf_logging=verbose_pdf_logging)
+    flow_logger = _get_flow_logger()
+    flow_logger.info(
+        "pdf_processing_flow_started",
+        extra={
+            "project_id": str(project_id),
+            "seed_url": seed_url,
+            "max_pdf_documents": max_pdf_documents,
+            "max_pdfs_per_page": max_pdfs_per_page,
+            "verbose_pdf_logging": verbose_pdf_logging,
+        },
+    )
+    with get_session() as session:
+        project = ProjectRepository.find_by_id(session=session, entity_id=project_id)
+        if project is None:
+            raise ValueError(f"Project not found: {project_id}")
+
+        source_pages = URLRepository.find_by_project(session=session, project_id=project_id)
+        source_pages_by_url = {source_page.url: source_page for source_page in source_pages}
+        discovery_service = UrlDiscoveryService()
+        pdf_links_by_page_url = discovery_service.discover_pdf_links_for_pages(
+            page_urls=list(source_pages_by_url),
+            allowed_netloc=_allowed_netloc(seed_url=seed_url, project_domain=project.domain),
+            project_id=str(project_id),
+        )
+        summary = _process_discovered_pdf_links(
+            session=session,
+            logger=flow_logger,
+            project_id=project_id,
+            source_pages_by_url=source_pages_by_url,
+            pdf_links=[
+                pdf_link for pdf_links in pdf_links_by_page_url.values() for pdf_link in pdf_links
+            ],
+            process_pdfs=True,
+            max_pdf_documents=max_pdf_documents,
+            max_pdfs_per_page=max_pdfs_per_page,
+            verbose_pdf_logging=verbose_pdf_logging,
+        )
+        _log_pdf_processing_summary(
+            logger=flow_logger,
+            project_id=project_id,
+            summary=summary,
+            max_pdf_documents=max_pdf_documents,
+            max_pdfs_per_page=max_pdfs_per_page,
+        )
+        metrics = _summary_to_metrics(discovered_url_count=0, summary=summary)
+        flow_logger.info(
+            "pdf_processing_flow_completed",
+            extra={"project_id": str(project_id), **metrics},
+        )
+        return metrics
+
+
+def _summary_to_metrics(
+    discovered_url_count: int,
+    summary: PdfProcessingSummary,
+) -> dict[str, int]:
+    return {
+        "discovered_url_count": discovered_url_count,
+        "discovered_pdf_count": summary.discovered_pdf_count,
+        "processed_pdf_count": summary.processed_pdf_count,
+        "parsed_pdf_count": summary.parsed_pdf_count,
+        "failed_pdf_count": summary.failed_pdf_count,
+        "skipped_pdf_count": summary.skipped_pdf_count,
+    }
 
 
 def _ensure_application_logging_configured(verbose_pdf_logging: bool) -> None:
@@ -292,6 +369,14 @@ def _ensure_application_logging_configured(verbose_pdf_logging: bool) -> None:
     flows_logger.addHandler(handler)
     flows_logger.setLevel(log_level)
     flows_logger.propagate = True
+
+
+def _get_flow_logger() -> Logger | LoggerAdapter[Any]:
+    try:
+        return get_run_logger()
+    except RuntimeError:
+        # Flow functions are also called through `.fn` in focused unit tests and local tools.
+        return logger
 
 
 def _fetch_sitemap_entries(
@@ -741,11 +826,7 @@ def _store_failed_pdf_fetch(
         fetched_at=fetch_result.fetched_at,
     )
 
-    error_type = (
-        "PdfTooLarge"
-        if "exceeds size limit" in fetch_result.error
-        else "PdfFetchFailed"
-    )
+    error_type = "PdfTooLarge" if "exceeds size limit" in fetch_result.error else "PdfFetchFailed"
     logger.warning(
         "pdf_processing_failed",
         extra={

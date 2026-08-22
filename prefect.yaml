@@ -1,0 +1,24 @@
+name: geolyse
+prefect-version: 2.16.6
+
+build: null
+push: null
+
+pull:
+  - prefect.deployments.steps.set_working_directory:
+      directory: /app
+
+deployments:
+  - name: project-analysis
+    version: "1"
+    tags:
+      - geolyse
+      - project-analysis
+    description: Canonical project discovery, crawl, PDF, LLM, aggregation and report pipeline.
+    entrypoint: services/pipeline/src/flows/geolyse_pipeline_flow.py:geolyse_pipeline_flow
+    parameters: {}
+    work_pool:
+      name: default-pool
+      work_queue_name: default
+      job_variables: {}
+    schedules: []

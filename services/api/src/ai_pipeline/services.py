@@ -28,8 +28,12 @@ def get_admin_pipeline_config() -> AdminPipelineConfigDto:
         content_types = list(
             session.scalars(select(LLMContentType).order_by(LLMContentType.sort_order)).all()
         )
-        criteria = list(session.scalars(select(LLMCriterion).order_by(LLMCriterion.sort_order)).all())
-        steps = list(session.scalars(select(LLMCriterionStep).order_by(LLMCriterionStep.sort_order)).all())
+        criteria = list(
+            session.scalars(select(LLMCriterion).order_by(LLMCriterion.sort_order)).all()
+        )
+        steps = list(
+            session.scalars(select(LLMCriterionStep).order_by(LLMCriterionStep.sort_order)).all()
+        )
         mappings = list(session.scalars(select(LLMContentTypeCriterion)).all())
 
         criterion_by_id = {criterion.id: criterion for criterion in criteria}
@@ -39,7 +43,9 @@ def get_admin_pipeline_config() -> AdminPipelineConfigDto:
                 continue
             criterion = criterion_by_id.get(mapping.criterion_id)
             if criterion:
-                enabled_by_content_type.setdefault(mapping.content_type_id, []).append(criterion.code)
+                enabled_by_content_type.setdefault(mapping.content_type_id, []).append(
+                    criterion.code
+                )
 
         return AdminPipelineConfigDto(
             score_contract_version=SCORE_CONTRACT_VERSION,
@@ -91,7 +97,9 @@ def update_step_prompt(
 ) -> AdminStepDto | None:
     with get_session() as session:
         ensure_default_llm_config(session)
-        step = session.scalar(select(LLMCriterionStep).where(LLMCriterionStep.id == UUID(step_id)).limit(1))
+        step = session.scalar(
+            select(LLMCriterionStep).where(LLMCriterionStep.id == UUID(step_id)).limit(1)
+        )
         if step is None:
             return None
 
@@ -209,6 +217,8 @@ def build_fetch_site_response(
     discovery_limit: int,
     worker_limit: int,
     ai_runs: list[dict[str, object]] | None = None,
+    pipeline_run_id: str | None = None,
+    status: str | None = None,
 ) -> FetchSiteResponse:
     runs = ai_runs or []
     return FetchSiteResponse(
@@ -220,6 +230,8 @@ def build_fetch_site_response(
         worker_limit=worker_limit,
         ai_run_count=len(runs),
         ai_runs=runs,
+        pipeline_run_id=pipeline_run_id,
+        status=status,
     )
 
 
@@ -235,4 +247,6 @@ def _normalize_website_url(website_url: str) -> str:
     path = parsed.path.rstrip("/")
     if path == "/":
         path = ""
-    return parsed._replace(netloc=parsed.netloc.lower(), path=path, params="", query="", fragment="").geturl()
+    return parsed._replace(
+        netloc=parsed.netloc.lower(), path=path, params="", query="", fragment=""
+    ).geturl()

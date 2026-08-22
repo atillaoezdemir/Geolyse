@@ -16,7 +16,7 @@ DEFAULT_WORKER_LIMIT = 20
 
 
 @task
-async def process_task(url_id: UUID) -> None:
+async def process_task(url_id: UUID) -> bool:
     with get_session() as session:
         url_obj = URLRepository.find_by_id(
             session=session,
@@ -27,14 +27,14 @@ async def process_task(url_id: UUID) -> None:
             raise ValueError(f"URL not found: {url_id}")
 
         worker = Worker(session)
-        await worker.process(url_obj)
+        return await worker.process(url_obj)
 
 
 @flow(name="worker-flow")
 async def worker_flow(
     project_id: UUID | None = None,
     limit: int = DEFAULT_WORKER_LIMIT,
-) -> None:
+) -> dict[str, int]:
     resolved_project_id = project_id or get_or_create_thws_project_id()
 
     with get_session() as session:
@@ -44,8 +44,19 @@ async def worker_flow(
             limit=limit,
         )
 
+    processed_count = 0
+    failed_count = 0
     for url_id in pending_url_ids:
-        await process_task(url_id)
+        if await process_task(url_id):
+            processed_count += 1
+        else:
+            failed_count += 1
+
+    return {
+        "selected_url_count": len(pending_url_ids),
+        "processed_url_count": processed_count,
+        "failed_url_count": failed_count,
+    }
 
 
 if __name__ == "__main__":
