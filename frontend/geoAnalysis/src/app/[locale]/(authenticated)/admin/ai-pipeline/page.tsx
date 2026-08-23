@@ -7,8 +7,8 @@ import { useTranslations } from "next-intl";
 import { apiFetch } from "@/lib/auth";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { trackedProject } from "@/lib/mock-project";
 import { cn } from "@/lib/utils";
+import { useProjects } from "@/hooks/use-project-data";
 
 type Criterion = {
   id: string;
@@ -56,6 +56,10 @@ export default function AiPipelineAdminPage() {
   const [config, setConfig] = useState<Config | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [error, setError] = useState<string>("");
+  const projects = useProjects();
+  const settingsHref = projects.data?.[0]
+    ? `/${locale}/projects/${projects.data[0].id}/settings`
+    : `/${locale}/projects`;
 
   const loadConfig = useCallback(async () => {
     try {
@@ -137,7 +141,7 @@ export default function AiPipelineAdminPage() {
   if (!config) {
     return (
       <div className="space-y-6">
-        <Header settingsHref={`/${locale}/projects/${trackedProject.id}/settings`} />
+        <Header settingsHref={settingsHref} />
         <div className="rounded-2xl border border-border bg-background p-8 text-sm text-muted-foreground">
           {error || t("loading")}
         </div>
@@ -147,7 +151,7 @@ export default function AiPipelineAdminPage() {
 
   return (
     <div className="space-y-8">
-      <Header settingsHref={`/${locale}/projects/${trackedProject.id}/settings`} />
+      <Header settingsHref={settingsHref} />
 
       <section className="rounded-[2.5rem] border border-border/50 bg-card/40 p-6 shadow-xl backdrop-blur-xl md:p-8">
         <h2 className="flex items-center gap-3 text-xl font-black uppercase tracking-tight text-foreground">

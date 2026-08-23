@@ -1,213 +1,70 @@
-import { Clock3, FileText, Globe, RefreshCcw, TrendingUp } from "lucide-react";
-import { getTranslations } from "next-intl/server";
-import ThwsScoreFlowChart from "@/components/dashboard/thws-score-flow-chart";
-import MeetingNotes from "@/components/dashboard/meeting-notes";
-import {
-  openPoints,
-  scoreHistory,
-  trackedProject,
-} from "@/lib/mock-project";
+"use client";
 
-export default async function DashboardPage() {
-  const tThws = await getTranslations("thws");
-  const tData = await getTranslations("thws_data");
-  const delta = trackedProject.currentScore - trackedProject.previousScore;
-  const scoreFlowData = scoreHistory.map((item) => ({
-    label: tData(`days.${item.id}`),
-    score: item.score,
-  }));
-  const averageScore = Math.round(
-    scoreHistory.reduce((total, item) => total + item.score, 0) / scoreHistory.length
-  );
-  const bestDay = scoreHistory.reduce((best, item) => (item.score > best.score ? item : best));
-  const weeklyRange =
-    Math.max(...scoreHistory.map((item) => item.score)) -
-    Math.min(...scoreHistory.map((item) => item.score));
+import Link from "next/link";
+import { Activity, Bot, FileText, Globe, Link2 } from "lucide-react";
+import { useParams } from "next/navigation";
 
+import { ResourceState, formatTimestamp } from "@/components/project/resource-state";
+import { useProjectAnalysis, useProjects } from "@/hooks/use-project-data";
+
+export default function DashboardPage() {
+  const { locale } = useParams<{ locale: string }>();
+  const projects = useProjects();
+  const projectId = projects.data?.[0]?.id;
+  const analysis = useProjectAnalysis(projectId);
+  const loading = projects.isLoading || (Boolean(projectId) && analysis.isLoading);
+  const error = projects.error ?? analysis.error;
+
+  if (loading || error || !analysis.data) {
+    return (
+      <ResourceState
+        loading={loading}
+        error={error}
+        empty={!loading && !error && !projectId}
+        onRetry={() => { projects.reload(); analysis.reload(); }}
+      />
+    );
+  }
+
+  const data = analysis.data;
+  const run = data.latest_run;
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="mt-1 text-4xl font-bold tracking-tight text-foreground">{tThws("dashboard_title")}</h1>
-          <p className="mt-2 max-w-2xl text-muted-foreground">
-            {tThws("dashboard_subtitle")}
-          </p>
+          <p className="text-sm text-muted-foreground">Project analysis</p>
+          <h1 className="mt-1 text-3xl font-bold">{data.project.name}</h1>
+          <p className="mt-1 text-muted-foreground">{data.project.domain}</p>
         </div>
-        <div className="flex flex-wrap gap-3">
-          <button
-            type="button"
-            className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-all hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 active:scale-95"
-          >
-            <RefreshCcw size={16} />
-            {tThws("recalculate_scores")}
-          </button>
-          <button
-            type="button"
-            className="inline-flex items-center gap-2 rounded-xl border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-all hover:border-primary/50 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 active:scale-95"
-          >
-            <FileText size={16} />
-            {tThws("generate_reports")}
-          </button>
-        </div>
+        <Link className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground" href={`/${locale}/projects/${data.project.id}/overview`}>
+          Open project
+        </Link>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <div className="rounded-3xl border border-border bg-background p-6">
-          <div className="flex items-center gap-3 text-muted-foreground">
-            <Globe size={18} />
-            <span className="text-sm">{tThws("tracked_site")}</span>
-          </div>
-          <p className="mt-4 text-2xl font-bold text-foreground">{trackedProject.domain}</p>
-          <p className="mt-1 text-sm text-muted-foreground">{trackedProject.name}</p>
-        </div>
-        <div className="rounded-3xl border border-border bg-background p-6">
-          <div className="flex items-center gap-3 text-muted-foreground">
-            <TrendingUp size={18} />
-            <span className="text-sm">{tThws("current_score")}</span>
-          </div>
-          <p className="mt-4 text-3xl font-bold text-foreground">%{trackedProject.currentScore}</p>
-          <p className="mt-1 text-sm text-primary">{tThws("score_delta", { delta })}</p>
-        </div>
-        <div className="rounded-3xl border border-border bg-background p-6">
-          <div className="flex items-center gap-3 text-muted-foreground">
-            <Clock3 size={18} />
-            <span className="text-sm">{tThws("recent_activity")}</span>
-          </div>
-          <div className="mt-4 space-y-3">
-            <div>
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{tThws("last_score_calculation")}</p>
-              <p className="mt-1 text-sm font-bold text-foreground">{trackedProject.lastScan}</p>
-            </div>
-            <div>
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{tThws("last_report_generation")}</p>
-              <p className="mt-1 text-sm font-bold text-foreground">{trackedProject.lastReport}</p>
-            </div>
-          </div>
-        </div>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Metric icon={Link2} label="Crawled URLs" value={`${data.urls.done} / ${data.urls.total}`} />
+        <Metric icon={FileText} label="Parsed PDFs" value={`${data.pdfs.parsed} / ${data.pdfs.total}`} />
+        <Metric icon={Bot} label="Evaluated pages" value={String(data.evaluations.evaluated_pages)} />
+        <Metric icon={Activity} label="Latest run" value={run?.status ?? "Not started"} />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
-        <div className="rounded-3xl border border-border bg-background p-6">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div>
-              <h2 className="text-xl font-semibold text-foreground">{tThws("score_flow_title")}</h2>
-              <p className="mt-1 text-sm text-muted-foreground">{tThws("score_flow_subtitle")}</p>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="rounded-2xl border border-border bg-muted/40 px-4 py-3">
-                <p className="text-xs text-muted-foreground">{tThws("score_flow_average")}</p>
-                <p className="mt-1 text-lg font-semibold text-foreground">%{averageScore}</p>
-              </div>
-              <div className="rounded-2xl border border-border bg-muted/40 px-4 py-3">
-                <p className="text-xs text-muted-foreground">{tThws("score_flow_best_day")}</p>
-                <p className="mt-1 text-sm font-semibold text-foreground">
-                  {tData(`days.${bestDay.id}`)} · %{bestDay.score}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-border bg-muted/40 px-4 py-3">
-                <p className="text-xs text-muted-foreground">{tThws("score_flow_range")}</p>
-                <p className="mt-1 text-lg font-semibold text-foreground">{weeklyRange} pt</p>
-              </div>
-            </div>
-          </div>
-          <div className="mt-6 rounded-3xl border border-border/60 bg-muted/30 p-4">
-            <ThwsScoreFlowChart data={scoreFlowData} />
-          </div>
-          <div className="mt-5 grid gap-3 md:grid-cols-5">
-            {scoreHistory.map((item) => (
-              <div key={item.id} className="rounded-2xl bg-muted px-4 py-3 text-center">
-                <p className="text-xs text-muted-foreground">{tData(`days.${item.id}`)}</p>
-                <p className="mt-1 text-lg font-semibold text-foreground">%{item.score}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="rounded-3xl border border-border bg-background p-6">
-          <h2 className="text-xl font-semibold text-foreground">{tThws("meeting_focus_title")}</h2>
-          <p className="mt-2 text-sm text-muted-foreground">{tThws("meeting_focus_subtitle")}</p>
-          <MeetingNotes notes={openPoints.map((point) => tData(`open_points.${point}`))} />
-        </div>
-      </div>
-
-      <section className="rounded-3xl border border-border bg-background p-6">
-        <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
-          <div className="flex items-start gap-3">
-            <FileText size={18} className="mt-1 text-primary" />
-            <div>
-              <h2 className="text-xl font-semibold text-foreground">{tThws("score_report_status_title")}</h2>
-              <p className="mt-1 text-sm text-muted-foreground">{tThws("score_report_status_subtitle")}</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-6 grid gap-4 md:grid-cols-2">
-          <ProcessStatusCard
-            title={tThws("score_calculation")}
-            status={tThws("status_calculating")}
-            statusTone="active"
-            scheduleLabel={tThws("estimated_result")}
-            scheduleValue={tData("reports.meeting_summary.eta")}
-            lastCalculated={trackedProject.lastScan}
-            lastCalculatedLabel={tThws("last_calculated")}
-            note={tThws("score_process_note")}
-          />
-          <ProcessStatusCard
-            title={tThws("report_generation")}
-            status={tData("reports.weekly_summary.status")}
-            statusTone="neutral"
-            scheduleLabel={tThws("planned_for")}
-            scheduleValue={tData("reports.weekly_summary.eta")}
-            lastCalculated={trackedProject.lastScan}
-            lastCalculatedLabel={tThws("last_calculated")}
-            note={tThws("report_process_note")}
-          />
-        </div>
+      <section className="border-t pt-6">
+        <h2 className="text-lg font-semibold">Latest persisted activity</h2>
+        <dl className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Detail label="Current stage" value={run?.current_stage ?? "Not available"} />
+          <Detail label="Provider / model" value={run?.provider ? `${run.provider} / ${run.model ?? "unknown"}` : "Not available"} />
+          <Detail label="Last page crawl" value={formatTimestamp(data.last_crawled_at)} />
+          <Detail label="Last PDF fetch" value={formatTimestamp(data.last_pdf_fetched_at)} />
+        </dl>
       </section>
-
     </div>
   );
 }
 
-function ProcessStatusCard({
-  title,
-  status,
-  statusTone,
-  scheduleLabel,
-  scheduleValue,
-  lastCalculated,
-  lastCalculatedLabel,
-  note,
-}: {
-  title: string;
-  status: string;
-  statusTone: "active" | "neutral";
-  scheduleLabel: string;
-  scheduleValue: string;
-  lastCalculated: string;
-  lastCalculatedLabel: string;
-  note: string;
-}) {
-  return (
-    <div className="flex h-full flex-col rounded-2xl border border-border/70 bg-muted/20 p-5">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-base font-semibold text-foreground">{title}</h3>
-        <span className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
-          <span className={statusTone === "active" ? "size-2 rounded-full bg-primary" : "size-2 rounded-full bg-muted-foreground"} />
-          {status}
-        </span>
-      </div>
-      <p className="mt-3 min-h-10 text-sm leading-5 text-muted-foreground">{note}</p>
-      <div className="mt-auto grid grid-cols-2 gap-4 border-t border-border/60 pt-5">
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{scheduleLabel}</p>
-          <p className="mt-1 text-xs font-medium text-foreground">{scheduleValue}</p>
-        </div>
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{lastCalculatedLabel}</p>
-          <p className="mt-1 text-xs font-medium text-foreground">{lastCalculated}</p>
-        </div>
-      </div>
-    </div>
-  );
+function Metric({ icon: Icon, label, value }: { icon: typeof Globe; label: string; value: string }) {
+  return <div className="rounded-lg border p-5"><Icon size={18} className="text-primary" /><p className="mt-4 text-sm text-muted-foreground">{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p></div>;
+}
+
+function Detail({ label, value }: { label: string; value: string }) {
+  return <div><dt className="text-xs font-medium uppercase text-muted-foreground">{label}</dt><dd className="mt-1 text-sm">{value}</dd></div>;
 }

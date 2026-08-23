@@ -1,83 +1,89 @@
 "use client";
 
-import { BarChart3, FileText, Globe, LayoutDashboard } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { useParams, usePathname } from "next/navigation";
+import { BarChart3, FileText, LayoutDashboard } from "lucide-react";
 import Link from "next/link";
-import { useTranslations } from "next-intl";
-import { trackedProject } from "@/lib/mock-project";
+import { useEffect } from "react";
+import { useParams, usePathname, useRouter } from "next/navigation";
 
-export default function ProjectDetailLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const params = useParams();
+import { ResourceState, formatTimestamp } from "@/components/project/resource-state";
+import { useProjects } from "@/hooks/use-project-data";
+import { cn } from "@/lib/utils";
+
+function normalizeProjectKey(value: string): string {
+  return value.toLowerCase().replace(/^www\./, "").replace(/[^a-z0-9]/g, "");
+}
+
+export default function ProjectDetailLayout({ children }: { children: React.ReactNode }) {
+  const params = useParams<{ id: string; locale: string }>();
   const pathname = usePathname();
-  const id = params.id;
-  const locale = params.locale as string;
-  const tSidebar = useTranslations("sidebar");
-  const tProject = useTranslations("project_detail");
-  const isSettingsPage = pathname === `/${locale}/projects/${id}/settings`;
-  const isPrototypePage = [
-    `/${locale}/projects/${id}/ai-engines`,
-    `/${locale}/projects/${id}/geo-insights`,
-    `/${locale}/projects/${id}/keywords`,
-  ].includes(pathname);
+  const router = useRouter();
+  const projects = useProjects();
+  const routeKey = normalizeProjectKey(params.id);
+  const project =
+    projects.data?.find((item) => item.id === params.id) ??
+    projects.data?.find(
+      (item) =>
+        normalizeProjectKey(item.name) === routeKey ||
+        normalizeProjectKey(item.domain) === routeKey,
+    ) ??
+    projects.data?.[0];
+  const needsCanonicalRedirect = Boolean(project && project.id !== params.id);
 
-  const navItems = [
-    { label: tSidebar("sub_overview"), icon: LayoutDashboard, href: `/${locale}/projects/${id}/overview` },
-    { label: tSidebar("sub_geo_score"), icon: BarChart3, href: `/${locale}/projects/${id}/geo-score` },
-    { label: tSidebar("sub_recommendations"), icon: FileText, href: `/${locale}/projects/${id}/recommendations` },
-  ];
+  useEffect(() => {
+    if (!project || project.id === params.id) return;
+    router.replace(pathname.replace(`/projects/${params.id}`, `/projects/${project.id}`));
+  }, [params.id, pathname, project, router]);
+
+  if (projects.isLoading || needsCanonicalRedirect) {
+    return <ResourceState loading error={null} />;
+  }
+
+  const specialPage =
+    pathname.endsWith("/settings") ||
+    pathname.endsWith("/ai-engines") ||
+    pathname.endsWith("/geo-insights") ||
+    pathname.endsWith("/keywords");
+  const projectId = project?.id ?? params.id;
+  const nav = [
+    ["Overview", LayoutDashboard, "overview"],
+    ["GEO score", BarChart3, "geo-score"],
+    ["Reports", FileText, "recommendations"],
+  ] as const;
 
   return (
-    <div className="space-y-8">
-      {!isSettingsPage && !isPrototypePage && (
+    <div className="space-y-6">
+      {!specialPage && (
         <>
-          <div className="rounded-3xl border border-border bg-background p-8">
-            <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-              <div>
-                <div className="flex items-center gap-3 text-muted-foreground">
-                  <Globe size={18} />
-                  <span className="text-sm">{tProject("active_domain")}</span>
-                </div>
-                <h1 className="mt-4 text-4xl font-bold tracking-tight text-foreground">{trackedProject.name}</h1>
-                <p className="mt-2 text-lg text-muted-foreground">{trackedProject.domain}</p>
-                <p className="mt-3 text-sm text-muted-foreground">{tProject("last_scan")}: {trackedProject.lastScan}</p>
-              </div>
-
-              <div className="rounded-3xl bg-muted px-6 py-5 text-center">
-                <p className="text-xs text-muted-foreground">{tProject("current_geo_score")}</p>
-                <p className="mt-2 text-5xl font-bold text-primary">%{trackedProject.currentScore}</p>
-              </div>
-            </div>
-          </div>
+          <header className="border-b pb-5">
+            <h1 className="text-3xl font-bold">{project?.name ?? "Project"}</h1>
+            <p className="mt-1 text-muted-foreground">{project?.domain ?? "Not available"}</p>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Last scan: {formatTimestamp(project?.last_scan_at ?? null)}
+            </p>
+          </header>
+          <nav className="flex flex-wrap gap-2 border-b pb-4">
+            {nav.map(([label, Icon, segment]) => {
+              const href = `/${params.locale}/projects/${projectId}/${segment}`;
+              return (
+                <Link
+                  key={segment}
+                  href={href}
+                  className={cn(
+                    "inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm",
+                    pathname === href
+                      ? "bg-primary text-primary-foreground"
+                      : "hover:bg-muted",
+                  )}
+                >
+                  <Icon size={16} />
+                  {label}
+                </Link>
+              );
+            })}
+          </nav>
         </>
       )}
-
-      {!isSettingsPage && !isPrototypePage && (
-        <div className="flex flex-wrap gap-2 rounded-2xl border border-border bg-background p-2">
-          {navItems.map((item) => {
-            const isActive = pathname === item.href;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={cn(
-                  "inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm transition-colors",
-                  isActive ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                )}
-              >
-                <item.icon size={16} />
-                {item.label}
-              </Link>
-            );
-          })}
-        </div>
-      )}
-
-      <div className="min-h-[400px]">{children}</div>
+      {children}
     </div>
   );
 }

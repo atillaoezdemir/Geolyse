@@ -4,7 +4,7 @@ from typing import Any
 from urllib.parse import urlparse, urlunparse
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import distinct, func, select
 
 from infra.db.session import get_session
 from packages.core.db.models.CrawlRun import CrawlRun
@@ -14,10 +14,15 @@ from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.URL import URL
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from services.api.src.project.schemas import (
+    ProjectAnalysisSummaryDto,
     ProjectCreateDto,
+    ProjectEvaluationCountsDto,
+    ProjectLatestRunDto,
+    ProjectPdfCountsDto,
     ProjectResponseDto,
     ProjectUpdateDto,
     ProjectCrawlConfigUpdateDto,
+    ProjectUrlCountsDto,
 )
 
 
@@ -39,6 +44,94 @@ def get_project_by_id(project_id: UUID) -> ProjectResponseDto | None:
     with get_session() as session:
         project = ProjectRepository.find_by_id(session, project_id)
     return ProjectResponseDto.to_dto(project) if project else None
+
+
+def get_project_analysis_summary(project_id: UUID) -> ProjectAnalysisSummaryDto | None:
+    with get_session() as session:
+        project = ProjectRepository.find_by_id(session, project_id)
+        if project is None:
+            return None
+
+        url_rows = session.execute(
+            select(URL.status, func.count(URL.id))
+            .where(URL.project_id == project_id)
+            .group_by(URL.status)
+        ).all()
+        url_counts = {"pending": 0, "processing": 0, "done": 0, "failed": 0}
+        for url_status, count in url_rows:
+            key = getattr(url_status, "value", str(url_status))
+            if key in url_counts:
+                url_counts[key] = int(count)
+
+        pdf_total = session.scalar(
+            select(func.count(PdfDocument.id)).where(PdfDocument.project_id == project_id)
+        ) or 0
+        pdf_parsed = session.scalar(
+            select(func.count(PdfDocument.id))
+            .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.content_hash.is_not(None))
+            .where(PdfDocument.error.is_(None))
+        ) or 0
+        pdf_failed = session.scalar(
+            select(func.count(PdfDocument.id))
+            .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.error.is_not(None))
+        ) or 0
+        evaluated_pages = session.scalar(
+            select(func.count(distinct(LLMPageEvaluationRun.url_id)))
+            .where(LLMPageEvaluationRun.project_id == project_id)
+            .where(LLMPageEvaluationRun.status.in_(["completed", "partial"]))
+        ) or 0
+        latest_run = session.scalar(
+            select(PipelineRun)
+            .where(PipelineRun.project_id == project_id)
+            .order_by(PipelineRun.created_at.desc())
+            .limit(1)
+        )
+
+        return ProjectAnalysisSummaryDto(
+            project=ProjectResponseDto.to_dto(project),
+            urls=ProjectUrlCountsDto(
+                total=sum(url_counts.values()),
+                **url_counts,
+            ),
+            pdfs=ProjectPdfCountsDto(
+                total=int(pdf_total),
+                parsed=int(pdf_parsed),
+                failed=int(pdf_failed),
+            ),
+            evaluations=ProjectEvaluationCountsDto(evaluated_pages=int(evaluated_pages)),
+            last_crawled_at=session.scalar(
+                select(func.max(URL.last_crawled)).where(URL.project_id == project_id)
+            ),
+            last_pdf_fetched_at=session.scalar(
+                select(func.max(PdfDocument.fetched_at)).where(
+                    PdfDocument.project_id == project_id
+                )
+            ),
+            latest_run=_latest_run_to_dto(latest_run),
+        )
+
+
+def _latest_run_to_dto(pipeline_run: PipelineRun | None) -> ProjectLatestRunDto | None:
+    if pipeline_run is None:
+        return None
+    return ProjectLatestRunDto(
+        id=str(pipeline_run.id),
+        status=pipeline_run.status,
+        current_stage=pipeline_run.current_stage,
+        created_at=pipeline_run.created_at,
+        started_at=pipeline_run.started_at,
+        completed_at=pipeline_run.completed_at,
+        urls_discovered=pipeline_run.urls_discovered,
+        urls_processed=pipeline_run.urls_processed,
+        pdfs_discovered=pipeline_run.pdfs_discovered,
+        pdfs_parsed=pipeline_run.pdfs_parsed,
+        pages_sent_to_llm=pipeline_run.pages_sent_to_llm,
+        error_count=pipeline_run.error_count,
+        provider=pipeline_run.provider,
+        model=pipeline_run.model,
+    )
 
 
 def create_project(payload: ProjectCreateDto) -> ProjectResponseDto:
