@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Callable
@@ -340,7 +341,33 @@ PARSERS: dict[str, Parser] = {
     "authority_signals": parse_authority_signals,
     "authority_score": parse_authority_score,
     "citability": parse_citability,
+    "pdf_json": lambda raw: parse_json_object(raw),
+    "content_aggregation_json": lambda raw: parse_json_object(raw),
 }
+
+
+def parse_json_object(raw: str) -> ParsedStepOutput:
+    candidate = raw.strip()
+    if candidate.startswith("```"):
+        candidate = candidate.split("\n", 1)[1] if "\n" in candidate else ""
+        if candidate.endswith("```"):
+            candidate = candidate[:-3]
+    payload = json.loads(candidate.strip())
+    if not isinstance(payload, dict):
+        raise ValueError("LLM response must be a JSON object")
+    score = (
+        payload.get("overall_score")
+        if "overall_score" in payload
+        else payload.get("overall_geo_score")
+    )
+    summary = payload.get("summary") or payload.get("executive_summary")
+    return ParsedStepOutput(
+        parsed_output=payload,
+        parse_status="parsed",
+        score=float(score) if isinstance(score, (int, float)) and not isinstance(score, bool) else None,
+        score_max=100 if isinstance(score, (int, float)) and not isinstance(score, bool) else None,
+        summary=summary if isinstance(summary, str) else None,
+    )
 
 
 def _score_result(

@@ -15,15 +15,31 @@ from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
 from packages.core.db.models.LLMStepResult import LLMStepResult
 from packages.core.db.models.LLMStepRun import LLMStepRun
 from packages.core.db.models.Project import Project
+from packages.core.db.models.PageContentEvaluationRun import PageContentEvaluationRun
+from packages.core.db.models.PdfContentSnapshot import PdfContentSnapshot
+from packages.core.db.models.PdfDocument import PdfDocument
+from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
+from packages.core.db.models.PdfLlmEvaluationRun import PdfLlmEvaluationRun
+from packages.core.db.models.ProjectContentEvaluationRun import ProjectContentEvaluationRun
 from packages.core.db.models.URL import URL
+from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
+from packages.core.db.repositories.URLContentSnapshotRepository import (
+    URLContentSnapshotRepository,
+    content_preview,
+)
 from packages.core.llm_pipeline.score_contract import AGGREGATION_METHOD, SCORE_CONTRACT_VERSION
 from services.api.src.reports.schemas import (
     ReportCriterionDetailDto,
+    ReportHtmlEvaluationDto,
     ReportPageDetailDto,
     ReportPageListDto,
+    ReportPageContentEvaluationDto,
     ReportPageRowDto,
+    ReportPdfEvaluationDto,
+    ReportPdfOverviewDto,
     ReportProjectDto,
+    ReportProjectContentEvaluationDto,
     ReportStatusCountsDto,
     ReportStepDetailDto,
     ScoreStatus,
@@ -74,6 +90,19 @@ def get_project_report_pages(
             project_id=resolved_project_id,
             url_ids=[page.id for page in pages],
         )
+        snapshots = URLContentSnapshotRepository.find_latest_by_url_ids(
+            session=session,
+            url_ids=[page.id for page in pages],
+        )
+        page_aggregates = _find_latest_page_aggregates(
+            session=session,
+            project_id=resolved_project_id,
+            url_ids=[page.id for page in pages],
+        )
+        project_aggregate = _find_latest_project_aggregate(
+            session=session,
+            project_id=resolved_project_id,
+        )
 
         return ReportPageListDto(
             score_contract_version=SCORE_CONTRACT_VERSION,
@@ -97,10 +126,13 @@ def get_project_report_pages(
             pages=[
                 _page_to_row_dto(
                     page=page,
+                    snapshot=snapshots.get(page.id),
                     latest_evaluation=latest_evaluations.get(page.id),
+                    page_aggregate=page_aggregates.get(page.id),
                 )
                 for page in pages
             ],
+            project_content_evaluation=_project_content_evaluation_dto(project_aggregate),
         )
 
 
@@ -130,7 +162,17 @@ def get_project_report_page_detail(
             project_id=resolved_project_id,
             url_ids=[page.id],
         ).get(page.id)
-        row = _page_to_row_dto(page=page, latest_evaluation=latest_evaluation)
+        snapshot = URLContentSnapshotRepository.find_latest_by_url_id(session=session, url_id=page.id)
+        row = _page_to_row_dto(
+            page=page,
+            snapshot=snapshot,
+            latest_evaluation=latest_evaluation,
+            page_aggregate=_find_latest_page_aggregates(
+                session=session,
+                project_id=resolved_project_id,
+                url_ids=[page.id],
+            ).get(page.id),
+        )
 
         criteria: list[ReportCriterionDetailDto] = []
         steps: list[ReportStepDetailDto] = []
@@ -141,7 +183,7 @@ def get_project_report_page_detail(
         evaluation = latest_evaluation.evaluation if latest_evaluation else None
         return ReportPageDetailDto(
             **row.dict(),
-            first_500_words=page.first_500_words,
+            content_preview=content_preview(snapshot.text_content if snapshot else None),
             error=page.error,
             provider=evaluation.provider if evaluation else None,
             model=evaluation.model if evaluation else None,
@@ -150,6 +192,12 @@ def get_project_report_page_detail(
             recommended_actions=_clean_recommended_actions(row.gaps),
             criteria=criteria,
             steps=steps,
+            html_evaluation=_html_evaluation_dto(evaluation),
+            linked_pdf_evaluations=_linked_pdf_evaluation_dtos(
+                session=session,
+                project_id=resolved_project_id,
+                url_id=page.id,
+            ),
         )
 
 
@@ -189,7 +237,17 @@ def _page_filter_stmt(
 
     if search and search.strip():
         pattern = f"%{search.strip()}%"
-        stmt = stmt.where(or_(URL.url.ilike(pattern), URL.h1.ilike(pattern)))
+        latest_h1 = (
+            select(URLContentSnapshot.h1)
+            .where(URLContentSnapshot.url_id == URL.id)
+            .order_by(
+                URLContentSnapshot.fetched_at.desc().nullslast(),
+                URLContentSnapshot.created_at.desc(),
+            )
+            .limit(1)
+            .scalar_subquery()
+        )
+        stmt = stmt.where(or_(URL.url.ilike(pattern), latest_h1.ilike(pattern)))
 
     return stmt
 
@@ -270,15 +328,17 @@ def _latest_evaluation_rows(project_id: UUID):
 
 def _page_to_row_dto(
     page: URL,
+    snapshot: URLContentSnapshot | None,
     latest_evaluation: LatestEvaluation | None,
+    page_aggregate: PageContentEvaluationRun | None = None,
 ) -> ReportPageRowDto:
     gaps = latest_evaluation.evaluation.gaps if latest_evaluation else []
 
     return ReportPageRowDto(
         page_id=str(page.id),
         url=page.url,
-        title=page.h1,
-        h1=page.h1,
+        title=snapshot.title if snapshot else None,
+        h1=snapshot.h1 if snapshot else None,
         status=getattr(page.status, "value", str(page.status)),
         last_crawled=page.last_crawled,
         score=None,
@@ -287,7 +347,222 @@ def _page_to_row_dto(
         summary=latest_evaluation.evaluation.summary if latest_evaluation else None,
         gaps=[_redact_secret_text(gap) for gap in gaps if isinstance(gap, str)],
         score_status=_resolve_score_status(page=page, latest_evaluation=latest_evaluation),
+        pdf_overview=_pdf_overview_dto(page_aggregate),
+        page_content_evaluation=_page_content_evaluation_dto(page_aggregate),
     )
+
+
+def _find_latest_page_aggregates(
+    session: Session,
+    project_id: UUID,
+    url_ids: list[UUID],
+) -> dict[UUID, PageContentEvaluationRun]:
+    if not url_ids:
+        return {}
+    rows = list(
+        session.scalars(
+            select(PageContentEvaluationRun)
+            .where(PageContentEvaluationRun.project_id == project_id)
+            .where(PageContentEvaluationRun.url_id.in_(url_ids))
+            .order_by(
+                PageContentEvaluationRun.url_id,
+                PageContentEvaluationRun.started_at.desc(),
+                PageContentEvaluationRun.created_at.desc(),
+            )
+        ).all()
+    )
+    by_url_id: dict[UUID, PageContentEvaluationRun] = {}
+    for row in rows:
+        by_url_id.setdefault(row.url_id, row)
+    return by_url_id
+
+
+def _find_latest_project_aggregate(
+    session: Session,
+    project_id: UUID,
+) -> ProjectContentEvaluationRun | None:
+    return session.scalar(
+        select(ProjectContentEvaluationRun)
+        .where(ProjectContentEvaluationRun.project_id == project_id)
+        .order_by(
+            ProjectContentEvaluationRun.started_at.desc(),
+            ProjectContentEvaluationRun.created_at.desc(),
+        )
+        .limit(1)
+    )
+
+
+def _html_evaluation_dto(
+    evaluation: LLMPageEvaluationRun | None,
+) -> ReportHtmlEvaluationDto | None:
+    if evaluation is None:
+        return None
+    return ReportHtmlEvaluationDto(
+        evaluation_run_id=str(evaluation.id),
+        status=evaluation.status,
+        score=evaluation.final_score,
+        score_max=evaluation.final_score_max,
+        summary=evaluation.summary,
+        gaps=_safe_strings(evaluation.gaps),
+        recommendations=_safe_strings(evaluation.recommendations),
+    )
+
+
+def _pdf_overview_dto(
+    evaluation: PageContentEvaluationRun | None,
+) -> ReportPdfOverviewDto | None:
+    if evaluation is None:
+        return None
+    overview = evaluation.result_payload.get("pdf_overview")
+    if not isinstance(overview, dict):
+        return None
+    return ReportPdfOverviewDto(
+        status=str(overview.get("status") or evaluation.status),
+        pdf_count=_safe_int(overview.get("pdf_count")),
+        completed_count=_safe_int(overview.get("completed_count")),
+        overall_score=_safe_float(overview.get("overall_score")),
+        summary=_safe_string(overview.get("summary")),
+        strengths=_safe_strings(overview.get("strengths")),
+        gaps=_safe_strings(overview.get("gaps")),
+        recommendations=_safe_objects(overview.get("recommendations")),
+    )
+
+
+def _page_content_evaluation_dto(
+    evaluation: PageContentEvaluationRun | None,
+) -> ReportPageContentEvaluationDto | None:
+    if evaluation is None:
+        return None
+    combined = evaluation.result_payload.get("combined_page_evaluation")
+    combined_payload = combined if isinstance(combined, dict) else {}
+    return ReportPageContentEvaluationDto(
+        evaluation_run_id=str(evaluation.id),
+        status=evaluation.status,
+        score=evaluation.final_score,
+        summary=evaluation.summary,
+        html_strengths=_safe_strings(combined_payload.get("html_strengths")),
+        html_gaps=_safe_strings(combined_payload.get("html_gaps")),
+        pdf_contributions=_safe_strings(combined_payload.get("pdf_contributions")),
+        cross_content_issues=_safe_strings(combined_payload.get("cross_content_issues")),
+        recommendations=_safe_objects(combined_payload.get("recommendations")),
+        provider=evaluation.provider,
+        model=evaluation.model,
+        input_tokens=evaluation.input_tokens,
+        output_tokens=evaluation.output_tokens,
+        total_tokens=evaluation.total_tokens,
+        estimated_cost=evaluation.estimated_cost,
+        cost_currency=evaluation.cost_currency,
+    )
+
+
+def _project_content_evaluation_dto(
+    evaluation: ProjectContentEvaluationRun | None,
+) -> ReportProjectContentEvaluationDto | None:
+    if evaluation is None:
+        return None
+    return ReportProjectContentEvaluationDto(
+        evaluation_run_id=str(evaluation.id),
+        status=evaluation.status,
+        score=evaluation.final_score,
+        summary=evaluation.summary,
+        strongest_topics=_safe_strings(evaluation.result_payload.get("strongest_topics")),
+        recurring_gaps=_safe_strings(evaluation.result_payload.get("recurring_gaps")),
+        prioritized_recommendations=_safe_objects(
+            evaluation.result_payload.get("prioritized_recommendations")
+        ),
+        page_count=len(evaluation.page_evaluation_run_ids),
+        provider=evaluation.provider,
+        model=evaluation.model,
+        input_tokens=evaluation.input_tokens,
+        output_tokens=evaluation.output_tokens,
+        total_tokens=evaluation.total_tokens,
+        estimated_cost=evaluation.estimated_cost,
+        cost_currency=evaluation.cost_currency,
+    )
+
+
+def _linked_pdf_evaluation_dtos(
+    session: Session,
+    project_id: UUID,
+    url_id: UUID,
+) -> list[ReportPdfEvaluationDto]:
+    documents = list(
+        session.scalars(
+            select(PdfDocument)
+            .join(PdfDocumentSource, PdfDocumentSource.pdf_document_id == PdfDocument.id)
+            .where(PdfDocument.project_id == project_id)
+            .where(PdfDocumentSource.source_page_id == url_id)
+            .order_by(PdfDocument.pdf_url)
+        ).all()
+    )
+    results: list[ReportPdfEvaluationDto] = []
+    for document in documents:
+        snapshot = session.scalar(
+            select(PdfContentSnapshot)
+            .where(PdfContentSnapshot.pdf_document_id == document.id)
+            .where(PdfContentSnapshot.extractor_version.like("%+normalize-v1"))
+            .where(PdfContentSnapshot.is_complete.is_(True))
+            .order_by(
+                PdfContentSnapshot.fetched_at.desc().nullslast(),
+                PdfContentSnapshot.created_at.desc(),
+            )
+            .limit(1)
+        )
+        evaluation = None
+        if snapshot is not None:
+            evaluation = session.scalar(
+                select(PdfLlmEvaluationRun)
+                .where(PdfLlmEvaluationRun.pdf_content_snapshot_id == snapshot.id)
+                .order_by(
+                    PdfLlmEvaluationRun.started_at.desc(),
+                    PdfLlmEvaluationRun.created_at.desc(),
+                )
+                .limit(1)
+            )
+        payload = evaluation.result_payload if evaluation is not None else {}
+        results.append(
+            ReportPdfEvaluationDto(
+                evaluation_run_id=str(evaluation.id) if evaluation else None,
+                pdf_document_id=str(document.id),
+                title=(snapshot.title or snapshot.file_name) if snapshot else None,
+                url=(snapshot.final_url if snapshot and snapshot.final_url else document.pdf_url),
+                status=evaluation.status if evaluation else "pending",
+                score=evaluation.final_score if evaluation else None,
+                summary=evaluation.executive_summary if evaluation else None,
+                strengths=_safe_strings(payload.get("strongest_topics")),
+                gaps=_safe_strings(evaluation.gaps) if evaluation else [],
+                recommendations=_safe_objects(evaluation.recommendations) if evaluation else [],
+                extraction_quality_issues=_safe_strings(
+                    payload.get("extraction_quality_issues")
+                ),
+                input_tokens=evaluation.input_tokens if evaluation else 0,
+                output_tokens=evaluation.output_tokens if evaluation else 0,
+                total_tokens=evaluation.total_tokens if evaluation else 0,
+                estimated_cost=evaluation.estimated_cost if evaluation else None,
+                cost_currency=evaluation.cost_currency if evaluation else None,
+            )
+        )
+    return results
+
+
+def _safe_string(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _safe_strings(value: object) -> list[str]:
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def _safe_objects(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _safe_int(value: object) -> int:
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
+def _safe_float(value: object) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def _criterion_details(session: Session, evaluation_run_id: UUID) -> list[ReportCriterionDetailDto]:

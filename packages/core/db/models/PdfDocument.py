@@ -1,18 +1,29 @@
 from __future__ import annotations
 
+import enum
 from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, Enum as SqlEnum, ForeignKey, Integer, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from packages.core.db.models.Base import BaseModel
 
 if TYPE_CHECKING:
+    from packages.core.db.models.PdfContentSnapshot import PdfContentSnapshot
+    from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
     from packages.core.db.models.Project import Project
-    from packages.core.db.models.URL import URL
+
+
+class PdfDocumentStatus(str, enum.Enum):
+    PENDING = "pending"
+    PROCESSING = "processing"
+    PARSED = "parsed"
+    OCR_PENDING = "ocr_pending"
+    OCR_PROCESSING = "ocr_processing"
+    FAILED = "failed"
 
 
 class PdfDocument(BaseModel):
@@ -32,84 +43,31 @@ class PdfDocument(BaseModel):
         nullable=False,
         index=True,
     )
-
-    source_page_id: Mapped[UUID | None] = mapped_column(
-        PGUUID(as_uuid=True),
-        ForeignKey("urls.id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-    )
-
-    source_page_url: Mapped[str] = mapped_column(
-        Text,
+    pdf_url: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[PdfDocumentStatus] = mapped_column(
+        SqlEnum(
+            PdfDocumentStatus,
+            name="pdf_document_status_enum",
+            native_enum=False,
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
+        ),
         nullable=False,
+        default=PdfDocumentStatus.PENDING,
     )
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    processing_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    pdf_url: Mapped[str] = mapped_column(
-        Text,
-        nullable=False,
+    project: Mapped[Project] = relationship("Project")
+    sources: Mapped[list[PdfDocumentSource]] = relationship(
+        "PdfDocumentSource",
+        back_populates="pdf_document",
+        cascade="all, delete-orphan",
     )
-
-    file_name: Mapped[str | None] = mapped_column(
-        String(512),
-        nullable=True,
-    )
-
-    anchor_text: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-    )
-
-    status_code: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-    )
-
-    content_type: Mapped[str | None] = mapped_column(
-        String(255),
-        nullable=True,
-    )
-
-    content_length: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-    )
-
-    content_hash: Mapped[str | None] = mapped_column(
-        String(64),
-        nullable=True,
-    )
-
-    title: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-    )
-
-    extracted_text: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-    )
-
-    first_500_words: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-    )
-
-    error: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-    )
-
-    fetched_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-    )
-
-    project: Mapped[Project] = relationship(
-        "Project",
-    )
-
-    source_page: Mapped[URL | None] = relationship(
-        "URL",
-        back_populates="pdf_documents",
+    content_snapshots: Mapped[list[PdfContentSnapshot]] = relationship(
+        "PdfContentSnapshot",
+        back_populates="pdf_document",
+        cascade="all, delete-orphan",
     )

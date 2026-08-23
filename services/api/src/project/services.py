@@ -9,7 +9,8 @@ from sqlalchemy import distinct, func, select
 from infra.db.session import get_session
 from packages.core.db.models.CrawlRun import CrawlRun
 from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
-from packages.core.db.models.PdfDocument import PdfDocument
+from packages.core.db.models.PdfContentSnapshot import PdfContentSnapshot
+from packages.core.db.models.PdfDocument import PdfDocument, PdfDocumentStatus
 from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.URL import URL
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
@@ -67,15 +68,14 @@ def get_project_analysis_summary(project_id: UUID) -> ProjectAnalysisSummaryDto 
             select(func.count(PdfDocument.id)).where(PdfDocument.project_id == project_id)
         ) or 0
         pdf_parsed = session.scalar(
-            select(func.count(PdfDocument.id))
+            select(func.count(distinct(PdfContentSnapshot.pdf_document_id)))
+            .join(PdfDocument, PdfDocument.id == PdfContentSnapshot.pdf_document_id)
             .where(PdfDocument.project_id == project_id)
-            .where(PdfDocument.content_hash.is_not(None))
-            .where(PdfDocument.error.is_(None))
         ) or 0
         pdf_failed = session.scalar(
             select(func.count(PdfDocument.id))
             .where(PdfDocument.project_id == project_id)
-            .where(PdfDocument.error.is_not(None))
+            .where(PdfDocument.status == PdfDocumentStatus.FAILED)
         ) or 0
         evaluated_pages = session.scalar(
             select(func.count(distinct(LLMPageEvaluationRun.url_id)))
@@ -105,9 +105,9 @@ def get_project_analysis_summary(project_id: UUID) -> ProjectAnalysisSummaryDto 
                 select(func.max(URL.last_crawled)).where(URL.project_id == project_id)
             ),
             last_pdf_fetched_at=session.scalar(
-                select(func.max(PdfDocument.fetched_at)).where(
-                    PdfDocument.project_id == project_id
-                )
+                select(func.max(PdfContentSnapshot.fetched_at))
+                .join(PdfDocument, PdfDocument.id == PdfContentSnapshot.pdf_document_id)
+                .where(PdfDocument.project_id == project_id)
             ),
             latest_run=_latest_run_to_dto(latest_run),
         )

@@ -100,6 +100,7 @@ def _summary_to_dict(summary: EvaluationSummary) -> dict[str, object]:
         "estimated_cost": str(summary.estimated_cost)
         if summary.estimated_cost is not None
         else None,
+        "provider_halted": summary.provider_halted,
     }
 
 

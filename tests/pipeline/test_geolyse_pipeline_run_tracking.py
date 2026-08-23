@@ -117,7 +117,9 @@ class TestGeolysePipelineRunTracking:
             "pdf_processing",
             "page_classification",
             "llm_evaluation",
-            "project_aggregation",
+            "pdf_llm_evaluation",
+            "page_content_aggregation",
+            "project_content_aggregation",
             "comparison_report",
         ]
 
@@ -199,3 +201,75 @@ class TestGeolysePipelineRunTracking:
         assert llm_stage.status == PipelineRunStageStatus.SKIPPED
         assert llm_stage.failure_reason == "GEMINI_API_KEY is not configured"
         assert llm_stage.metrics["provider"] == "gemini"
+
+    def test_llm_failures_finish_pipeline_with_report_not_ready(
+        self,
+        db_session,
+        mocker,
+    ) -> None:
+        project = _create_project(db_session)
+        pipeline_run = PipelineRunRepository.create_queued(
+            session=db_session,
+            pipeline_name="project-analysis",
+            project_id=project.id,
+        )
+        db_session.flush()
+        url_id = uuid4()
+        page_evaluation_id = uuid4()
+
+        mocker.patch(
+            "flows.geolyse_pipeline_flow.get_session",
+            side_effect=lambda: _session_context(db_session),
+        )
+        mocker.patch("flows.geolyse_pipeline_flow.get_run_logger", return_value=mocker.Mock())
+        mocker.patch("flows.geolyse_pipeline_flow._current_prefect_flow_run_id", return_value=None)
+        mocker.patch(
+            "flows.geolyse_pipeline_flow._resolve_analysis_scope",
+            return_value=[url_id],
+        )
+        mocker.patch(
+            "flows.geolyse_pipeline_flow.page_level_geo_evaluation_flow",
+            return_value=[{"status": "failed", "provider": "gemini", "model": "test"}],
+        )
+        mocker.patch(
+            "flows.geolyse_pipeline_flow.project_pdf_geo_evaluation_flow",
+            return_value=[],
+        )
+        mocker.patch(
+            "flows.geolyse_pipeline_flow.page_content_aggregation_flow",
+            return_value=[
+                {
+                    "evaluation_run_id": str(page_evaluation_id),
+                    "status": "waiting_for_inputs",
+                    "provider": "gemini",
+                    "model": "test",
+                }
+            ],
+        )
+        mocker.patch(
+            "flows.geolyse_pipeline_flow.project_content_aggregation_flow",
+            return_value={
+                "status": "waiting_for_inputs",
+                "report_ready": False,
+                "provider": "gemini",
+                "model": "test",
+            },
+        )
+
+        asyncio.run(
+            geolyse_pipeline_flow.fn(
+                pipeline_run_id=pipeline_run.id,
+                project_id=project.id,
+                llm_only=True,
+            )
+        )
+
+        assert pipeline_run.status == PipelineRunStatus.SUCCEEDED
+        assert pipeline_run.result_summary["report_ready"] is False
+        stages = PipelineRunRepository.find_stages(db_session, pipeline_run.id)
+        llm_stage = next(stage for stage in stages if stage.stage_name == "llm_evaluation")
+        page_stage = next(
+            stage for stage in stages if stage.stage_name == "page_content_aggregation"
+        )
+        assert llm_stage.error_count == 1
+        assert page_stage.error_count == 1

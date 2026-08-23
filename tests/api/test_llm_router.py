@@ -85,7 +85,7 @@ class TestLLMRouter:
                 LLMPagePreviewDto(
                     url="https://example.com/page-1",
                     h1="Headline",
-                    first_500_words="Preview one",
+                    content_preview="Preview one",
                 )
             ],
             excluded_urls=[
@@ -108,7 +108,7 @@ class TestLLMRouter:
             {
                 "url": "https://example.com/page-1",
                 "h1": "Headline",
-                "first_500_words": "Preview one",
+                "content_preview": "Preview one",
             }
         ]
         assert data["excluded_urls"] == [

@@ -208,7 +208,7 @@ def _build_flow_parameters(
         "run_ai": False if not request.run_ai else None,
         "force_ai": True if request.force_ai else None,
         "process_pdfs": False if not request.process_pdfs else None,
-        "max_pdf_documents": request.max_pdf_documents,
+        "pdf_batch_size": request.pdf_batch_size,
         "llm_only": True if request.llm_only else None,
         "url_ids": [str(url_id) for url_id in request.url_ids] if request.url_ids else None,
     }

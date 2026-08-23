@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -16,9 +18,14 @@ from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
 from packages.core.db.models.LLMStepResult import LLMStepResult
 from packages.core.db.models.LLMStepRun import LLMStepRun, LLMStepRunStatus
 from packages.core.db.models.URL import URL, URLStatus
+from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
+from packages.core.db.repositories.URLContentSnapshotRepository import URLContentSnapshotRepository
 from packages.core.llm_pipeline.config_service import ensure_default_llm_config
-from .client import LLMClient, LLMGeneration
+from .client import LLMClient, LLMGeneration, should_halt_provider
 from .parsers import ParsedStepOutput, parse_step_output
+
+
+logger = logging.getLogger(__name__)
 
 
 CONTENT_TYPE_NAME_TO_CODE = {
@@ -45,6 +52,7 @@ class EvaluationSummary:
     output_tokens: int
     total_tokens: int
     estimated_cost: Decimal | None
+    provider_halted: bool
 
 
 @dataclass(frozen=True)
@@ -74,14 +82,23 @@ def evaluate_project_pages(
     )
     summaries = []
     for page in pages:
-        summaries.append(
-            evaluate_page(
-                session=session,
-                page=page,
-                client=client,
-                pipeline_run_id=pipeline_run_id,
-            )
+        summary = evaluate_page(
+            session=session,
+            page=page,
+            client=client,
+            pipeline_run_id=pipeline_run_id,
         )
+        summaries.append(summary)
+        if summary.provider_halted:
+            logger.warning(
+                "html_llm_batch_halted",
+                extra={
+                    "project_id": str(project_id),
+                    "url_id": str(page.id),
+                    "remaining_page_count": len(pages) - len(summaries),
+                },
+            )
+            break
     return summaries
 
 
@@ -92,7 +109,11 @@ def evaluate_page(
     pipeline_run_id: UUID | None = None,
 ) -> EvaluationSummary:
     ensure_default_llm_config(session)
-    content = (page.first_500_words or "").strip()
+    snapshot = URLContentSnapshotRepository.find_latest_by_url_id(session=session, url_id=page.id)
+    source_content = (snapshot.text_content if snapshot and snapshot.text_content else "").strip()
+    # `content_preview` is only a UI/report convenience. The evaluator must use the
+    # complete immutable snapshot so fetched content is not silently truncated for LLMs.
+    content = source_content
     if not content:
         raise ValueError(f"URL has no extracted content: {page.id}")
 
@@ -103,7 +124,7 @@ def evaluate_page(
         url_id=page.id,
         content_type_id=None,
         page_url=page.url,
-        content_snapshot=content,
+        content_snapshot=source_content,
         status=LLMStepRunStatus.RUNNING,
         provider=client.provider,
         model=client.model,
@@ -141,6 +162,8 @@ def evaluate_page(
     if detect_result.parsed.parse_status != "parsed":
         failed_steps += 1
 
+    provider_halted = detect_result.provider_halted
+
     content_type = _resolve_content_type(session, detect_result.parsed.parsed_output)
     if content_type is None:
         content_type = _get_content_type_by_code(session, "program_description")
@@ -153,6 +176,8 @@ def evaluate_page(
     summaries: list[str] = []
 
     for criterion in criteria:
+        if provider_halted:
+            break
         criterion_steps = _steps_for_criterion(session, criterion.id)
         latest_scoring_output: ParsedStepOutput | None = None
         parent_step_run_id: UUID | None = None
@@ -187,6 +212,9 @@ def evaluate_page(
                 recommendations.extend(run_result.parsed.recommendations)
             if run_result.parsed.summary:
                 summaries.append(run_result.parsed.summary)
+            if run_result.provider_halted:
+                provider_halted = True
+                break
 
         if latest_scoring_output:
             scored_criteria += 1
@@ -217,6 +245,7 @@ def evaluate_page(
         output_tokens=usage.output_tokens,
         total_tokens=usage.total_tokens,
         estimated_cost=usage.estimated_cost,
+        provider_halted=provider_halted,
     )
 
 
@@ -225,6 +254,7 @@ class StepRunResult:
     step_run_id: UUID
     parsed: ParsedStepOutput
     raw_response: str
+    provider_halted: bool = False
 
 
 def _run_step(
@@ -240,6 +270,7 @@ def _run_step(
     pipeline_run_id: UUID | None = None,
 ) -> StepRunResult:
     started_at = datetime.now()
+    started_monotonic = time.monotonic()
     rendered_prompt = _render_prompt(step.prompt_template, input_payload)
     step_run = LLMStepRun(
         page_evaluation_run_id=evaluation.id,
@@ -265,7 +296,19 @@ def _run_step(
     session.add(step_run)
     session.flush()
 
+    logger.info(
+        "html_llm_step_started",
+        extra={
+            "evaluation_run_id": str(evaluation.id),
+            "url_id": str(page.id),
+            "step_code": step.code,
+            "provider": client.provider,
+            "model": client.model,
+        },
+    )
+
     raw_response = ""
+    provider_halted = False
     try:
         generation = _generate_with_usage(client=client, prompt=rendered_prompt)
         raw_response = generation.text
@@ -288,6 +331,18 @@ def _run_step(
         )
         step_run.status = LLMStepRunStatus.FAILED
         step_run.error_message = str(exc)
+        provider_halted = should_halt_provider(exc)
+        logger.warning(
+            "html_llm_step_failed",
+            extra={
+                "evaluation_run_id": str(evaluation.id),
+                "url_id": str(page.id),
+                "step_code": step.code,
+                "error_type": type(exc).__name__,
+                "error_message": str(exc)[:500],
+                "provider_halted": provider_halted,
+            },
+        )
 
     step_run.finished_at = datetime.now()
     session.add(
@@ -304,7 +359,24 @@ def _run_step(
         )
     )
     session.flush()
-    return StepRunResult(step_run_id=step_run.id, parsed=parsed, raw_response=raw_response)
+    logger.info(
+        "html_llm_step_finished",
+        extra={
+            "evaluation_run_id": str(evaluation.id),
+            "url_id": str(page.id),
+            "step_code": step.code,
+            "status": str(step_run.status),
+            "duration_seconds": round(time.monotonic() - started_monotonic, 3),
+            "input_tokens": step_run.input_tokens,
+            "output_tokens": step_run.output_tokens,
+        },
+    )
+    return StepRunResult(
+        step_run_id=step_run.id,
+        parsed=parsed,
+        raw_response=raw_response,
+        provider_halted=provider_halted,
+    )
 
 
 def _generate_with_usage(client: LLMClient, prompt: str) -> LLMGeneration:
@@ -336,15 +408,23 @@ def _find_pages_to_evaluate(
     force: bool,
     url_ids: list[UUID] | None,
 ) -> list[URL]:
+    if url_ids == []:
+        return []
     stmt = (
         select(URL)
         .where(URL.project_id == project_id)
         .where(URL.status == URLStatus.DONE)
-        .where(URL.first_500_words.is_not(None))
+        .where(
+            select(URLContentSnapshot.id)
+            .where(URLContentSnapshot.url_id == URL.id)
+            .where(URLContentSnapshot.text_content.is_not(None))
+            .limit(1)
+            .exists()
+        )
         .order_by(URL.last_crawled.desc().nullslast(), URL.updated_at.desc())
         .limit(max(1, min(limit, 100)))
     )
-    if url_ids:
+    if url_ids is not None:
         stmt = stmt.where(URL.id.in_(url_ids))
     if not force:
         latest_status = (
@@ -369,13 +449,23 @@ def _find_pages_to_evaluate(
             .limit(1)
             .scalar_subquery()
         )
+        current_content_preview = (
+            select(URLContentSnapshot.text_content)
+            .where(URLContentSnapshot.url_id == URL.id)
+            .order_by(
+                URLContentSnapshot.fetched_at.desc().nullslast(),
+                URLContentSnapshot.created_at.desc(),
+            )
+            .limit(1)
+            .scalar_subquery()
+        )
         stmt = stmt.where(
             or_(
                 latest_status.is_(None),
                 latest_status == "failed",
                 and_(
                     latest_status.in_(["completed", "partial"]),
-                    latest_content_snapshot != URL.first_500_words,
+                    latest_content_snapshot != current_content_preview,
                 ),
             )
         )

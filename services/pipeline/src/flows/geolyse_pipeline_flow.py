@@ -7,19 +7,22 @@ from typing import Any, Awaitable, cast
 from uuid import UUID
 
 from prefect import flow, get_run_logger
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from flows.domain_sample_classification_flow import domain_sample_classification_flow
+from flows.llm_scoring.content_aggregation import resolve_analysis_scope
+from flows.llm_scoring.content_aggregation_flow import (
+    page_content_aggregation_flow,
+    project_content_aggregation_flow,
+)
 from flows.llm_scoring.llm_scoring import page_level_geo_evaluation_flow
+from flows.llm_scoring.pdf_llm import project_pdf_geo_evaluation_flow
 from flows.sitemap_flow import pdf_processing_flow, sitemap_flow
 from flows.worker_flow import worker_flow
 from infra.db.session import get_session
 from packages.core.db.models.PipelineRun import PipelineRun
-from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
-from packages.core.db.models.PdfDocument import PdfDocument
 from packages.core.db.models.Project import Project
-from packages.core.db.models.URL import URL, URLStatus
 from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepository
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from packages.core.pipeline_runs import (
@@ -50,6 +53,7 @@ async def geolyse_pipeline_flow(
     force_ai: bool = False,
     process_pdfs: bool = True,
     max_pdf_documents: int | None = None,
+    pdf_batch_size: int = 5,
     llm_only: bool = False,
     url_ids: list[UUID | str] | None = None,
 ) -> None:
@@ -109,6 +113,7 @@ async def geolyse_pipeline_flow(
                         project_id=resolved_project_id,
                         seed_url=resolved_seed_url,
                         max_pdf_documents=max_pdf_documents,
+                        pdf_batch_size=pdf_batch_size,
                     ),
                 )
             else:
@@ -136,37 +141,94 @@ async def geolyse_pipeline_flow(
                     reason="Skipped for LLM-only run",
                 )
 
+        scoped_url_ids = _resolve_analysis_scope(
+            project_id=resolved_project_id,
+            limit=ai_limit,
+            url_ids=[UUID(value) if isinstance(value, str) else value for value in url_ids]
+            if url_ids is not None
+            else None,
+        )
+
         if run_ai:
-            await pipeline_run_tracker.run_stage(
+            html_result = await pipeline_run_tracker.run_stage(
                 PipelineStageName.LLM_EVALUATION,
                 lambda: page_level_geo_evaluation_flow(
                     project_id=resolved_project_id,
                     limit=ai_limit,
                     force=force_ai,
-                    url_ids=[UUID(value) if isinstance(value, str) else value for value in url_ids]
-                    if url_ids
-                    else None,
+                    url_ids=scoped_url_ids,
                     pipeline_run_id=pipeline_run_tracker.pipeline_run_id,
                 ),
             )
+            if isinstance(html_result, dict) and html_result.get("skipped") is True:
+                reason = str(html_result.get("skip_reason") or "HTML LLM evaluation skipped")
+                for skipped_stage in (
+                    PipelineStageName.PDF_LLM_EVALUATION,
+                    PipelineStageName.PAGE_CONTENT_AGGREGATION,
+                    PipelineStageName.PROJECT_CONTENT_AGGREGATION,
+                    PipelineStageName.COMPARISON_REPORT,
+                ):
+                    pipeline_run_tracker.mark_stage_skipped(skipped_stage, reason=reason)
+            elif not scoped_url_ids:
+                for skipped_stage in (
+                    PipelineStageName.PDF_LLM_EVALUATION,
+                    PipelineStageName.PAGE_CONTENT_AGGREGATION,
+                    PipelineStageName.PROJECT_CONTENT_AGGREGATION,
+                    PipelineStageName.COMPARISON_REPORT,
+                ):
+                    pipeline_run_tracker.mark_stage_skipped(
+                        skipped_stage,
+                        reason="No eligible URLs in the analysis scope",
+                    )
+            else:
+                await pipeline_run_tracker.run_stage(
+                    PipelineStageName.PDF_LLM_EVALUATION,
+                    lambda: project_pdf_geo_evaluation_flow(
+                        project_id=resolved_project_id,
+                        url_ids=scoped_url_ids,
+                        force=force_ai,
+                        pipeline_run_id=pipeline_run_tracker.pipeline_run_id,
+                    ),
+                )
+                page_aggregation = await pipeline_run_tracker.run_stage(
+                    PipelineStageName.PAGE_CONTENT_AGGREGATION,
+                    lambda: page_content_aggregation_flow(
+                        project_id=resolved_project_id,
+                        url_ids=scoped_url_ids,
+                        force=force_ai,
+                        pipeline_run_id=pipeline_run_tracker.pipeline_run_id,
+                    ),
+                )
+                page_evaluation_ids = _evaluation_ids(page_aggregation)
+                project_aggregation = await pipeline_run_tracker.run_stage(
+                    PipelineStageName.PROJECT_CONTENT_AGGREGATION,
+                    lambda: project_content_aggregation_flow(
+                        project_id=resolved_project_id,
+                        page_evaluation_run_ids=page_evaluation_ids,
+                        force=force_ai,
+                        pipeline_run_id=pipeline_run_tracker.pipeline_run_id,
+                    ),
+                )
+                await pipeline_run_tracker.run_stage(
+                    PipelineStageName.COMPARISON_REPORT,
+                    lambda: _build_comparison_report(
+                        project_id=resolved_project_id,
+                        pipeline_run_id=pipeline_run_tracker.pipeline_run_id,
+                        aggregation=_coerce_metrics(project_aggregation),
+                    ),
+                )
         else:
-            pipeline_run_tracker.mark_stage_skipped(
+            for skipped_stage in (
                 PipelineStageName.LLM_EVALUATION,
-                reason="LLM evaluation disabled by run configuration",
-            )
-
-        aggregation = await pipeline_run_tracker.run_stage(
-            PipelineStageName.PROJECT_AGGREGATION,
-            lambda: _aggregate_project(resolved_project_id),
-        )
-        await pipeline_run_tracker.run_stage(
-            PipelineStageName.COMPARISON_REPORT,
-            lambda: _build_comparison_report(
-                project_id=resolved_project_id,
-                pipeline_run_id=pipeline_run_tracker.pipeline_run_id,
-                aggregation=_coerce_metrics(aggregation),
-            ),
-        )
+                PipelineStageName.PDF_LLM_EVALUATION,
+                PipelineStageName.PAGE_CONTENT_AGGREGATION,
+                PipelineStageName.PROJECT_CONTENT_AGGREGATION,
+                PipelineStageName.COMPARISON_REPORT,
+            ):
+                pipeline_run_tracker.mark_stage_skipped(
+                    skipped_stage,
+                    reason="LLM evaluation disabled by run configuration",
+                )
 
         pipeline_run_tracker.mark_succeeded()
         logger.info(
@@ -257,7 +319,7 @@ class PipelineRunTracker:
             result = operation()
             if inspect.isawaitable(result):
                 result = await result
-            metrics = _coerce_metrics(result)
+            metrics = _coerce_metrics(result, stage_name=stage_name)
             if metrics.get("skipped") is True:
                 reason = str(metrics.get("skip_reason") or f"{stage_name.value} was skipped")
                 with get_session() as session:
@@ -446,7 +508,10 @@ def _find_stage(session: Session, stage_id: UUID):
     return stage
 
 
-def _coerce_metrics(result: Any) -> dict[str, Any]:
+def _coerce_metrics(
+    result: Any,
+    stage_name: PipelineStageName | None = None,
+) -> dict[str, Any]:
     if result is None:
         return {}
     if isinstance(result, dict):
@@ -455,28 +520,45 @@ def _coerce_metrics(result: Any) -> dict[str, Any]:
         completed = sum(1 for item in result if item.get("status") == "completed")
         partial = sum(1 for item in result if item.get("status") == "partial")
         failed = sum(1 for item in result if item.get("status") == "failed")
+        waiting = sum(1 for item in result if item.get("status") == "waiting_for_inputs")
+        reused = sum(1 for item in result if item.get("reused") is True)
         first = result[0] if result else {}
         costs = [
             Decimal(str(item["estimated_cost"])) for item in result if item.get("estimated_cost")
         ]
-        return cast(
-            dict[str, Any],
-            _json_safe(
-                {
-                    "page_count": len(result),
-                    "completed_page_count": completed,
-                    "partial_page_count": partial,
-                    "failed_page_count": failed,
-                    "provider": first.get("provider"),
-                    "model": first.get("model"),
-                    "input_tokens": sum(int(item.get("input_tokens") or 0) for item in result),
-                    "output_tokens": sum(int(item.get("output_tokens") or 0) for item in result),
-                    "total_tokens": sum(int(item.get("total_tokens") or 0) for item in result),
-                    "estimated_cost": str(sum(costs, Decimal("0"))) if costs else None,
-                    "cost_currency": "USD" if costs else None,
-                }
-            ),
-        )
+        metrics = {
+            "input_count": len(result),
+            "completed_count": completed,
+            "partial_count": partial,
+            "failed_count": failed,
+            "waiting_count": waiting,
+            "reused_count": reused,
+            "retry_count": sum(int(item.get("retry_count") or 0) for item in result),
+            "provider": first.get("provider"),
+            "model": first.get("model"),
+            "input_tokens": sum(int(item.get("input_tokens") or 0) for item in result),
+            "output_tokens": sum(int(item.get("output_tokens") or 0) for item in result),
+            "total_tokens": sum(int(item.get("total_tokens") or 0) for item in result),
+            "estimated_cost": str(sum(costs, Decimal("0"))) if costs else None,
+            "cost_currency": "USD" if costs else None,
+        }
+        if stage_name == PipelineStageName.PDF_LLM_EVALUATION:
+            metrics.update(
+                selected_pdf_count=len(result),
+                completed_pdf_count=completed,
+                partial_pdf_count=partial,
+                failed_pdf_count=failed,
+                waiting_pdf_count=waiting,
+            )
+        else:
+            metrics.update(
+                page_count=len(result),
+                completed_page_count=completed,
+                partial_page_count=partial,
+                failed_page_count=failed,
+                waiting_page_count=waiting,
+            )
+        return cast(dict[str, Any], _json_safe(metrics))
     values = getattr(result, "__dict__", None)
     if isinstance(values, dict):
         return cast(
@@ -521,6 +603,16 @@ def _stage_error_count(stage_name: PipelineStageName, metrics: dict[str, Any]) -
         return int(metrics.get("failed_page_count") or 0) + int(
             metrics.get("partial_page_count") or 0
         )
+    if stage_name == PipelineStageName.PDF_LLM_EVALUATION:
+        return int(metrics.get("failed_pdf_count") or 0) + int(
+            metrics.get("partial_pdf_count") or 0
+        ) + int(metrics.get("waiting_pdf_count") or 0)
+    if stage_name == PipelineStageName.PAGE_CONTENT_AGGREGATION:
+        return int(metrics.get("failed_page_count") or 0) + int(
+            metrics.get("waiting_page_count") or 0
+        )
+    if stage_name == PipelineStageName.PROJECT_CONTENT_AGGREGATION:
+        return int(metrics.get("status") in {"failed", "waiting_for_inputs"})
     return 0
 
 
@@ -531,14 +623,9 @@ def _validate_stage_outcome(stage_name: PipelineStageName, metrics: dict[str, An
         and int(metrics.get("processed_url_count") or 0) == 0
     ):
         raise RuntimeError("HTML crawl failed for every selected URL")
-    if (
-        stage_name == PipelineStageName.LLM_EVALUATION
-        and int(metrics.get("page_count") or 0) > 0
-        and int(metrics.get("completed_page_count") or 0)
-        + int(metrics.get("partial_page_count") or 0)
-        == 0
-    ):
-        raise RuntimeError("LLM evaluation failed for every selected page")
+    # LLM/provider failures are persisted as failed/waiting inputs. The following
+    # aggregation stages must still run so the report can finish with report_ready=false
+    # instead of leaving the whole pipeline failed or indefinitely open.
 
 
 def _apply_run_metrics(
@@ -568,49 +655,50 @@ def _apply_run_metrics(
             else None,
             cost_currency=metrics.get("cost_currency"),
         )
+    elif stage_name in {
+        PipelineStageName.PDF_LLM_EVALUATION,
+        PipelineStageName.PAGE_CONTENT_AGGREGATION,
+        PipelineStageName.PROJECT_CONTENT_AGGREGATION,
+    }:
+        values.update(
+            provider=metrics.get("provider"),
+            model=metrics.get("model"),
+            input_tokens=pipeline_run.input_tokens + int(metrics.get("input_tokens") or 0),
+            output_tokens=pipeline_run.output_tokens + int(metrics.get("output_tokens") or 0),
+            total_tokens=pipeline_run.total_tokens + int(metrics.get("total_tokens") or 0),
+            estimated_cost=(pipeline_run.estimated_cost or Decimal("0"))
+            + Decimal(str(metrics.get("estimated_cost") or "0")),
+            cost_currency=metrics.get("cost_currency") or pipeline_run.cost_currency,
+        )
     elif stage_name == PipelineStageName.COMPARISON_REPORT:
         values["result_summary"] = metrics
     PipelineRunRepository.update_metrics(session=session, pipeline_run=pipeline_run, **values)
 
 
-def _aggregate_project(project_id: UUID) -> dict[str, Any]:
+def _resolve_analysis_scope(
+    *,
+    project_id: UUID,
+    limit: int,
+    url_ids: list[UUID] | None,
+) -> list[UUID]:
     with get_session() as session:
-        total_urls = (
-            session.scalar(select(func.count(URL.id)).where(URL.project_id == project_id)) or 0
+        return resolve_analysis_scope(
+            session,
+            project_id=project_id,
+            limit=limit,
+            url_ids=url_ids,
         )
-        crawled_urls = (
-            session.scalar(
-                select(func.count(URL.id)).where(
-                    URL.project_id == project_id,
-                    URL.status == URLStatus.DONE,
-                )
-            )
-            or 0
-        )
-        parsed_pdfs = (
-            session.scalar(
-                select(func.count(PdfDocument.id)).where(
-                    PdfDocument.project_id == project_id,
-                    PdfDocument.extracted_text.is_not(None),
-                )
-            )
-            or 0
-        )
-        evaluated_pages = (
-            session.scalar(
-                select(func.count(func.distinct(LLMPageEvaluationRun.url_id))).where(
-                    LLMPageEvaluationRun.project_id == project_id,
-                    LLMPageEvaluationRun.status.in_(["completed", "partial"]),
-                )
-            )
-            or 0
-        )
-    return {
-        "total_urls": total_urls,
-        "crawled_urls": crawled_urls,
-        "parsed_pdfs": parsed_pdfs,
-        "evaluated_pages": evaluated_pages,
-    }
+
+
+def _evaluation_ids(result: Any) -> list[UUID]:
+    if not isinstance(result, list):
+        return []
+    evaluation_ids: list[UUID] = []
+    for item in result:
+        value = item.get("evaluation_run_id") if isinstance(item, dict) else None
+        if isinstance(value, str):
+            evaluation_ids.append(UUID(value))
+    return evaluation_ids
 
 
 def _build_comparison_report(
@@ -640,5 +728,6 @@ def _build_comparison_report(
     return {
         "aggregation": aggregation,
         "comparison_to_previous_run": deltas,
-        "report_ready": True,
+        "report_ready": aggregation.get("status") == "completed"
+        or aggregation.get("report_ready") is True,
     }

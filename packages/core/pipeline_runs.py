@@ -26,7 +26,9 @@ class PipelineStageName(str, enum.Enum):
     PDF_PROCESSING = "pdf_processing"
     PAGE_CLASSIFICATION = "page_classification"
     LLM_EVALUATION = "llm_evaluation"
-    PROJECT_AGGREGATION = "project_aggregation"
+    PDF_LLM_EVALUATION = "pdf_llm_evaluation"
+    PAGE_CONTENT_AGGREGATION = "page_content_aggregation"
+    PROJECT_CONTENT_AGGREGATION = "project_content_aggregation"
     COMPARISON_REPORT = "comparison_report"
 
 

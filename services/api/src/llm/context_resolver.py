@@ -8,9 +8,14 @@ from sqlalchemy.orm import Session
 
 from packages.core.db.models.LLMCriterion import LLMCriterion
 from packages.core.db.models.URL import URL, URLStatus
+from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
 from packages.core.db.repositories.LLMCustomerInputRepository import LLMCustomerInputRepository
 from packages.core.db.repositories.LLMDerivedVariableRepository import LLMDerivedVariableRepository
 from packages.core.db.repositories.URLRepository import URLRepository
+from packages.core.db.repositories.URLContentSnapshotRepository import (
+    URLContentSnapshotRepository,
+    content_preview,
+)
 
 
 @dataclass
@@ -67,12 +72,16 @@ class LLMContextResolver:
             session=session,
             project_id=project_id,
         )
+        snapshots = URLContentSnapshotRepository.find_latest_by_url_ids(
+            session=session,
+            url_ids=[url_obj.id for url_obj in urls],
+        )
 
         page_previews: list[dict[str, Any]] = []
         excluded_urls: list[dict[str, str]] = []
 
         for url_obj in urls:
-            inclusion = _to_page_preview(url_obj)
+            inclusion = _to_page_preview(url_obj, snapshots.get(url_obj.id))
 
             if inclusion is not None:
                 page_previews.append(inclusion)
@@ -94,20 +103,23 @@ class LLMContextResolver:
         )
 
 
-def _to_page_preview(url_obj: URL) -> dict[str, Any] | None:
+def _to_page_preview(
+    url_obj: URL,
+    snapshot: URLContentSnapshot | None,
+) -> dict[str, Any] | None:
     if url_obj.status != URLStatus.DONE:
         return None
 
-    h1 = url_obj.h1.strip() if url_obj.h1 else None
-    first_500_words = url_obj.first_500_words.strip() if url_obj.first_500_words else None
+    h1 = snapshot.h1.strip() if snapshot and snapshot.h1 else None
+    preview = content_preview(snapshot.text_content if snapshot else None)
 
-    if not h1 and not first_500_words:
+    if not h1 and not preview:
         return None
 
     return {
         "url": url_obj.url,
         "h1": h1,
-        "first_500_words": first_500_words,
+        "content_preview": preview,
     }
 
 

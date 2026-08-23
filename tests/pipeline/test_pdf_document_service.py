@@ -1,14 +1,52 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from urllib.error import URLError
 
 from flows.sitemap.pdf_document_service import (
+    ExtractedPdfPage,
     FailedPdfFetch,
+    ParsedPdfDocument,
     PdfDocumentService,
     derive_pdf_file_name,
     encode_url_for_request,
-    first_words,
 )
+
+
+def test_parses_pdf_bytes_to_full_markdown_with_pdf_inspector(mocker) -> None:
+    response = mocker.MagicMock()
+    response.status = 200
+    response.headers = {"Content-Type": "application/pdf", "Content-Length": "4"}
+    response.read.return_value = b"%PDF"
+    response.geturl.return_value = "https://www.thws.de/documents/form.pdf"
+    response.__enter__.return_value = response
+    mocker.patch("flows.sitemap.pdf_document_service.urlopen", return_value=response)
+    mocker.patch(
+        "flows.sitemap.pdf_document_service._extract_with_pdf_inspector",
+        return_value=SimpleNamespace(
+            title="Form",
+            markdown="# Form\n\nAll document content",
+            pdf_type="text_based",
+            page_count=2,
+            confidence=0.98,
+            pages_needing_ocr=[],
+            pages_with_tables=[1],
+            pages_with_columns=[],
+            is_complex_layout=True,
+            has_encoding_issues=False,
+        ),
+    )
+    mocker.patch(
+        "flows.sitemap.pdf_document_service._extract_pages_with_pdf_inspector",
+        return_value=[ExtractedPdfPage(page_number=1, markdown_content="# Form", needs_ocr=False)],
+    )
+
+    result = PdfDocumentService().fetch_and_parse("https://www.thws.de/documents/form.pdf")
+
+    assert isinstance(result, ParsedPdfDocument)
+    assert result.markdown_content == "# Form\n\nAll document content"
+    assert result.text_content == "# Form All document content"
+    assert result.pages_with_tables == [1]
 
 
 def test_extracts_file_name_from_url_with_umlaut() -> None:
@@ -27,16 +65,6 @@ def test_extracts_file_name_from_content_disposition() -> None:
     )
 
     assert file_name == "Modulhandbuch Informatik.pdf"
-
-
-def test_extracts_first_500_words_from_pdf_text() -> None:
-    text = " ".join(f"word{i}" for i in range(510))
-
-    result = first_words(text, limit=500)
-
-    assert len(result.split()) == 500
-    assert result.split()[0] == "word0"
-    assert result.split()[-1] == "word499"
 
 
 def test_failed_pdf_fetch_returns_failure_without_raising(mocker) -> None:

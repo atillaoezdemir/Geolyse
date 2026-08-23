@@ -5,50 +5,25 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 import packages.core.db.models  # noqa: F401
-from flows.sitemap.pdf_document_service import ParsedPdfDocument
+from flows import sitemap_flow
+from flows.sitemap.pdf_document_service import ExtractedPdfPage, ParsedPdfDocument
+from flows.sitemap.pdf_ocr_service import OcrProcessedPage, OcrProcessedPdf
 from flows.sitemap.url_discovery_service import DiscoveredPdfLink
 from packages.core.crawl_config import ProjectCrawlConfig
 from packages.core.db.models.Base import Base
+from packages.core.db.models.PdfContentSnapshot import PdfContentSnapshot
+from packages.core.db.models.PdfDocument import PdfDocument, PdfDocumentStatus
+from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
 from packages.core.db.models.Project import Project, ProjectStatus
 from packages.core.db.models.URL import URL, URLStatus
-from packages.core.db.repositories.PdfDocumentRepository import PdfDocumentRepository
-from flows import sitemap_flow
+from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
 
 
-def test_disables_pdf_processing(mocker) -> None:
-    session, project_id, source_page = _create_session_with_project_and_page()
-    fetch_and_parse = mocker.patch.object(
-        sitemap_flow.PdfDocumentService,
-        "fetch_and_parse",
-    )
-
-    summary = sitemap_flow._process_discovered_pdf_links(
-        session=session,
-        logger=logging.getLogger(__name__),
-        project_id=project_id,
-        source_pages_by_url={source_page.url: source_page},
-        pdf_links=[
-            DiscoveredPdfLink(
-                source_page_url=source_page.url,
-                pdf_url="https://www.thws.de/docs/one.pdf",
-            )
-        ],
-        process_pdfs=False,
-        max_pdf_documents=10,
-        max_pdfs_per_page=3,
-    )
-
-    assert summary.discovered_pdf_count == 1
-    assert summary.processed_pdf_count == 0
-    assert summary.skipped_pdf_count == 1
-    fetch_and_parse.assert_not_called()
-
-
-def test_limits_total_processed_pdfs(mocker) -> None:
+def test_queues_all_discovered_pdfs_and_drains_batches_in_one_run(mocker) -> None:
     session, project_id, source_page = _create_session_with_project_and_page()
     fetch_and_parse = mocker.patch.object(
         sitemap_flow.PdfDocumentService,
@@ -56,288 +31,214 @@ def test_limits_total_processed_pdfs(mocker) -> None:
         return_value=_parsed_pdf_document("https://www.thws.de/docs/one.pdf"),
     )
 
-    summary = sitemap_flow._process_discovered_pdf_links(
-        session=session,
-        logger=logging.getLogger(__name__),
-        project_id=project_id,
-        source_pages_by_url={source_page.url: source_page},
-        pdf_links=[
-            DiscoveredPdfLink(
-                source_page_url=source_page.url,
-                pdf_url="https://www.thws.de/docs/one.pdf",
-            ),
-            DiscoveredPdfLink(
-                source_page_url=source_page.url,
-                pdf_url="https://www.thws.de/docs/two.pdf",
-            ),
+    summary = _process(
+        session,
+        project_id,
+        {source_page.url: source_page},
+        [
+            DiscoveredPdfLink(source_page_url=source_page.url, pdf_url="https://www.thws.de/docs/one.pdf"),
+            DiscoveredPdfLink(source_page_url=source_page.url, pdf_url="https://www.thws.de/docs/two.pdf"),
         ],
-        process_pdfs=True,
-        max_pdf_documents=1,
-        max_pdfs_per_page=3,
+        pdf_batch_size=1,
     )
 
-    assert summary.processed_pdf_count == 1
-    assert summary.upserted_pdf_count == 1
-    assert summary.skipped_due_to_limit_count == 1
-    assert fetch_and_parse.call_count == 1
+    assert len(session.scalars(select(PdfDocument)).all()) == 2
+    assert summary.batch_count == 2
+    assert summary.processed_pdf_count == 2
+    assert summary.remaining_pdf_count == 0
+    assert fetch_and_parse.call_count == 2
 
 
-def test_total_pdf_limit_processes_high_priority_pdf_first(mocker) -> None:
-    session, project_id, source_page = _create_session_with_project_and_page(
-        source_page_url="https://fiw.thws.de/studienangebot/",
-    )
+def test_processes_new_pdf_in_same_run_when_autoflush_is_disabled(mocker) -> None:
+    session, project_id, source_page = _create_session_with_project_and_page()
+    session.autoflush = False
     fetch_and_parse = mocker.patch.object(
         sitemap_flow.PdfDocumentService,
         "fetch_and_parse",
-        side_effect=lambda pdf_url: _parsed_pdf_document(pdf_url),
+        return_value=_parsed_pdf_document("https://www.thws.de/docs/one.pdf"),
     )
 
-    summary = sitemap_flow._process_discovered_pdf_links(
-        session=session,
-        logger=logging.getLogger(__name__),
-        project_id=project_id,
-        source_pages_by_url={source_page.url: source_page},
-        pdf_links=[
-            DiscoveredPdfLink(
-                source_page_url="https://www.thws.de/generic/",
-                pdf_url="https://www.thws.de/docs/low.pdf",
-                source_priority=60,
-            ),
-            DiscoveredPdfLink(
-                source_page_url=source_page.url,
-                pdf_url="https://www.thws.de/docs/high.pdf",
-                source_priority=20,
-            ),
-        ],
-        process_pdfs=True,
-        max_pdf_documents=1,
-        max_pdfs_per_page=10,
+    summary = _process(
+        session,
+        project_id,
+        {source_page.url: source_page},
+        [DiscoveredPdfLink(source_page_url=source_page.url, pdf_url="https://www.thws.de/docs/one.pdf")],
+        pdf_batch_size=5,
     )
 
     assert summary.processed_pdf_count == 1
-    assert fetch_and_parse.call_args_list[0].args == ("https://www.thws.de/docs/high.pdf",)
+    assert fetch_and_parse.call_count == 1
+    assert session.scalar(select(PdfContentSnapshot)) is not None
 
 
-def test_duplicate_pdf_retains_highest_source_priority() -> None:
-    prioritized_links = sitemap_flow._prioritize_pdf_links(
+def test_same_pdf_from_two_pages_keeps_both_source_relationships(mocker) -> None:
+    session, project_id, first_page = _create_session_with_project_and_page()
+    second_page = URL(
+        id=uuid4(),
+        project_id=project_id,
+        url="https://www.thws.de/bewerbung/",
+        status=URLStatus.DONE,
+    )
+    session.add(second_page)
+    mocker.patch.object(
+        sitemap_flow.PdfDocumentService,
+        "fetch_and_parse",
+        return_value=_parsed_pdf_document("https://www.thws.de/docs/shared.pdf"),
+    )
+
+    _process(
+        session,
+        project_id,
+        {first_page.url: first_page, second_page.url: second_page},
         [
             DiscoveredPdfLink(
-                source_page_url="https://www.thws.de/generic/",
-                pdf_url="https://www.thws.de/docs/shared.pdf#page=2",
-                source_priority=60,
-            ),
-            DiscoveredPdfLink(
-                source_page_url="https://fiw.thws.de/studienangebot/",
+                source_page_url=first_page.url,
                 pdf_url="https://www.thws.de/docs/shared.pdf",
-                source_priority=20,
+                anchor_text="Handbook",
+            ),
+            DiscoveredPdfLink(
+                source_page_url=second_page.url,
+                pdf_url="https://www.thws.de/docs/shared.pdf",
+                anchor_text="Download",
             ),
         ],
-        crawl_config=ProjectCrawlConfig(
-            allowed_hosts=("www.thws.de", "fiw.thws.de"),
-            respect_robots_txt=False,
-        ),
+        pdf_batch_size=5,
     )
 
-    assert len(prioritized_links) == 1
-    assert prioritized_links[0].pdf_url == "https://www.thws.de/docs/shared.pdf"
-    assert prioritized_links[0].source_page_url == "https://fiw.thws.de/studienangebot/"
-    assert prioritized_links[0].source_priority == 20
+    assert len(session.scalars(select(PdfDocument)).all()) == 1
+    sources = list(session.scalars(select(PdfDocumentSource)).all())
+    assert {source.source_page_id for source in sources} == {first_page.id, second_page.id}
 
 
-def test_limits_pdfs_per_page(mocker) -> None:
+def test_same_hash_does_not_create_another_snapshot_but_changed_hash_does(mocker) -> None:
     session, project_id, source_page = _create_session_with_project_and_page()
     fetch_and_parse = mocker.patch.object(
         sitemap_flow.PdfDocumentService,
         "fetch_and_parse",
-        return_value=_parsed_pdf_document("https://www.thws.de/docs/one.pdf"),
-    )
-
-    summary = sitemap_flow._process_discovered_pdf_links(
-        session=session,
-        logger=logging.getLogger(__name__),
-        project_id=project_id,
-        source_pages_by_url={source_page.url: source_page},
-        pdf_links=[
-            DiscoveredPdfLink(
-                source_page_url=source_page.url,
-                pdf_url="https://www.thws.de/docs/one.pdf",
-            ),
-            DiscoveredPdfLink(
-                source_page_url=source_page.url,
-                pdf_url="https://www.thws.de/docs/two.pdf",
-            ),
+        side_effect=[
+            _parsed_pdf_document("https://www.thws.de/docs/one.pdf", content_hash="hash-one"),
+            _parsed_pdf_document("https://www.thws.de/docs/one.pdf", content_hash="hash-one"),
+            _parsed_pdf_document("https://www.thws.de/docs/one.pdf", content_hash="hash-two"),
         ],
-        process_pdfs=True,
-        max_pdf_documents=10,
-        max_pdfs_per_page=1,
     )
+    links = [DiscoveredPdfLink(source_page_url=source_page.url, pdf_url="https://www.thws.de/docs/one.pdf")]
 
-    assert summary.processed_pdf_count == 1
-    assert summary.skipped_due_to_limit_count == 1
-    assert fetch_and_parse.call_count == 1
+    _process(session, project_id, {source_page.url: source_page}, links, pdf_batch_size=5)
+    document = session.scalar(select(PdfDocument))
+    assert document is not None
+    document.status = PdfDocumentStatus.PENDING
+    unchanged = _process(session, project_id, {source_page.url: source_page}, links, pdf_batch_size=5)
+    document.status = PdfDocumentStatus.PENDING
+    _process(session, project_id, {source_page.url: source_page}, links, pdf_batch_size=5)
 
-
-def test_skips_already_parsed_pdf(mocker) -> None:
-    session, project_id, source_page = _create_session_with_project_and_page()
-    pdf_document = PdfDocumentRepository.upsert_discovered(
-        session=session,
-        project_id=project_id,
-        source_page_id=source_page.id,
-        source_page_url=source_page.url,
-        pdf_url="https://www.thws.de/docs/one.pdf",
-        anchor_text=None,
-    )
-    pdf_document.content_hash = "abc123"
-    pdf_document.extracted_text = "already parsed text"
-    pdf_document.error = None
-    session.commit()
-    fetch_and_parse = mocker.patch.object(
-        sitemap_flow.PdfDocumentService,
-        "fetch_and_parse",
-    )
-
-    summary = sitemap_flow._process_discovered_pdf_links(
-        session=session,
-        logger=logging.getLogger(__name__),
-        project_id=project_id,
-        source_pages_by_url={source_page.url: source_page},
-        pdf_links=[
-            DiscoveredPdfLink(
-                source_page_url=source_page.url,
-                pdf_url="https://www.thws.de/docs/one.pdf",
-            )
-        ],
-        process_pdfs=True,
-        max_pdf_documents=10,
-        max_pdfs_per_page=3,
-    )
-
-    assert summary.skipped_already_parsed_count == 1
-    fetch_and_parse.assert_not_called()
+    snapshots = list(session.scalars(select(PdfContentSnapshot)).all())
+    assert len(snapshots) == 4
+    assert sum("normalize-v1" in snapshot.extractor_version for snapshot in snapshots) == 2
+    assert unchanged.unchanged_pdf_count == 1
+    assert fetch_and_parse.call_count == 3
 
 
-def test_pdf_processing_summary_log_includes_useful_keys(caplog) -> None:
-    project_id = uuid4()
-    summary = sitemap_flow.PdfProcessingSummary(
-        discovered_pdf_count=2,
-        upserted_pdf_count=2,
-        processed_pdf_count=1,
-        parsed_pdf_count=1,
-    )
-
-    with caplog.at_level(logging.INFO):
-        sitemap_flow._log_pdf_processing_summary(
-            logger=logging.getLogger("test_pdf_processing_summary"),
-            project_id=project_id,
-            summary=summary,
-            max_pdf_documents=10,
-            max_pdfs_per_page=3,
-        )
-
-    record = next(record for record in caplog.records if record.msg == "pdf_processing_summary")
-
-    assert record.project_id == str(project_id)
-    assert record.discovered_pdf_count == 2
-    assert record.upserted_pdf_count == 2
-    assert record.processed_pdf_count == 1
-    assert record.max_pdf_documents == 10
-    assert record.max_pdfs_per_page == 3
-
-
-def test_page_pdf_links_found_log_groups_and_truncates_pdfs(caplog) -> None:
-    _, project_id, source_page = _create_session_with_project_and_page()
-    pdf_links = [
-        DiscoveredPdfLink(
-            source_page_url=source_page.url,
-            pdf_url=f"https://www.thws.de/docs/{index}.pdf",
-            anchor_text=f"PDF {index}",
-        )
-        for index in range(12)
-    ]
-
-    with caplog.at_level(logging.INFO):
-        sitemap_flow._log_page_pdf_links_found(
-            logger=logging.getLogger("test_page_pdf_links_found"),
-            project_id=project_id,
-            source_pages_by_url={source_page.url: source_page},
-            h1_by_page_url={source_page.url: "Study"},
-            pdf_links_by_page_url={source_page.url: pdf_links},
-        )
-
-    record = next(record for record in caplog.records if record.msg == "page_pdf_links_found")
-
-    assert record.project_id == str(project_id)
-    assert record.source_page_url == source_page.url
-    assert record.source_page_id == str(source_page.id)
-    assert record.h1 == "Study"
-    assert record.pdf_count == 12
-    assert len(record.pdfs) == 10
-    assert record.pdfs[0] == {
-        "pdf_url": "https://www.thws.de/docs/0.pdf",
-        "file_name": "0.pdf",
-        "anchor_text": "PDF 0",
-    }
-
-
-def test_verbose_pdf_logging_promotes_pdf_details_to_info(mocker, caplog) -> None:
+def test_ocr_required_pdf_is_completed_in_a_follow_up_ocr_batch(mocker) -> None:
     session, project_id, source_page = _create_session_with_project_and_page()
     mocker.patch.object(
         sitemap_flow.PdfDocumentService,
         "fetch_and_parse",
-        return_value=_parsed_pdf_document("https://www.thws.de/docs/one.pdf"),
+        return_value=_parsed_pdf_document(
+            "https://www.thws.de/docs/scanned.pdf",
+            pages_needing_ocr=[2],
+            pdf_type="scanned",
+        ),
     )
-
-    with caplog.at_level(logging.INFO):
-        sitemap_flow._process_discovered_pdf_links(
-            session=session,
-            logger=logging.getLogger("test_verbose_pdf_logging"),
-            project_id=project_id,
-            source_pages_by_url={source_page.url: source_page},
-            pdf_links=[
-                DiscoveredPdfLink(
-                    source_page_url=source_page.url,
-                    pdf_url="https://www.thws.de/docs/one.pdf",
+    ocr_process = mocker.patch.object(
+        sitemap_flow.PdfOcrService,
+        "process",
+        return_value=OcrProcessedPdf(
+            markdown_content="# Document\n\nRecovered OCR text",
+            text_content="Document Recovered OCR text",
+            processed_pages=[2],
+            pages=[
+                OcrProcessedPage(
+                    page_number=2,
+                    source="ocr",
+                    markdown_content="Recovered OCR text",
+                    confidence=0.9,
                 )
             ],
-            process_pdfs=True,
-            max_pdf_documents=10,
-            max_pdfs_per_page=3,
-            verbose_pdf_logging=True,
-        )
-
-    assert any(record.msg == "pdf_fetch_started" for record in caplog.records)
-
-
-def test_sitemap_flow_completed_log_includes_final_counts(caplog) -> None:
-    project_id = uuid4()
-    summary = sitemap_flow.PdfProcessingSummary(
-        discovered_pdf_count=3,
-        parsed_pdf_count=2,
-        failed_pdf_count=1,
+        ),
     )
 
-    with caplog.at_level(logging.INFO):
-        sitemap_flow._log_sitemap_flow_completed(
-            logger=logging.getLogger("test_sitemap_flow_completed"),
-            project_id=project_id,
-            processed_html_page_count=4,
-            summary=summary,
+    summary = _process(
+        session,
+        project_id,
+        {source_page.url: source_page},
+        [DiscoveredPdfLink(source_page_url=source_page.url, pdf_url="https://www.thws.de/docs/scanned.pdf")],
+        pdf_batch_size=5,
+    )
+
+    document = session.scalar(select(PdfDocument))
+    snapshots = list(session.scalars(select(PdfContentSnapshot)).all())
+    assert document is not None
+    assert document.status == PdfDocumentStatus.PARSED
+    assert len(snapshots) == 3
+    ocr_snapshot = next(snapshot for snapshot in snapshots if snapshot.pages_ocr_processed == [2])
+    assert ocr_snapshot.pages_needing_ocr == []
+    assert ocr_snapshot.is_complete is True
+    assert summary.ocr_pending_pdf_count == 1
+    assert summary.ocr_processed_pdf_count == 1
+    assert summary.remaining_ocr_count == 0
+    assert summary.normalized_pdf_count == 1
+    normalized_snapshot = next(
+        snapshot for snapshot in snapshots if "normalize-v1" in snapshot.extractor_version
+    )
+    assert "<!-- page: 2 | source: ocr -->" in (normalized_snapshot.markdown_content or "")
+    assert ocr_process.call_count == 1
+
+
+def test_discovers_pdf_links_from_stored_html_without_refetching() -> None:
+    session, _, source_page = _create_session_with_project_and_page()
+    session.add(
+        URLContentSnapshot(
+            id=uuid4(),
+            url_id=source_page.id,
+            raw_html='<a href="/docs/handbook.pdf">Handbook</a>',
+            text_content="Handbook",
+            source_hash="a" * 64,
+            extractor_version="test",
+            is_complete=True,
+            fetched_at=datetime.now(timezone.utc),
         )
+    )
 
-    record = next(record for record in caplog.records if record.msg == "sitemap_flow_completed")
+    links_by_page = sitemap_flow._discover_pdf_links_from_snapshots(
+        session=session,
+        source_pages=[source_page],
+        crawl_config=ProjectCrawlConfig(
+            allowed_hosts=("www.thws.de",),
+            respect_robots_txt=False,
+        ),
+    )
 
-    assert record.project_id == str(project_id)
-    assert record.processed_html_page_count == 4
-    assert record.discovered_pdf_count == 3
-    assert record.parsed_pdf_count == 2
-    assert record.failed_pdf_count == 1
+    assert links_by_page[source_page.url][0].pdf_url == "https://www.thws.de/docs/handbook.pdf"
 
 
-def test_flow_logger_uses_prefect_run_logger_when_context_exists(mocker) -> None:
-    prefect_logger = mocker.Mock()
-    mocker.patch.object(sitemap_flow, "get_run_logger", return_value=prefect_logger)
-
-    assert sitemap_flow._get_flow_logger() is prefect_logger
+def _process(
+    session: Session,
+    project_id: UUID,
+    source_pages: dict[str, URL],
+    links: list[DiscoveredPdfLink],
+    pdf_batch_size: int,
+):
+    return sitemap_flow._process_discovered_pdf_links(
+        session=session,
+        logger=logging.getLogger(__name__),
+        project_id=project_id,
+        source_pages_by_url=source_pages,
+        pdf_links=links,
+        process_pdfs=True,
+        max_pdf_documents=None,
+        max_pdfs_per_page=10,
+        pdf_batch_size=pdf_batch_size,
+    )
 
 
 def test_pdf_processing_flow_uses_project_crawl_config(mocker) -> None:
@@ -386,8 +287,7 @@ def _create_session_with_project_and_page(
 ) -> tuple[Session, UUID, URL]:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
-    session_factory = sessionmaker(bind=engine)
-    session = session_factory()
+    session = sessionmaker(bind=engine)()
     project = Project(
         id=uuid4(),
         name="THWS",
@@ -405,25 +305,37 @@ def _create_session_with_project_and_page(
         url=source_page_url,
         status=URLStatus.DONE,
     )
-    session.add(project)
-    session.add(source_page)
+    session.add_all([project, source_page])
     session.commit()
-
     return session, project.id, source_page
 
 
 def _parsed_pdf_document(
     pdf_url: str,
+    *,
+    content_hash: str = "hash",
+    pages_needing_ocr: list[int] | None = None,
+    pdf_type: str = "text_based",
 ) -> ParsedPdfDocument:
     return ParsedPdfDocument(
         pdf_url=pdf_url,
+        final_url=pdf_url,
         file_name="one.pdf",
         status_code=200,
         content_type="application/pdf",
         content_length=100,
-        content_hash="hash",
-        title=None,
-        extracted_text="parsed text",
-        first_500_words="parsed text",
+        content_hash=content_hash,
+        title="Document",
+        markdown_content="# Document\n\nParsed text",
+        text_content="Document Parsed text",
+        pdf_type=pdf_type,
+        page_count=1,
+        confidence=0.99,
+        pages_needing_ocr=pages_needing_ocr or [],
+        pages_with_tables=[],
+        pages_with_columns=[],
+        is_complex_layout=False,
+        has_encoding_issues=False,
+        pages=[ExtractedPdfPage(page_number=1, markdown_content="# Document\n\nParsed text", needs_ocr=False)],
         fetched_at=datetime.now(timezone.utc),
     )

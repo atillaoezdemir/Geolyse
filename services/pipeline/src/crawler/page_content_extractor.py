@@ -9,7 +9,11 @@ from bs4.element import Tag
 @dataclass(frozen=True)
 class PageContentExtract:
     h1: str | None
-    first_500_words: str
+    title: str | None
+    text_content: str
+
+
+EXTRACTOR_VERSION = "html-visible-text-v1"
 
 
 REMOVE_SELECTORS: tuple[str, ...] = (
@@ -63,16 +67,13 @@ BOILERPLATE_PHRASES: tuple[str, ...] = (
 
 def extract_page_content(
     html: str,
-    max_words: int = 500,
 ) -> PageContentExtract:
     soup = BeautifulSoup(html, "html.parser")
 
     # H1'i önce raw HTML üzerinden alıyoruz.
     # Çünkü bazı sayfalarda h1 temizleme sırasında kaldırılan alanlarda olabilir.
     h1 = _extract_h1(root=soup)
-
-    if h1 is None:
-        h1 = _extract_title_fallback(soup=soup)
+    title = _extract_title(soup=soup)
 
     _remove_unwanted_nodes(soup=soup)
 
@@ -91,14 +92,10 @@ def extract_page_content(
             h1=h1,
         )
 
-    first_500_words = _first_words(
-        text=cleaned_text,
-        max_words=max_words,
-    )
-
     return PageContentExtract(
         h1=h1,
-        first_500_words=first_500_words,
+        title=title,
+        text_content=cleaned_text,
     )
 
 
@@ -186,14 +183,6 @@ def _start_text_at_h1(
     return text
 
 
-def _first_words(
-    text: str,
-    max_words: int,
-) -> str:
-    words = text.split()
-    return " ".join(words[:max_words])
-
-
 def _word_count(text: str) -> int:
     return len(text.split())
 
@@ -202,7 +191,7 @@ def _normalize_whitespace(value: str) -> str:
     return " ".join(value.split()).strip()
 
 
-def _extract_title_fallback(soup: BeautifulSoup) -> str | None:
+def _extract_title(soup: BeautifulSoup) -> str | None:
     og_title = soup.find("meta", property="og:title")
 
     if isinstance(og_title, Tag):

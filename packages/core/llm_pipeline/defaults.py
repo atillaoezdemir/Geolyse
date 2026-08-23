@@ -144,7 +144,189 @@ CONFIDENCE: [High / Medium / Low]
 Do not add any text outside the specified fields."""
 
 
+PDF_CHUNK_GEO_EVALUATION_PROMPT = """You are evaluating one page-range chunk from a university PDF for Generative Engine Optimization (GEO).
+
+Your task is to assess how useful, reliable, and directly answerable this specific PDF section is for an AI assistant such as ChatGPT or Perplexity. Use only the supplied content. Do not infer facts that are not present.
+
+DOCUMENT METADATA
+Title: {{document_title}}
+Source URL: {{document_url}}
+Document pages: {{document_page_count}}
+Chunk pages: {{page_start}}-{{page_end}} of {{document_page_count}}
+Extraction notes: {{extraction_notes}}
+
+MARKDOWN CONTENT
+\"\"\"
+{{content}}
+\"\"\"
+
+Evaluate the chunk across these dimensions:
+1. Direct answerability: Can a user obtain clear answers from this section?
+2. Specificity: Does it contain concrete facts, dates, rules, requirements, names, or procedures?
+3. Citation readiness: Are statements precise enough to be quoted or cited accurately?
+4. Structure quality: Are headings, lists, tables, and relationships understandable after extraction?
+5. Information gaps or extraction risks: Identify missing context, OCR uncertainty, broken tables, columns, or ambiguous wording.
+
+Return exactly this JSON object:
+{
+  \"summary\": \"2-4 sentence factual summary of this chunk\",
+  \"topics\": [\"topic 1\", \"topic 2\"],
+  \"direct_answerability_score\": 0,
+  \"specificity_score\": 0,
+  \"citation_readiness_score\": 0,
+  \"structure_quality_score\": 0,
+  \"evidence\": [{\"claim\": \"short factual claim found in the chunk\", \"page\": 0, \"quote\": \"short supporting excerpt\"}],
+  \"gaps\": [\"specific missing or unclear item\"],
+  \"extraction_warnings\": [\"only actual extraction or layout issues\"],
+  \"recommendations\": [\"specific improvement for the source document or its web presentation\"]
+}
+
+Scores must be integers from 0 to 100. Keep quotes short. If the content is incomplete or unreliable, state that explicitly rather than guessing."""
+
+
+PDF_DOCUMENT_AGGREGATION_PROMPT = """You are combining chunk-level GEO evaluations into one document-level assessment for a university PDF.
+
+Use only the document metadata and chunk evaluation results provided below. Do not invent information or treat an extraction warning as a factual defect in the source document.
+
+DOCUMENT METADATA
+Title: {{document_title}}
+Source URL: {{document_url}}
+Total pages: {{document_page_count}}
+Processed chunks: {{processed_chunk_count}} of {{total_chunk_count}}
+OCR or extraction notes: {{extraction_notes}}
+
+CHUNK EVALUATIONS
+\"\"\"
+{{chunk_evaluations}}
+\"\"\"
+
+Produce a single coherent assessment of the entire PDF.
+
+Return exactly this JSON object:
+{
+  \"executive_summary\": \"3-5 sentence document-level summary\",
+  \"overall_geo_score\": 0,
+  \"score_rationale\": \"short explanation of the overall score\",
+  \"strongest_topics\": [\"topic\"],
+  \"key_information_available\": [\"specific information the PDF makes available\"],
+  \"critical_gaps\": [\"document-level content gap\"],
+  \"source_quality_issues\": [\"actual source-content issue\"],
+  \"extraction_quality_issues\": [\"OCR, table, column, or incomplete-page issue\"],
+  \"recommendations\": [{\"priority\": \"high\", \"recommendation\": \"concrete improvement\", \"reason\": \"why it matters\"}],
+  \"coverage\": {\"processed_page_ranges\": [\"1-5\"], \"unprocessed_page_ranges\": [], \"confidence\": \"high\"}
+}
+
+The overall_geo_score must be an integer from 0 to 100. Base confidence on completeness and extraction quality. If not every chunk was processed, clearly report the missing page ranges."""
+
+
+PAGE_CONTENT_AGGREGATION_PROMPT = """You are combining a saved HTML GEO evaluation with the saved evaluations of PDFs linked from that HTML page.
+
+Use only the structured evaluations below. Do not infer facts from URLs, and do not request or reconstruct raw HTML or PDF content.
+
+HTML EVALUATION
+{{html_evaluation}}
+
+LINKED PDF EVALUATIONS
+{{pdf_evaluations}}
+
+Return exactly one JSON object with this shape:
+{
+  "pdf_overview": null,
+  "combined_page_evaluation": {
+    "overall_score": 0,
+    "summary": "3-5 sentence combined assessment",
+    "html_strengths": ["strength visible in the HTML evaluation"],
+    "html_gaps": ["gap in the HTML content"],
+    "pdf_contributions": ["important information supplied by a linked PDF"],
+    "cross_content_issues": ["duplication, inconsistency, fragmentation, or discoverability issue"],
+    "recommendations": [{"priority": "high", "recommendation": "concrete improvement", "reason": "why it matters"}]
+  }
+}
+
+When linked PDF evaluations are present, pdf_overview must instead be:
+{
+  "status": "completed",
+  "pdf_count": 0,
+  "completed_count": 0,
+  "overall_score": 0,
+  "summary": "assessment of the PDFs as a group",
+  "strengths": ["shared or complementary strength"],
+  "gaps": ["shared, conflicting, or fragmented gap"],
+  "recommendations": [{"priority": "high", "recommendation": "concrete PDF improvement", "reason": "why it matters"}]
+}
+
+Scores must be integers from 0 to 100. The PDF group score is a reasoned assessment of coverage, complementarity, consistency, and quality; it must not be a mathematical average. Clearly distinguish information available only in PDFs from information visible in HTML."""
+
+
+PROJECT_CONTENT_AGGREGATION_PROMPT = """You are producing a site-level GEO assessment from saved page-content evaluations.
+
+Use only the structured page evaluations below. Do not infer missing facts and do not request raw HTML or PDF content.
+
+PROJECT METADATA
+{{project_metadata}}
+
+PAGE EVALUATIONS
+{{page_evaluations}}
+
+Return exactly this JSON object:
+{
+  "overall_score": 0,
+  "summary": "3-5 sentence site-level assessment",
+  "strongest_topics": ["topic supported across the evaluated pages"],
+  "recurring_gaps": ["gap recurring across pages"],
+  "prioritized_recommendations": [{"priority": "high", "recommendation": "concrete project-level improvement", "reason": "why it matters"}]
+}
+
+The overall_score must be an integer from 0 to 100. Prefer recurring, high-impact findings over isolated details."""
+
+
 STEPS = [
+    StepSeed(
+        code="pageContentAggregation",
+        name="Page Content Aggregation",
+        description="Combines a saved HTML evaluation with its linked PDF evaluations.",
+        criterion_code=None,
+        prompt_template=PAGE_CONTENT_AGGREGATION_PROMPT,
+        input_keys=["html_evaluation", "pdf_evaluations"],
+        parser_code="content_aggregation_json",
+        sort_order=720,
+    ),
+    StepSeed(
+        code="projectContentAggregation",
+        name="Project Content Aggregation",
+        description="Combines completed page-content evaluations into a project result.",
+        criterion_code=None,
+        prompt_template=PROJECT_CONTENT_AGGREGATION_PROMPT,
+        input_keys=["project_metadata", "page_evaluations"],
+        parser_code="content_aggregation_json",
+        sort_order=730,
+    ),
+    StepSeed(
+        code="pdfChunkGeoEvaluation",
+        name="PDF Chunk GEO Evaluation",
+        description="Evaluates one page-aware PDF Markdown chunk for GEO quality.",
+        criterion_code=None,
+        prompt_template=PDF_CHUNK_GEO_EVALUATION_PROMPT,
+        input_keys=[
+            "document_title", "document_url", "document_page_count", "page_start", "page_end",
+            "extraction_notes", "content",
+        ],
+        parser_code="pdf_json",
+        sort_order=700,
+    ),
+    StepSeed(
+        code="pdfDocumentAggregation",
+        name="PDF Document Aggregation",
+        description="Combines PDF chunk GEO evaluations into one document-level result.",
+        criterion_code=None,
+        prompt_template=PDF_DOCUMENT_AGGREGATION_PROMPT,
+        input_keys=[
+            "document_title", "document_url", "document_page_count", "processed_chunk_count",
+            "total_chunk_count", "extraction_notes", "chunk_evaluations",
+        ],
+        parser_code="pdf_json",
+        sort_order=710,
+    ),
     StepSeed(
         code="detectContentType",
         name="detectContentType",
