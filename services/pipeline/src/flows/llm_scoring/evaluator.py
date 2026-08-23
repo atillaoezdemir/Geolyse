@@ -21,6 +21,8 @@ from packages.core.db.models.URL import URL, URLStatus
 from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
 from packages.core.db.repositories.URLContentSnapshotRepository import URLContentSnapshotRepository
 from packages.core.llm_pipeline.config_service import ensure_default_llm_config
+from packages.core.recommendations import sync_evaluation_recommendations
+
 from .client import LLMClient, LLMGeneration, should_halt_provider
 from .parsers import ParsedStepOutput, parse_step_output
 
@@ -231,6 +233,7 @@ def evaluate_page(
     evaluation.recommendations = _unique(recommendations)
     evaluation.finished_at = datetime.now()
     session.flush()
+    sync_evaluation_recommendations(session=session, evaluation=evaluation)
 
     usage = _evaluation_usage(session=session, evaluation_id=evaluation.id)
     return EvaluationSummary(
