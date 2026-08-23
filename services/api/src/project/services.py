@@ -17,7 +17,7 @@ from services.api.src.project.schemas import (
     ProjectCreateDto,
     ProjectResponseDto,
     ProjectUpdateDto,
-    ProjectUrlFiltersUpdateDto,
+    ProjectCrawlConfigUpdateDto,
 )
 
 
@@ -57,8 +57,17 @@ def create_project(payload: ProjectCreateDto) -> ProjectResponseDto:
             sitemap_url=sitemap_url,
             keywords=payload.keywords,
             data_sources=payload.data_sources,
-            include_url_prefixes=payload.include_url_prefixes,
-            exclude_url_prefixes=payload.exclude_url_prefixes,
+            allowed_hosts=payload.allowed_hosts or [domain],
+            include_path_prefixes=payload.include_path_prefixes,
+            exclude_path_prefixes=payload.exclude_path_prefixes,
+            max_urls=payload.max_urls,
+            max_depth=payload.max_depth,
+            max_pdfs=payload.max_pdfs,
+            max_pdfs_per_page=payload.max_pdfs_per_page,
+            respect_robots_txt=payload.respect_robots_txt,
+            request_timeout=payload.request_timeout,
+            retry_count=payload.retry_count,
+            concurrency_limit=payload.concurrency_limit,
             scan_interval_minutes=payload.scan_interval_minutes,
         )
         project.status = payload.status
@@ -84,6 +93,8 @@ def update_project(project_id: UUID, payload: ProjectUpdateDto) -> ProjectRespon
                 if existing is not None and existing.id != project.id:
                     raise DuplicateProjectError("A project for this domain already exists")
             values.update(website_url=website_url, domain=domain, base_url=base_url)
+            if "allowed_hosts" not in values and project.allowed_hosts == [project.domain]:
+                values["allowed_hosts"] = [domain]
 
         if "sitemap_url" in values:
             values["sitemap_url"] = _normalize_optional_url(values["sitemap_url"])
@@ -103,15 +114,15 @@ def delete_project(project_id: UUID) -> bool:
     return True
 
 
-def update_project_url_filters(
+def update_project_crawl_config(
     project_id: UUID,
-    payload: ProjectUrlFiltersUpdateDto,
+    payload: ProjectCrawlConfigUpdateDto,
 ) -> ProjectResponseDto | None:
     with get_session() as session:
-        project = ProjectRepository.update_url_prefix_filters(
-            session=session, project_id=project_id,
-            include_url_prefixes=payload.include_url_prefixes,
-            exclude_url_prefixes=payload.exclude_url_prefixes,
+        project = ProjectRepository.update_crawl_config(
+            session=session,
+            project_id=project_id,
+            values=payload.dict(),
         )
     return ProjectResponseDto.to_dto(project) if project else None
 

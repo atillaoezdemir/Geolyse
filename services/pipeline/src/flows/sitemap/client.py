@@ -7,9 +7,8 @@ logger = get_logger(__name__)
 
 
 class SitemapClient:
-
-    def fetch(self, url: str, retries: int = 3, timeout: int = 10) -> str:
-        for attempt in range(retries):
+    def fetch(self, url: str, retries: int = 2, timeout: int = 10) -> str:
+        for attempt in range(retries + 1):
             try:
                 logger.info(
                     "fetch_sitemap_start",
@@ -49,8 +48,8 @@ class SitemapClient:
                     extra={"url": url, "error": str(e), "attempt": attempt + 1}
                 )
 
-            # retry delay (basit backoff)
-            time.sleep(1 + attempt)
+            if attempt < retries:
+                time.sleep(1 + attempt)
 
         logger.error(
             "fetch_sitemap_give_up",

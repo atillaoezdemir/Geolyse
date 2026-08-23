@@ -34,12 +34,7 @@ class TestSitemapFlow:
         )
         mocker.patch(
             "flows.sitemap_flow.ProjectRepository.find_by_id",
-            return_value=mocker.Mock(
-                id=project_id,
-                domain="example.com",
-                include_url_prefixes=[],
-                exclude_url_prefixes=[],
-            ),
+            return_value=_project(project_id=project_id, max_urls=2),
         )
         mocker.patch(
             "flows.sitemap_flow._fetch_sitemap_entries",
@@ -49,7 +44,7 @@ class TestSitemapFlow:
             "flows.sitemap_flow.URLRepository.upsert",
             side_effect=lambda **kwargs: SimpleNamespace(url=kwargs["url"]),
         )
-        mocker.patch(
+        discover_pdfs = mocker.patch(
             "flows.sitemap_flow.UrlDiscoveryService.discover_pdf_links_for_pages",
             return_value={},
         )
@@ -58,12 +53,15 @@ class TestSitemapFlow:
             project_id=project_id,
             sitemap_url="https://example.com/sitemap.xml",
             seed_url="https://example.com",
-            max_discovered_urls=2,
         )
 
         assert mock_upsert.call_count == 2
         assert mock_upsert.call_args_list[0].kwargs["url"] == "https://example.com/page-0/"
         assert mock_upsert.call_args_list[1].kwargs["url"] == "https://example.com/page-1/"
+        assert discover_pdfs.call_args.kwargs["timeout_seconds"] == 10
+        assert discover_pdfs.call_args.kwargs["retry_count"] == 2
+        assert discover_pdfs.call_args.kwargs["respect_robots_txt"] is False
+        assert discover_pdfs.call_args.kwargs["max_pdfs_per_page"] == 3
 
     def test_sitemap_flow_filters_entries_before_limit(
         self,
@@ -85,11 +83,10 @@ class TestSitemapFlow:
         )
         mocker.patch(
             "flows.sitemap_flow.ProjectRepository.find_by_id",
-            return_value=mocker.Mock(
-                id=project_id,
-                domain="example.com",
-                include_url_prefixes=["/studium", "international", "/beratung-und-service/"],
-                exclude_url_prefixes=["/international/private-area", "/news"],
+            return_value=_project(
+                project_id=project_id,
+                include_path_prefixes=("/studium", "/international", "/beratung-und-service"),
+                exclude_path_prefixes=("/international/private-area", "/news"),
             ),
         )
         mocker.patch(
@@ -126,10 +123,9 @@ class TestSitemapFlow:
         fake_session = mocker.Mock()
         project_id = uuid4()
         sitemap_entries = [
-            {"url": "https://www.thws.de/generic/", "lastmod": None},
-            {"url": "https://www.thws.de/studieninteressierte/bewerbung/", "lastmod": None},
-            {"url": "https://fiw.thws.de/fakultaet/", "lastmod": None},
-            {"url": "https://fiw.thws.de/studienangebot/informatik/", "lastmod": None},
+            {"url": "https://www.uni-bamberg.de/forschung/", "lastmod": None},
+            {"url": "https://www.uni-bamberg.de/studium/bewerbung/", "lastmod": None},
+            {"url": "https://www.uni-bamberg.de/studium/master/", "lastmod": None},
         ]
 
         mocker.patch(
@@ -138,11 +134,10 @@ class TestSitemapFlow:
         )
         mocker.patch(
             "flows.sitemap_flow.ProjectRepository.find_by_id",
-            return_value=mocker.Mock(
-                id=project_id,
-                domain="www.thws.de",
-                include_url_prefixes=[],
-                exclude_url_prefixes=[],
+            return_value=_project(
+                project_id=project_id,
+                domain="www.uni-bamberg.de",
+                include_path_prefixes=("/studium",),
             ),
         )
         mocker.patch(
@@ -156,17 +151,45 @@ class TestSitemapFlow:
 
         sitemap_flow.fn(
             project_id=project_id,
-            sitemap_url="https://www.thws.de/sitemap.xml",
-            seed_url="https://www.thws.de",
+            sitemap_url="https://www.uni-bamberg.de/sitemap.xml",
+            seed_url="https://www.uni-bamberg.de",
             max_discovered_urls=2,
         )
 
         assert mock_upsert.call_count == 2
         assert (
             mock_upsert.call_args_list[0].kwargs["url"]
-            == "https://fiw.thws.de/studienangebot/informatik/"
+            == "https://www.uni-bamberg.de/studium/bewerbung/"
         )
         assert (
             mock_upsert.call_args_list[1].kwargs["url"]
-            == "https://www.thws.de/studieninteressierte/bewerbung/"
+            == "https://www.uni-bamberg.de/studium/master/"
         )
+
+
+def _project(
+    *,
+    project_id,
+    domain: str = "example.com",
+    include_path_prefixes: tuple[str, ...] = ("/",),
+    exclude_path_prefixes: tuple[str, ...] = (),
+    max_urls: int = 200,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=project_id,
+        domain=domain,
+        base_url=f"https://{domain}",
+        website_url=f"https://{domain}",
+        sitemap_url=f"https://{domain}/sitemap.xml",
+        allowed_hosts=[domain],
+        include_path_prefixes=list(include_path_prefixes),
+        exclude_path_prefixes=list(exclude_path_prefixes),
+        max_urls=max_urls,
+        max_depth=4,
+        max_pdfs=10,
+        max_pdfs_per_page=3,
+        respect_robots_txt=False,
+        request_timeout=10,
+        retry_count=2,
+        concurrency_limit=5,
+    )

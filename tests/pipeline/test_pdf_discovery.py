@@ -3,6 +3,7 @@ from __future__ import annotations
 from urllib.error import URLError
 
 from flows.sitemap.url_discovery_service import UrlDiscoveryService
+from packages.core.crawl_config import ProjectCrawlConfig
 
 
 def test_detects_pdf_links() -> None:
@@ -56,12 +57,17 @@ def test_pdf_link_inherits_source_page_priority() -> None:
         check_content_type=False,
     )
 
-    assert links[0].source_priority == 10
-    assert links[0].source_priority_reason == "fiw_study_programs"
+    assert links[0].source_priority == 40
+    assert links[0].source_priority_reason == "shallow_page"
 
 
 def test_deduplicates_pdf_urls() -> None:
-    service = UrlDiscoveryService()
+    service = UrlDiscoveryService(
+        scope_config=ProjectCrawlConfig(
+            allowed_hosts=("www.thws.de", "fiw.thws.de"),
+            respect_robots_txt=False,
+        )
+    )
     html = """
     <a href="/docs/form.pdf">Form</a>
     <a href="/docs/form.pdf#page=2">Same form</a>
@@ -94,7 +100,12 @@ def test_detects_pdf_by_content_type(mocker) -> None:
 
 
 def test_reuses_pdf_content_type_result_without_dropping_later_source(mocker) -> None:
-    service = UrlDiscoveryService()
+    service = UrlDiscoveryService(
+        scope_config=ProjectCrawlConfig(
+            allowed_hosts=("www.thws.de", "fiw.thws.de"),
+            respect_robots_txt=False,
+        )
+    )
     page_html_by_url = {
         "https://www.thws.de/generic/": (
             '<a href="https://www.thws.de/download/123">Exam regulation</a>'
@@ -106,7 +117,7 @@ def test_reuses_pdf_content_type_result_without_dropping_later_source(mocker) ->
     mocker.patch.object(
         service,
         "_fetch_html",
-        side_effect=lambda url, timeout_seconds: page_html_by_url[url],
+        side_effect=lambda url, timeout_seconds, retry_count=0: page_html_by_url[url],
     )
     content_type_check = mocker.patch.object(
         service,
@@ -123,7 +134,7 @@ def test_reuses_pdf_content_type_result_without_dropping_later_source(mocker) ->
 
     assert content_type_check.call_count == 1
     assert links_by_page["https://www.thws.de/generic/"][0].source_priority == 40
-    assert links_by_page["https://fiw.thws.de/studienangebot/"][0].source_priority == 10
+    assert links_by_page["https://fiw.thws.de/studienangebot/"][0].source_priority == 40
 
 
 def test_head_timeout_during_pdf_detection_returns_no_links(mocker) -> None:
@@ -234,8 +245,13 @@ def test_respects_max_discovered_urls(mocker) -> None:
     head_check.assert_not_called()
 
 
-def test_internal_discovery_prioritizes_queued_urls_before_limit(mocker) -> None:
-    service = UrlDiscoveryService()
+def test_internal_discovery_respects_queue_limit_with_multiple_allowed_hosts(mocker) -> None:
+    service = UrlDiscoveryService(
+        scope_config=ProjectCrawlConfig(
+            allowed_hosts=("www.thws.de", "fiw.thws.de"),
+            respect_robots_txt=False,
+        )
+    )
     html_by_url = {
         "https://www.thws.de": """
         <a href="/generic/">Generic</a>
@@ -244,7 +260,7 @@ def test_internal_discovery_prioritizes_queued_urls_before_limit(mocker) -> None
         "https://fiw.thws.de/studienangebot/": "",
     }
 
-    def fake_fetch_html(url: str, timeout_seconds: int) -> str:
+    def fake_fetch_html(url: str, timeout_seconds: int, retry_count: int = 0) -> str:
         return html_by_url.get(url, "")
 
     fetch_html = mocker.patch.object(
@@ -265,9 +281,9 @@ def test_internal_discovery_prioritizes_queued_urls_before_limit(mocker) -> None
 
     assert [page.url for page in pages] == [
         "https://www.thws.de",
-        "https://fiw.thws.de/studienangebot/",
+        "https://www.thws.de/generic/",
     ]
-    assert fetch_html.call_args_list[1].kwargs["url"] == "https://fiw.thws.de/studienangebot/"
+    assert fetch_html.call_args_list[1].kwargs["url"] == "https://www.thws.de/generic/"
 
 
 def test_does_not_process_already_visited_urls_twice(mocker) -> None:
@@ -284,4 +300,128 @@ def test_does_not_process_already_visited_urls_twice(mocker) -> None:
     )
 
     assert len(pages) == 1
+    assert fetch_html.call_count == 1
+
+
+def test_internal_discovery_respects_max_depth(mocker) -> None:
+    service = UrlDiscoveryService(
+        scope_config=ProjectCrawlConfig(
+            allowed_hosts=("www.uni-bamberg.de",),
+            max_depth=1,
+            respect_robots_txt=False,
+        )
+    )
+    html_by_url = {
+        "https://www.uni-bamberg.de": '<a href="/level-1/">Level 1</a>',
+        "https://www.uni-bamberg.de/level-1/": '<a href="/level-1/level-2/">Level 2</a>',
+    }
+    fetch_html = mocker.patch.object(
+        service,
+        "_fetch_html",
+        side_effect=lambda url, **_: html_by_url.get(url, ""),
+    )
+
+    pages = service.discover_without_sitemap(
+        seed_url="https://www.uni-bamberg.de",
+        max_urls=10,
+    )
+
+    assert [page.url for page in pages] == [
+        "https://www.uni-bamberg.de",
+        "https://www.uni-bamberg.de/level-1/",
+    ]
+    assert fetch_html.call_count == 2
+
+
+def test_robots_denial_prevents_html_request(mocker) -> None:
+    service = UrlDiscoveryService(
+        scope_config=ProjectCrawlConfig(
+            allowed_hosts=("www.hs-coburg.de",),
+            respect_robots_txt=True,
+        )
+    )
+    mocker.patch.object(service, "_can_fetch_by_robots", return_value=False)
+    fetch_html = mocker.patch.object(service, "_fetch_html")
+
+    pages = service.discover_without_sitemap(
+        seed_url="https://www.hs-coburg.de",
+        max_urls=5,
+    )
+
+    assert pages == []
+    fetch_html.assert_not_called()
+
+
+def test_html_fetch_retries_after_timeout(mocker) -> None:
+    service = UrlDiscoveryService()
+    response = mocker.MagicMock()
+    response.geturl.return_value = "https://www.th-nuernberg.de/"
+    response.headers.get.side_effect = lambda key, default=None: (
+        "text/html; charset=utf-8" if key == "Content-Type" else default
+    )
+    response.headers.get_content_charset.return_value = "utf-8"
+    response.read.return_value = b"<html>ok</html>"
+    response.__enter__.return_value = response
+    urlopen = mocker.patch(
+        "flows.sitemap.url_discovery_service.urlopen",
+        side_effect=[TimeoutError("slow"), response],
+    )
+
+    html = service._fetch_html(
+        "https://www.th-nuernberg.de/",
+        timeout_seconds=7,
+        retry_count=1,
+    )
+
+    assert html == "<html>ok</html>"
+    assert urlopen.call_count == 2
+
+
+def test_html_redirect_outside_scope_is_rejected(mocker) -> None:
+    service = UrlDiscoveryService(
+        scope_config=ProjectCrawlConfig(
+            allowed_hosts=("www.uni-bamberg.de",),
+            respect_robots_txt=False,
+        )
+    )
+    response = mocker.MagicMock()
+    response.geturl.return_value = "https://external.example/page"
+    response.__enter__.return_value = response
+    mocker.patch("flows.sitemap.url_discovery_service.urlopen", return_value=response)
+
+    assert (
+        service._fetch_html(
+            "https://www.uni-bamberg.de/redirect",
+            timeout_seconds=10,
+        )
+        is None
+    )
+
+
+def test_pdf_discovery_stops_at_global_project_limit(mocker) -> None:
+    service = UrlDiscoveryService(
+        scope_config=ProjectCrawlConfig(
+            allowed_hosts=("www.uni-bamberg.de",),
+            max_pdfs=1,
+            max_pdfs_per_page=3,
+            respect_robots_txt=False,
+        )
+    )
+    fetch_html = mocker.patch.object(
+        service,
+        "_fetch_html",
+        side_effect=[
+            '<a href="/docs/one.pdf">One</a>',
+            '<a href="/docs/two.pdf">Two</a>',
+        ],
+    )
+
+    links_by_page = service.discover_pdf_links_for_pages(
+        [
+            "https://www.uni-bamberg.de/studium/one/",
+            "https://www.uni-bamberg.de/studium/two/",
+        ]
+    )
+
+    assert list(links_by_page) == ["https://www.uni-bamberg.de/studium/one/"]
     assert fetch_html.call_count == 1

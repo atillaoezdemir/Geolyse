@@ -69,10 +69,14 @@ class PdfDocumentService:
         self,
         max_pdf_bytes: int = DEFAULT_MAX_PDF_BYTES,
         timeout_seconds: int = 20,
+        retry_count: int = 2,
+        allowed_hosts: tuple[str, ...] | None = None,
         user_agent: str = "GeolyseBot/0.1",
     ) -> None:
         self.max_pdf_bytes = max_pdf_bytes
         self.timeout_seconds = timeout_seconds
+        self.retry_count = retry_count
+        self.allowed_hosts = {host.lower() for host in allowed_hosts or ()}
         self.user_agent = user_agent
 
     def fetch_and_parse(
@@ -103,27 +107,24 @@ class PdfDocumentService:
         )
 
         try:
-            with urlopen(request, timeout=self.timeout_seconds) as response:
-                status_code = response.status
-                content_type = response.headers.get("Content-Type")
-                content_length = _parse_content_length(response.headers.get("Content-Length"))
-                file_name = derive_pdf_file_name(
+            status_code, headers, pdf_bytes = self._download_pdf(request)
+            content_type = headers.get("Content-Type")
+            content_length = _parse_content_length(headers.get("Content-Length"))
+            file_name = derive_pdf_file_name(
+                pdf_url=pdf_url,
+                content_disposition=headers.get("Content-Disposition"),
+            )
+
+            if content_length is not None and content_length > self.max_pdf_bytes:
+                return FailedPdfFetch(
                     pdf_url=pdf_url,
-                    content_disposition=response.headers.get("Content-Disposition"),
+                    status_code=status_code,
+                    content_type=content_type,
+                    content_length=content_length,
+                    file_name=file_name,
+                    error=f"PDF exceeds size limit of {self.max_pdf_bytes} bytes.",
+                    fetched_at=fetched_at,
                 )
-
-                if content_length is not None and content_length > self.max_pdf_bytes:
-                    return FailedPdfFetch(
-                        pdf_url=pdf_url,
-                        status_code=status_code,
-                        content_type=content_type,
-                        content_length=content_length,
-                        file_name=file_name,
-                        error=f"PDF exceeds size limit of {self.max_pdf_bytes} bytes.",
-                        fetched_at=fetched_at,
-                    )
-
-                pdf_bytes = response.read(self.max_pdf_bytes + 1)
 
         except HTTPError as exc:
             return FailedPdfFetch(
@@ -202,6 +203,27 @@ class PdfDocumentService:
             first_500_words=first_words(extracted_text, limit=500),
             fetched_at=fetched_at,
         )
+
+    def _download_pdf(self, request: Request) -> tuple[int, Message, bytes]:
+        last_error: Exception | None = None
+        for _attempt in range(self.retry_count + 1):
+            try:
+                with urlopen(request, timeout=self.timeout_seconds) as response:
+                    response_url = response.geturl()
+                    final_url = response_url if isinstance(response_url, str) else request.full_url
+                    final_host = (urlparse(final_url).hostname or "").lower()
+                    if self.allowed_hosts and final_host not in self.allowed_hosts:
+                        raise URLError("PDF redirect left the configured crawl scope")
+                    return (
+                        response.status,
+                        response.headers,
+                        response.read(self.max_pdf_bytes + 1),
+                    )
+            except (URLError, TimeoutError, socket.timeout, OSError) as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("PDF download failed without an error")
 
 
 def extract_pdf_text_and_title(

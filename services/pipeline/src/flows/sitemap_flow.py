@@ -13,8 +13,10 @@ from uuid import UUID
 from prefect import flow, get_run_logger
 from sqlalchemy.orm import Session
 
+from packages.core.crawl_config import ProjectCrawlConfig
 from packages.core.crawl_priority import (
     calculate_url_priority,
+    is_url_host_allowed,
     normalize_url_for_crawl,
 )
 from flows.sitemap.pdf_document_service import (
@@ -25,11 +27,6 @@ from flows.sitemap.pdf_document_service import (
 )
 from flows.sitemap.service import SitemapService
 from flows.sitemap.url_discovery_service import DiscoveredPdfLink, UrlDiscoveryService
-from flows.thws_project import (
-    THWS_SEED_URL,
-    THWS_SITEMAP_URL,
-    get_or_create_thws_project_id,
-)
 from infra.db.session import get_session
 from packages.core.db.models.PdfDocument import PdfDocument
 from packages.core.db.models.URL import URL
@@ -43,10 +40,7 @@ from packages.core.logging import get_logger
 from packages.core.logging.formatter import JsonFormatter
 
 
-DEFAULT_MAX_DISCOVERED_URLS = 200
 DEFAULT_PROCESS_PDFS = True
-DEFAULT_MAX_PDF_DOCUMENTS = 10
-DEFAULT_MAX_PDFS_PER_PAGE = 3
 PDF_LOG_PREVIEW_LIMIT = 10
 
 logger = get_logger(__name__)
@@ -75,32 +69,18 @@ class _PrioritizedSitemapEntry:
 
 @flow(name="sitemap-flow")
 def sitemap_flow(
-    project_id: UUID | None = None,
-    sitemap_url: str | None = THWS_SITEMAP_URL,
-    seed_url: str = THWS_SEED_URL,
-    max_discovered_urls: int = DEFAULT_MAX_DISCOVERED_URLS,
+    project_id: UUID,
+    sitemap_url: str | None = None,
+    seed_url: str | None = None,
+    max_discovered_urls: int | None = None,
     process_pdfs: bool = DEFAULT_PROCESS_PDFS,
-    max_pdf_documents: int | None = DEFAULT_MAX_PDF_DOCUMENTS,
-    max_pdfs_per_page: int | None = DEFAULT_MAX_PDFS_PER_PAGE,
+    max_pdf_documents: int | None = None,
+    max_pdfs_per_page: int | None = None,
     verbose_pdf_logging: bool = False,
 ) -> dict[str, int]:
     _ensure_application_logging_configured(verbose_pdf_logging=verbose_pdf_logging)
     flow_logger = _get_flow_logger()
-    resolved_project_id = project_id or get_or_create_thws_project_id()
-
-    flow_logger.info(
-        "sitemap_flow_started",
-        extra={
-            "project_id": str(resolved_project_id),
-            "sitemap_url": sitemap_url,
-            "seed_url": seed_url,
-            "max_discovered_urls": max_discovered_urls,
-            "process_pdfs": process_pdfs,
-            "max_pdf_documents": max_pdf_documents,
-            "max_pdfs_per_page": max_pdfs_per_page,
-            "verbose_pdf_logging": verbose_pdf_logging,
-        },
-    )
+    resolved_project_id = project_id
 
     with get_session() as session:
         project = ProjectRepository.find_by_id(
@@ -111,8 +91,42 @@ def sitemap_flow(
         if project is None:
             raise ValueError(f"Project not found: {resolved_project_id}")
 
+        crawl_config = ProjectCrawlConfig.from_project(project)
+        resolved_sitemap_url = sitemap_url if sitemap_url is not None else project.sitemap_url
+        resolved_seed_url = seed_url or project.website_url or project.base_url
+        resolved_max_urls = max_discovered_urls or crawl_config.max_urls
+        resolved_max_pdfs = (
+            crawl_config.max_pdfs if max_pdf_documents is None else max_pdf_documents
+        )
+        resolved_max_pdfs_per_page = (
+            crawl_config.max_pdfs_per_page
+            if max_pdfs_per_page is None
+            else max_pdfs_per_page
+        )
+
+        flow_logger.info(
+            "sitemap_flow_started",
+            extra={
+                "project_id": str(resolved_project_id),
+                "sitemap_url": resolved_sitemap_url,
+                "seed_url": resolved_seed_url,
+                "allowed_hosts": crawl_config.allowed_hosts,
+                "max_discovered_urls": resolved_max_urls,
+                "max_depth": crawl_config.max_depth,
+                "process_pdfs": process_pdfs,
+                "max_pdf_documents": resolved_max_pdfs,
+                "max_pdfs_per_page": resolved_max_pdfs_per_page,
+                "request_timeout": crawl_config.request_timeout,
+                "retry_count": crawl_config.retry_count,
+                "concurrency_limit": crawl_config.concurrency_limit,
+                "respect_robots_txt": crawl_config.respect_robots_txt,
+                "verbose_pdf_logging": verbose_pdf_logging,
+            },
+        )
+
         sitemap_entries = _fetch_sitemap_entries(
-            sitemap_url=sitemap_url,
+            sitemap_url=resolved_sitemap_url,
+            crawl_config=crawl_config,
         )
 
         if sitemap_entries:
@@ -122,8 +136,7 @@ def sitemap_flow(
 
             filtered_sitemap_entries = _filter_sitemap_entries(
                 sitemap_entries=sitemap_entries,
-                include_prefixes=project.include_url_prefixes or [],
-                exclude_prefixes=project.exclude_url_prefixes or [],
+                crawl_config=crawl_config,
             )
 
             if len(filtered_sitemap_entries) != len(sitemap_entries):
@@ -133,10 +146,13 @@ def sitemap_flow(
                     len(filtered_sitemap_entries),
                 )
 
-            prioritized_sitemap_entries = _prioritize_sitemap_entries(filtered_sitemap_entries)
+            prioritized_sitemap_entries = _prioritize_sitemap_entries(
+                filtered_sitemap_entries,
+                crawl_config=crawl_config,
+            )
             limited_sitemap_entries = [
                 prioritized_entry.entry
-                for prioritized_entry in prioritized_sitemap_entries[:max_discovered_urls]
+                for prioritized_entry in prioritized_sitemap_entries[:resolved_max_urls]
             ]
 
             if len(filtered_sitemap_entries) > len(limited_sitemap_entries):
@@ -156,10 +172,15 @@ def sitemap_flow(
                 page_urls.append(url_obj.url)
                 source_pages_by_url[url_obj.url] = url_obj
 
-            discovery_service = UrlDiscoveryService()
+            discovery_service = UrlDiscoveryService(scope_config=crawl_config)
             pdf_links_by_page_url = discovery_service.discover_pdf_links_for_pages(
                 page_urls=page_urls,
-                allowed_netloc=_allowed_netloc(seed_url=seed_url, project_domain=project.domain),
+                timeout_seconds=crawl_config.request_timeout,
+                pdf_head_timeout_seconds=min(crawl_config.request_timeout, 5),
+                retry_count=crawl_config.retry_count,
+                respect_robots_txt=crawl_config.respect_robots_txt,
+                max_pdfs_per_page=resolved_max_pdfs_per_page,
+                max_pdfs=resolved_max_pdfs,
                 project_id=str(resolved_project_id),
             )
             _log_page_pdf_links_found(
@@ -180,16 +201,19 @@ def sitemap_flow(
                     for pdf_link in pdf_links
                 ],
                 process_pdfs=process_pdfs,
-                max_pdf_documents=max_pdf_documents,
-                max_pdfs_per_page=max_pdfs_per_page,
+                max_pdf_documents=resolved_max_pdfs,
+                max_pdfs_per_page=resolved_max_pdfs_per_page,
+                request_timeout=crawl_config.request_timeout,
+                retry_count=crawl_config.retry_count,
+                crawl_config=crawl_config,
                 verbose_pdf_logging=verbose_pdf_logging,
             )
             _log_pdf_processing_summary(
                 logger=flow_logger,
                 project_id=resolved_project_id,
                 summary=summary,
-                max_pdf_documents=max_pdf_documents,
-                max_pdfs_per_page=max_pdfs_per_page,
+                max_pdf_documents=resolved_max_pdfs,
+                max_pdfs_per_page=resolved_max_pdfs_per_page,
             )
 
             flow_logger.info("Upserted %d sitemap URLs", len(limited_sitemap_entries))
@@ -208,10 +232,17 @@ def sitemap_flow(
             "No sitemap configured/found. Falling back to internal link discovery.",
         )
 
-        discovery_service = UrlDiscoveryService()
+        discovery_service = UrlDiscoveryService(scope_config=crawl_config)
         discovered_pages = discovery_service.discover_without_sitemap(
-            seed_url=seed_url,
-            max_urls=max_discovered_urls,
+            seed_url=resolved_seed_url,
+            max_urls=resolved_max_urls,
+            max_depth=crawl_config.max_depth,
+            timeout_seconds=crawl_config.request_timeout,
+            pdf_head_timeout_seconds=min(crawl_config.request_timeout, 5),
+            retry_count=crawl_config.retry_count,
+            respect_robots_txt=crawl_config.respect_robots_txt,
+            max_pdfs=resolved_max_pdfs,
+            max_pdfs_per_page=resolved_max_pdfs_per_page,
             project_id=str(resolved_project_id),
         )
 
@@ -251,16 +282,19 @@ def sitemap_flow(
             source_pages_by_url=fallback_source_pages_by_url,
             pdf_links=[pdf_link for page in discovered_pages for pdf_link in page.pdf_links],
             process_pdfs=process_pdfs,
-            max_pdf_documents=max_pdf_documents,
-            max_pdfs_per_page=max_pdfs_per_page,
+            max_pdf_documents=resolved_max_pdfs,
+            max_pdfs_per_page=resolved_max_pdfs_per_page,
+            request_timeout=crawl_config.request_timeout,
+            retry_count=crawl_config.retry_count,
+            crawl_config=crawl_config,
             verbose_pdf_logging=verbose_pdf_logging,
         )
         _log_pdf_processing_summary(
             logger=flow_logger,
             project_id=resolved_project_id,
             summary=summary,
-            max_pdf_documents=max_pdf_documents,
-            max_pdfs_per_page=max_pdfs_per_page,
+            max_pdf_documents=resolved_max_pdfs,
+            max_pdfs_per_page=resolved_max_pdfs_per_page,
         )
 
         flow_logger.info("Upserted %d discovered URLs", len(discovered_pages))
@@ -279,9 +313,9 @@ def sitemap_flow(
 @flow(name="pdf-processing-flow")
 def pdf_processing_flow(
     project_id: UUID,
-    seed_url: str,
-    max_pdf_documents: int | None = DEFAULT_MAX_PDF_DOCUMENTS,
-    max_pdfs_per_page: int | None = DEFAULT_MAX_PDFS_PER_PAGE,
+    seed_url: str | None = None,
+    max_pdf_documents: int | None = None,
+    max_pdfs_per_page: int | None = None,
     verbose_pdf_logging: bool = False,
 ) -> dict[str, int]:
     _ensure_application_logging_configured(verbose_pdf_logging=verbose_pdf_logging)
@@ -301,12 +335,26 @@ def pdf_processing_flow(
         if project is None:
             raise ValueError(f"Project not found: {project_id}")
 
+        crawl_config = ProjectCrawlConfig.from_project(project)
+        resolved_max_pdfs = (
+            crawl_config.max_pdfs if max_pdf_documents is None else max_pdf_documents
+        )
+        resolved_max_pdfs_per_page = (
+            crawl_config.max_pdfs_per_page
+            if max_pdfs_per_page is None
+            else max_pdfs_per_page
+        )
         source_pages = URLRepository.find_by_project(session=session, project_id=project_id)
         source_pages_by_url = {source_page.url: source_page for source_page in source_pages}
-        discovery_service = UrlDiscoveryService()
+        discovery_service = UrlDiscoveryService(scope_config=crawl_config)
         pdf_links_by_page_url = discovery_service.discover_pdf_links_for_pages(
             page_urls=list(source_pages_by_url),
-            allowed_netloc=_allowed_netloc(seed_url=seed_url, project_domain=project.domain),
+            timeout_seconds=crawl_config.request_timeout,
+            pdf_head_timeout_seconds=min(crawl_config.request_timeout, 5),
+            retry_count=crawl_config.retry_count,
+            respect_robots_txt=crawl_config.respect_robots_txt,
+            max_pdfs_per_page=resolved_max_pdfs_per_page,
+            max_pdfs=resolved_max_pdfs,
             project_id=str(project_id),
         )
         summary = _process_discovered_pdf_links(
@@ -318,16 +366,19 @@ def pdf_processing_flow(
                 pdf_link for pdf_links in pdf_links_by_page_url.values() for pdf_link in pdf_links
             ],
             process_pdfs=True,
-            max_pdf_documents=max_pdf_documents,
-            max_pdfs_per_page=max_pdfs_per_page,
+            max_pdf_documents=resolved_max_pdfs,
+            max_pdfs_per_page=resolved_max_pdfs_per_page,
+            request_timeout=crawl_config.request_timeout,
+            retry_count=crawl_config.retry_count,
+            crawl_config=crawl_config,
             verbose_pdf_logging=verbose_pdf_logging,
         )
         _log_pdf_processing_summary(
             logger=flow_logger,
             project_id=project_id,
             summary=summary,
-            max_pdf_documents=max_pdf_documents,
-            max_pdfs_per_page=max_pdfs_per_page,
+            max_pdf_documents=resolved_max_pdfs,
+            max_pdfs_per_page=resolved_max_pdfs_per_page,
         )
         metrics = _summary_to_metrics(discovered_url_count=0, summary=summary)
         flow_logger.info(
@@ -381,14 +432,21 @@ def _get_flow_logger() -> Logger | LoggerAdapter[Any]:
 
 def _fetch_sitemap_entries(
     sitemap_url: str | None,
+    crawl_config: ProjectCrawlConfig,
 ) -> list[dict[str, Any]]:
     if sitemap_url is None or not sitemap_url.strip():
         return []
 
-    sitemap_service = SitemapService()
+    sitemap_service = SitemapService(
+        timeout_seconds=crawl_config.request_timeout,
+        retry_count=crawl_config.retry_count,
+    )
 
     try:
-        return sitemap_service.fetch_all(sitemap_url)
+        return sitemap_service.fetch_all(
+            sitemap_url,
+            is_url_allowed=lambda url: is_url_host_allowed(url, crawl_config),
+        )
     except Exception:
         return []
 
@@ -411,12 +469,8 @@ def _parse_lastmod(value: Any) -> datetime | None:
 
 def _filter_sitemap_entries(
     sitemap_entries: list[dict[str, Any]],
-    include_prefixes: list[str],
-    exclude_prefixes: list[str],
+    crawl_config: ProjectCrawlConfig,
 ) -> list[dict[str, Any]]:
-    normalized_include_prefixes = _normalize_prefixes(include_prefixes)
-    normalized_exclude_prefixes = _normalize_prefixes(exclude_prefixes)
-
     filtered_entries: list[dict[str, Any]] = []
 
     for entry in sitemap_entries:
@@ -425,14 +479,12 @@ def _filter_sitemap_entries(
         if not url:
             continue
 
-        path = _normalize_url_path(url)
-
-        if normalized_include_prefixes and not any(
-            path.startswith(prefix) for prefix in normalized_include_prefixes
-        ):
-            continue
-
-        if any(path.startswith(prefix) for prefix in normalized_exclude_prefixes):
+        scope_result = calculate_url_priority(url, config=crawl_config)
+        if not scope_result.is_allowed:
+            logger.debug(
+                "url_rejected_by_scope",
+                extra={"url": url, "reason": scope_result.reason, "source": "sitemap"},
+            )
             continue
 
         filtered_entries.append(entry)
@@ -442,6 +494,7 @@ def _filter_sitemap_entries(
 
 def _prioritize_sitemap_entries(
     sitemap_entries: list[dict[str, Any]],
+    crawl_config: ProjectCrawlConfig,
 ) -> list[_PrioritizedSitemapEntry]:
     prioritized_entries: list[_PrioritizedSitemapEntry] = []
 
@@ -451,9 +504,9 @@ def _prioritize_sitemap_entries(
         if not raw_url:
             continue
 
-        priority_result = calculate_url_priority(raw_url)
+        priority_result = calculate_url_priority(raw_url, config=crawl_config)
 
-        if priority_result.normalized_url is None:
+        if priority_result.normalized_url is None or not priority_result.is_allowed:
             continue
 
         prioritized_entries.append(
@@ -486,30 +539,9 @@ def _prioritize_sitemap_entries(
     )
 
 
-def _normalize_prefixes(prefixes: list[str]) -> list[str]:
-    normalized_prefixes: list[str] = []
-
-    for prefix in prefixes:
-        cleaned_prefix = prefix.strip()
-
-        if not cleaned_prefix:
-            continue
-
-        if not cleaned_prefix.startswith("/"):
-            cleaned_prefix = f"/{cleaned_prefix}"
-
-        normalized_prefixes.append(cleaned_prefix.rstrip("/") or "/")
-
-    return normalized_prefixes
-
-
-def _normalize_url_path(url: str) -> str:
-    path = urlparse(url).path.strip() or "/"
-    return path.rstrip("/") or "/"
-
-
 def _prioritize_pdf_links(
     pdf_links: list[DiscoveredPdfLink],
+    crawl_config: ProjectCrawlConfig,
 ) -> list[DiscoveredPdfLink]:
     best_pdf_links_by_url: dict[str, tuple[DiscoveredPdfLink, int]] = {}
 
@@ -522,7 +554,11 @@ def _prioritize_pdf_links(
         if normalized_pdf_url is None:
             continue
 
-        source_priority_result = calculate_url_priority(pdf_link.source_page_url)
+        source_priority_result = calculate_url_priority(
+            pdf_link.source_page_url,
+            config=crawl_config,
+            discovery_depth=pdf_link.discovery_depth,
+        )
         source_priority = min(
             pdf_link.source_priority,
             int(source_priority_result.priority),
@@ -581,9 +617,18 @@ def _process_discovered_pdf_links(
     process_pdfs: bool,
     max_pdf_documents: int | None,
     max_pdfs_per_page: int | None,
+    request_timeout: int = 20,
+    retry_count: int = 0,
+    crawl_config: ProjectCrawlConfig | None = None,
     verbose_pdf_logging: bool = False,
 ) -> PdfProcessingSummary:
-    prioritized_pdf_links = _prioritize_pdf_links(pdf_links)
+    if crawl_config is None:
+        first_host = urlparse(pdf_links[0].source_page_url).hostname if pdf_links else "localhost"
+        crawl_config = ProjectCrawlConfig(
+            allowed_hosts=(first_host or "localhost",),
+            respect_robots_txt=False,
+        )
+    prioritized_pdf_links = _prioritize_pdf_links(pdf_links, crawl_config=crawl_config)
     summary = PdfProcessingSummary(
         discovered_pdf_count=len(prioritized_pdf_links),
     )
@@ -602,7 +647,11 @@ def _process_discovered_pdf_links(
         },
     )
 
-    pdf_service = PdfDocumentService()
+    pdf_service = PdfDocumentService(
+        timeout_seconds=request_timeout,
+        retry_count=retry_count,
+        allowed_hosts=crawl_config.allowed_hosts,
+    )
     processed_pdf_urls: set[str] = set()
     processed_pdf_count_by_page_url: dict[str, int] = {}
 
@@ -950,16 +999,3 @@ def _source_page_id(
         return None
 
     return source_page.id
-
-
-def _allowed_netloc(
-    seed_url: str,
-    project_domain: str,
-) -> str:
-    seed_netloc = urlparse(seed_url).netloc
-
-    return seed_netloc or project_domain
-
-
-if __name__ == "__main__":
-    sitemap_flow()

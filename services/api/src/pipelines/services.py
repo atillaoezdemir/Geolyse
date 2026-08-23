@@ -77,8 +77,8 @@ def trigger_pipeline_run(
 ) -> PipelineRunTriggerResponseDto:
     pipeline = _get_supported_pipeline(pipeline_name)
 
-    if pipeline.pipeline_name == "project-analysis" and request.project_id is None:
-        raise InvalidPipelineRequestError("project_id is required for project-analysis")
+    if request.project_id is None:
+        raise InvalidPipelineRequestError("project_id is required for project analysis")
 
     if request.project_id is not None:
         with get_session() as session:

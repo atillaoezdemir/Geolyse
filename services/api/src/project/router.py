@@ -6,7 +6,7 @@ from services.api.src.project.schemas import (
     ProjectCreateDto,
     ProjectResponseDto,
     ProjectUpdateDto,
-    ProjectUrlFiltersUpdateDto,
+    ProjectCrawlConfigUpdateDto,
 )
 from services.api.src.project.services import (
     DuplicateProjectError,
@@ -16,7 +16,7 @@ from services.api.src.project.services import (
     get_all_projects,
     get_project_by_id,
     update_project,
-    update_project_url_filters,
+    update_project_crawl_config,
 )
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
@@ -61,9 +61,11 @@ def delete_project_endpoint(project_id: UUID) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.put("/{project_id}/url-filters", response_model=ProjectResponseDto)
-def put_project_url_filters(project_id: UUID, payload: ProjectUrlFiltersUpdateDto) -> ProjectResponseDto:
-    project = update_project_url_filters(project_id, payload)
+@router.put("/{project_id}/crawl-config", response_model=ProjectResponseDto)
+def put_project_crawl_config(
+    project_id: UUID, payload: ProjectCrawlConfigUpdateDto
+) -> ProjectResponseDto:
+    project = update_project_crawl_config(project_id, payload)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
     return project

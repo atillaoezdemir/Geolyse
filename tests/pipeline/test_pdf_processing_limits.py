@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 import packages.core.db.models  # noqa: F401
 from flows.sitemap.pdf_document_service import ParsedPdfDocument
 from flows.sitemap.url_discovery_service import DiscoveredPdfLink
+from packages.core.crawl_config import ProjectCrawlConfig
 from packages.core.db.models.Base import Base
 from packages.core.db.models.Project import Project, ProjectStatus
 from packages.core.db.models.URL import URL, URLStatus
@@ -99,10 +101,12 @@ def test_total_pdf_limit_processes_high_priority_pdf_first(mocker) -> None:
             DiscoveredPdfLink(
                 source_page_url="https://www.thws.de/generic/",
                 pdf_url="https://www.thws.de/docs/low.pdf",
+                source_priority=60,
             ),
             DiscoveredPdfLink(
                 source_page_url=source_page.url,
                 pdf_url="https://www.thws.de/docs/high.pdf",
+                source_priority=20,
             ),
         ],
         process_pdfs=True,
@@ -120,18 +124,24 @@ def test_duplicate_pdf_retains_highest_source_priority() -> None:
             DiscoveredPdfLink(
                 source_page_url="https://www.thws.de/generic/",
                 pdf_url="https://www.thws.de/docs/shared.pdf#page=2",
+                source_priority=60,
             ),
             DiscoveredPdfLink(
                 source_page_url="https://fiw.thws.de/studienangebot/",
                 pdf_url="https://www.thws.de/docs/shared.pdf",
+                source_priority=20,
             ),
-        ]
+        ],
+        crawl_config=ProjectCrawlConfig(
+            allowed_hosts=("www.thws.de", "fiw.thws.de"),
+            respect_robots_txt=False,
+        ),
     )
 
     assert len(prioritized_links) == 1
     assert prioritized_links[0].pdf_url == "https://www.thws.de/docs/shared.pdf"
     assert prioritized_links[0].source_page_url == "https://fiw.thws.de/studienangebot/"
-    assert prioritized_links[0].source_priority == 10
+    assert prioritized_links[0].source_priority == 20
 
 
 def test_limits_pdfs_per_page(mocker) -> None:
@@ -328,6 +338,47 @@ def test_flow_logger_uses_prefect_run_logger_when_context_exists(mocker) -> None
     mocker.patch.object(sitemap_flow, "get_run_logger", return_value=prefect_logger)
 
     assert sitemap_flow._get_flow_logger() is prefect_logger
+
+
+def test_pdf_processing_flow_uses_project_crawl_config(mocker) -> None:
+    session, project_id, _ = _create_session_with_project_and_page()
+    project = session.get(Project, project_id)
+    assert project is not None
+    project.allowed_hosts = ["www.thws.de", "fiw.thws.de"]
+    project.max_pdfs = 7
+    project.max_pdfs_per_page = 2
+    project.respect_robots_txt = False
+    project.request_timeout = 8
+    project.retry_count = 1
+    session.commit()
+
+    @contextmanager
+    def session_context():
+        yield session
+
+    mocker.patch.object(sitemap_flow, "get_session", side_effect=session_context)
+    discovery_service_type = mocker.patch.object(sitemap_flow, "UrlDiscoveryService")
+    discovery_service_type.return_value.discover_pdf_links_for_pages.return_value = {}
+    process_links = mocker.patch.object(
+        sitemap_flow,
+        "_process_discovered_pdf_links",
+        return_value=sitemap_flow.PdfProcessingSummary(),
+    )
+
+    sitemap_flow.pdf_processing_flow.fn(project_id=project_id)
+
+    scope_config = discovery_service_type.call_args.kwargs["scope_config"]
+    assert scope_config.allowed_hosts == ("www.thws.de", "fiw.thws.de")
+    discovery_kwargs = (
+        discovery_service_type.return_value.discover_pdf_links_for_pages.call_args.kwargs
+    )
+    assert discovery_kwargs["timeout_seconds"] == 8
+    assert discovery_kwargs["retry_count"] == 1
+    assert discovery_kwargs["respect_robots_txt"] is False
+    assert discovery_kwargs["max_pdfs"] == 7
+    assert discovery_kwargs["max_pdfs_per_page"] == 2
+    assert process_links.call_args.kwargs["max_pdf_documents"] == 7
+    assert process_links.call_args.kwargs["max_pdfs_per_page"] == 2
 
 
 def _create_session_with_project_and_page(

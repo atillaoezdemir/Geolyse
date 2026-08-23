@@ -4,32 +4,18 @@ from dataclasses import dataclass
 from enum import IntEnum
 from urllib.parse import urldefrag, urljoin, urlparse, urlunparse
 
+from packages.core.crawl_config import ProjectCrawlConfig, path_matches_prefix
+
 
 class CrawlPriority(IntEnum):
-    """Lower numeric values are processed before higher numeric values."""
+    """Generic priorities; lower numeric values are processed first."""
 
-    FIW_STUDY_PROGRAMS = 10
-    THWS_PROSPECTIVE_STUDENTS = 20
-    FIW_GENERAL = 30
-    THWS_GENERAL = 40
+    INCLUDED_PATH = 20
+    ROOT_PAGE = 30
+    SHALLOW_PAGE = 40
+    DEEP_PAGE = 60
+    PDF_DOCUMENT = 70
     FALLBACK = 100
-
-
-@dataclass(frozen=True)
-class CrawlPriorityRule:
-    hostname: str
-    path_prefix: str
-    priority: CrawlPriority
-    reason: str
-
-
-@dataclass(frozen=True)
-class CrawlScopeConfig:
-    allowed_domains: tuple[str, ...]
-    priority_rules: tuple[CrawlPriorityRule, ...]
-    fallback_priority: CrawlPriority = CrawlPriority.FALLBACK
-    fallback_reason: str = "fallback"
-    canonical_https_hosts: tuple[str, ...] = ("www.thws.de", "thws.de", "fiw.thws.de")
 
 
 @dataclass(frozen=True)
@@ -40,37 +26,6 @@ class UrlPriorityResult:
     is_allowed: bool
 
 
-DEFAULT_THWS_CRAWL_SCOPE = CrawlScopeConfig(
-    allowed_domains=("www.thws.de", "fiw.thws.de", "thws.de"),
-    priority_rules=(
-        CrawlPriorityRule(
-            hostname="fiw.thws.de",
-            path_prefix="/studienangebot/",
-            priority=CrawlPriority.FIW_STUDY_PROGRAMS,
-            reason="fiw_study_programs",
-        ),
-        CrawlPriorityRule(
-            hostname="www.thws.de",
-            path_prefix="/studieninteressierte/",
-            priority=CrawlPriority.THWS_PROSPECTIVE_STUDENTS,
-            reason="thws_prospective_students",
-        ),
-        CrawlPriorityRule(
-            hostname="fiw.thws.de",
-            path_prefix="/",
-            priority=CrawlPriority.FIW_GENERAL,
-            reason="fiw_general",
-        ),
-        CrawlPriorityRule(
-            hostname="www.thws.de",
-            path_prefix="/",
-            priority=CrawlPriority.THWS_GENERAL,
-            reason="thws_general",
-        ),
-    ),
-)
-
-
 def normalize_url_for_crawl(
     url: str,
     *,
@@ -78,112 +33,112 @@ def normalize_url_for_crawl(
     preserve_query: bool = False,
 ) -> str | None:
     value = url.strip()
-
     if not value:
         return None
 
     absolute_url = urljoin(base_url, value) if base_url else value
     without_fragment, _ = urldefrag(absolute_url)
     parsed_url = urlparse(without_fragment)
-
     if not parsed_url.scheme and not parsed_url.netloc:
         parsed_url = urlparse(f"https://{without_fragment}")
 
     scheme = (parsed_url.scheme or "https").lower()
-    netloc = parsed_url.netloc.lower()
-
-    if not netloc:
+    if scheme not in {"http", "https"} or not parsed_url.hostname:
         return None
 
-    if netloc == "thws.de":
-        netloc = "www.thws.de"
-
-    if scheme == "http" and netloc in DEFAULT_THWS_CRAWL_SCOPE.canonical_https_hosts:
-        scheme = "https"
+    try:
+        hostname = parsed_url.hostname.encode("idna").decode("ascii").lower().rstrip(".")
+        port = parsed_url.port
+    except (UnicodeError, ValueError):
+        return None
+    if port is None or (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
+        netloc = hostname
+    else:
+        netloc = f"{hostname}:{port}"
 
     path = parsed_url.path or ""
-
     if path in {"", "/"}:
         path = ""
     elif not preserve_query:
         path = path.rstrip("/")
         last_segment = path.rsplit("/", 1)[-1]
-
         if "." not in last_segment:
             path = f"{path}/"
 
     query = parsed_url.query if preserve_query else ""
-
     return urlunparse((scheme, netloc, path, "", query, ""))
 
 
 def calculate_url_priority(
     url: str,
-    config: CrawlScopeConfig = DEFAULT_THWS_CRAWL_SCOPE,
+    config: ProjectCrawlConfig | None = None,
+    *,
+    discovery_depth: int = 0,
 ) -> UrlPriorityResult:
     normalized_url = normalize_url_for_crawl(url)
-
     if normalized_url is None:
-        return UrlPriorityResult(
-            normalized_url=None,
-            priority=config.fallback_priority,
-            reason="malformed_url",
-            is_allowed=False,
-        )
+        return UrlPriorityResult(None, CrawlPriority.FALLBACK, "malformed_url", False)
 
     parsed_url = urlparse(normalized_url)
     hostname = (parsed_url.hostname or "").lower()
-    normalized_allowed_domains = {domain.lower() for domain in config.allowed_domains}
-    is_allowed = hostname in normalized_allowed_domains
+    path = parsed_url.path or "/"
 
-    for rule in config.priority_rules:
-        if hostname != rule.hostname.lower():
-            continue
-
-        if _path_matches_prefix(path=parsed_url.path or "/", prefix=rule.path_prefix):
+    if config is not None:
+        if parsed_url.port is not None:
             return UrlPriorityResult(
-                normalized_url=normalized_url,
-                priority=rule.priority,
-                reason=rule.reason,
-                is_allowed=is_allowed,
+                normalized_url, CrawlPriority.FALLBACK, "port_not_allowed", False
+            )
+        allowed_hosts = {host.lower() for host in config.allowed_hosts}
+        if hostname not in allowed_hosts:
+            return UrlPriorityResult(
+                normalized_url, CrawlPriority.FALLBACK, "host_not_allowed", False
+            )
+        if any(path_matches_prefix(path, prefix) for prefix in config.exclude_path_prefixes):
+            return UrlPriorityResult(normalized_url, CrawlPriority.FALLBACK, "path_excluded", False)
+        if config.include_path_prefixes and not any(
+            path_matches_prefix(path, prefix) for prefix in config.include_path_prefixes
+        ):
+            return UrlPriorityResult(
+                normalized_url, CrawlPriority.FALLBACK, "path_not_included", False
             )
 
-    return UrlPriorityResult(
-        normalized_url=normalized_url,
-        priority=config.fallback_priority,
-        reason=config.fallback_reason,
-        is_allowed=is_allowed,
+    priority, reason = _generic_priority(
+        path=path,
+        discovery_depth=discovery_depth,
+        include_path_prefixes=config.include_path_prefixes if config else (),
     )
+    return UrlPriorityResult(normalized_url, priority, reason, True)
 
 
-def is_url_allowed_by_scope(
-    url: str,
-    config: CrawlScopeConfig = DEFAULT_THWS_CRAWL_SCOPE,
-) -> bool:
+def is_url_allowed_by_scope(url: str, config: ProjectCrawlConfig) -> bool:
     return calculate_url_priority(url=url, config=config).is_allowed
 
 
-def _path_matches_prefix(
+def is_url_host_allowed(url: str, config: ProjectCrawlConfig) -> bool:
+    normalized_url = normalize_url_for_crawl(url)
+    if normalized_url is None:
+        return False
+    parsed_url = urlparse(normalized_url)
+    if parsed_url.port is not None:
+        return False
+    return (parsed_url.hostname or "").lower() in {
+        host.lower() for host in config.allowed_hosts
+    }
+
+
+def _generic_priority(
+    *,
     path: str,
-    prefix: str,
-) -> bool:
-    normalized_path = _normalize_path(path)
-    normalized_prefix = _normalize_path(prefix)
-
-    if normalized_prefix == "/":
-        return True
-
-    return normalized_path == normalized_prefix or normalized_path.startswith(
-        f"{normalized_prefix}/",
-    )
-
-
-def _normalize_path(
-    path: str,
-) -> str:
-    stripped_path = (path or "/").strip()
-
-    if not stripped_path.startswith("/"):
-        stripped_path = f"/{stripped_path}"
-
-    return stripped_path.rstrip("/") or "/"
+    discovery_depth: int,
+    include_path_prefixes: tuple[str, ...],
+) -> tuple[CrawlPriority, str]:
+    specific_prefixes = tuple(prefix for prefix in include_path_prefixes if prefix != "/")
+    if any(path_matches_prefix(path, prefix) for prefix in specific_prefixes):
+        return CrawlPriority.INCLUDED_PATH, "configured_include_path"
+    if path in {"", "/"}:
+        return CrawlPriority.ROOT_PAGE, "root_page"
+    if path.lower().endswith(".pdf"):
+        return CrawlPriority.PDF_DOCUMENT, "pdf_document"
+    if discovery_depth <= 1 or len([part for part in path.split("/") if part]) <= 2:
+        return CrawlPriority.SHALLOW_PAGE, "shallow_page"
+    return CrawlPriority.DEEP_PAGE, "deep_page"
