@@ -5,8 +5,7 @@ from typing import Generator
 import pytest
 from fastapi.testclient import TestClient
 
-
-os.environ["LOCAL_DATABASE_URL"] = "sqlite:///:memory:"
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["AUTH_JWT_SECRET"] = "test-secret-that-is-at-least-32-bytes-long"
 
 

@@ -53,8 +53,7 @@ POSTGRES_USER=user
 POSTGRES_PASSWORD=CHANGE_ME
 POSTGRES_DB=app
 
-DATABASE_URL=postgresql://user:CHANGE_ME@db:5432/app
-LOCAL_DATABASE_URL=postgresql://user:CHANGE_ME@localhost:5433/app
+DATABASE_URL=postgresql+psycopg://user:CHANGE_ME@db:5432/app
 PREFECT_API_DATABASE_CONNECTION_URL=postgresql+asyncpg://user:CHANGE_ME@db:5432/prefect
 
 AUTH_JWT_SECRET=PASTE_OPENSSL_OUTPUT_HERE
@@ -147,6 +146,11 @@ The current revision should match the revision marked `(head)`.
 
 ## Apply migrations
 
+`DATABASE_URL` is the single application database source for the API, Alembic, pipeline flows, and
+workers. It may point to local PostgreSQL or a remote SSL-enabled PostgreSQL service. The Prefect
+server metadata database remains independently configured through
+`PREFECT_API_DATABASE_CONNECTION_URL`.
+
 The API image applies migrations automatically at startup. To apply them explicitly while the API
 container is running:
 
@@ -203,7 +207,7 @@ For a Poetry-based local setup, apply the migration and run the same CLI module 
 
 ```bash
 set -a; source .env; set +a
-DATABASE_URL="$LOCAL_DATABASE_URL" poetry run alembic upgrade head
+poetry run alembic upgrade head
 poetry run python -m services.api.src.auth.create_admin create --username admin
 ```
 

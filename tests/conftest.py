@@ -7,8 +7,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from packages.core.db.models.Base import Base
 
-
-os.environ.setdefault("LOCAL_DATABASE_URL", "sqlite:///:memory:")
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 
 
 @pytest.fixture

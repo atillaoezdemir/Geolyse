@@ -221,6 +221,53 @@ def test_discovers_pdf_links_from_stored_html_without_refetching() -> None:
     assert links_by_page[source_page.url][0].pdf_url == "https://www.thws.de/docs/handbook.pdf"
 
 
+def test_snapshot_pdf_discovery_reuses_head_results_across_pages(mocker) -> None:
+    session, project_id, first_page = _create_session_with_project_and_page()
+    second_page = URL(
+        id=uuid4(),
+        project_id=project_id,
+        url="https://www.thws.de/kontakt/",
+        status=URLStatus.DONE,
+    )
+    session.add(second_page)
+    shared_html = '<a href="/download/handbook">Download handbook</a>'
+    session.add_all(
+        [
+            URLContentSnapshot(
+                id=uuid4(),
+                url_id=page.id,
+                raw_html=shared_html,
+                text_content="Handbook",
+                source_hash=str(index) * 64,
+                extractor_version="test",
+                is_complete=True,
+                fetched_at=datetime.now(timezone.utc),
+            )
+            for index, page in enumerate((first_page, second_page), start=1)
+        ]
+    )
+    session.flush()
+    head_check = mocker.patch.object(
+        sitemap_flow.UrlDiscoveryService,
+        "_is_pdf_content_type",
+        return_value=True,
+    )
+
+    links_by_page = sitemap_flow._discover_pdf_links_from_snapshots(
+        session=session,
+        source_pages=[first_page, second_page],
+        crawl_config=ProjectCrawlConfig(
+            allowed_hosts=("www.thws.de",),
+            max_pdfs=10,
+            respect_robots_txt=False,
+        ),
+    )
+
+    assert head_check.call_count == 1
+    assert links_by_page[first_page.url][0].pdf_url == "https://www.thws.de/download/handbook"
+    assert links_by_page[second_page.url][0].pdf_url == "https://www.thws.de/download/handbook"
+
+
 def _process(
     session: Session,
     project_id: UUID,

@@ -13,10 +13,6 @@ import packages.core.db.models  # noqa: F401
 load_dotenv()
 
 
-def _is_running_in_docker() -> bool:
-    return os.path.exists("/.dockerenv") or os.getenv("RUNNING_IN_DOCKER") == "true"
-
-
 def _read_non_empty_env(name: str) -> str | None:
     value = os.getenv(name)
 
@@ -27,12 +23,11 @@ def _read_non_empty_env(name: str) -> str | None:
 
 
 def _read_database_url() -> str:
-    env_name = "DATABASE_URL" if _is_running_in_docker() else "LOCAL_DATABASE_URL"
-    database_url = _read_non_empty_env(env_name)
+    database_url = _read_non_empty_env("DATABASE_URL")
 
     if database_url is None:
         raise RuntimeError(
-            f"{env_name} must be set in the environment or .env before creating a DB session."
+            "DATABASE_URL must be set in the environment or .env before creating a DB session."
         )
 
     return database_url
