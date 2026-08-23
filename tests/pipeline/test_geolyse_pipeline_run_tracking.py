@@ -49,8 +49,9 @@ def _create_project(db_session) -> Project:
         sitemap_url="https://example.com/sitemap.xml",
         keywords=[],
         data_sources=[],
-        include_url_prefixes=[],
-        exclude_url_prefixes=[],
+        allowed_hosts=["example.com"],
+        include_path_prefixes=["/"],
+        exclude_path_prefixes=[],
     )
     db_session.add(project)
     db_session.flush()
@@ -77,12 +78,12 @@ class TestGeolysePipelineRunTracking:
         )
         mocker.patch("flows.geolyse_pipeline_flow.get_run_logger", return_value=mocker.Mock())
         mocker.patch("flows.geolyse_pipeline_flow._current_prefect_flow_run_id", return_value=None)
-        mocker.patch(
+        sitemap = mocker.patch(
             "flows.geolyse_pipeline_flow.sitemap_flow",
             return_value={"discovered_url_count": 1},
         )
         mocker.patch("flows.geolyse_pipeline_flow.worker_flow", side_effect=_noop_worker_flow)
-        mocker.patch(
+        pdf_processing = mocker.patch(
             "flows.geolyse_pipeline_flow.pdf_processing_flow",
             return_value={"discovered_pdf_count": 0, "parsed_pdf_count": 0},
         )
@@ -99,7 +100,6 @@ class TestGeolysePipelineRunTracking:
             geolyse_pipeline_flow.fn(
                 pipeline_run_id=pipeline_run.id,
                 project_id=project.id,
-                discovery_limit=1,
                 worker_limit=1,
                 classification_limit=1,
             )
@@ -108,6 +108,8 @@ class TestGeolysePipelineRunTracking:
         assert pipeline_run.status == PipelineRunStatus.SUCCEEDED
         assert pipeline_run.started_at is not None
         assert pipeline_run.completed_at is not None
+        assert sitemap.call_args.kwargs["max_discovered_urls"] is None
+        assert pdf_processing.call_args.kwargs["max_pdf_documents"] is None
         stages = PipelineRunRepository.find_stages(db_session, pipeline_run.id)
         assert [stage.stage_name for stage in stages] == [
             "discovery",

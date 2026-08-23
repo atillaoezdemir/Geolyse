@@ -1,23 +1,35 @@
+from collections.abc import Callable
+
 from flows.sitemap.client import SitemapClient
 from flows.sitemap.parser import SitemapParser
 
 
 class SitemapService:
-
-    def __init__(self):
+    def __init__(self, timeout_seconds: int = 10, retry_count: int = 2):
         self.client = SitemapClient()
         self.parser = SitemapParser()
+        self.timeout_seconds = timeout_seconds
+        self.retry_count = retry_count
 
-    def fetch_all(self, url: str, visited=None):
+    def fetch_all(
+        self,
+        url: str,
+        visited: set[str] | None = None,
+        is_url_allowed: Callable[[str], bool] | None = None,
+    ) -> list[dict[str, str | None]]:
         if visited is None:
             visited = set()
 
-        if url in visited:
+        if url in visited or (is_url_allowed is not None and not is_url_allowed(url)):
             return []
 
         visited.add(url)
 
-        xml = self.client.fetch(url)
+        xml = self.client.fetch(
+            url,
+            retries=self.retry_count,
+            timeout=self.timeout_seconds,
+        )
         if not xml:
             return []
 
@@ -31,7 +43,7 @@ class SitemapService:
             results = []
             for link in links:
                 if "sitemap" in link:
-                    results.extend(self.fetch_all(link, visited))
+                    results.extend(self.fetch_all(link, visited, is_url_allowed))
 
             return results
 

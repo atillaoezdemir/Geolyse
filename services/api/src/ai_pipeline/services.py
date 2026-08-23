@@ -182,7 +182,10 @@ def get_or_create_site_project(
 ) -> tuple[UUID, str, str, str, str]:
     normalized_url = _normalize_website_url(website_url)
     parsed = urlparse(normalized_url)
-    domain = parsed.netloc.lower()
+    if not parsed.hostname:
+        raise ValueError("website_url must include a hostname")
+    domain = parsed.hostname.lower()
+    include_path = parsed.path.rstrip("/") or "/"
     project_name = name or domain
 
     with get_session() as session:
@@ -195,13 +198,17 @@ def get_or_create_site_project(
                 base_url=normalized_url,
                 website_url=normalized_url,
                 sitemap_url=sitemap_url or "",
-                include_url_prefixes=[normalized_url],
-                exclude_url_prefixes=[],
+                allowed_hosts=[domain],
+                include_path_prefixes=[include_path],
+                exclude_path_prefixes=[],
             )
         else:
-            prefixes = list(project.include_url_prefixes or [])
-            if normalized_url not in prefixes:
-                project.include_url_prefixes = [*prefixes, normalized_url]
+            prefixes = list(project.include_path_prefixes or [])
+            if include_path not in prefixes:
+                project.include_path_prefixes = [*prefixes, include_path]
+            hosts = list(project.allowed_hosts or [])
+            if domain not in hosts:
+                project.allowed_hosts = [*hosts, domain]
             if sitemap_url:
                 project.sitemap_url = sitemap_url
             project.website_url = normalized_url

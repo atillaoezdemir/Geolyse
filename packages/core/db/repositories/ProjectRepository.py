@@ -124,8 +124,17 @@ class ProjectRepository(BaseRepository[Project]):
         website_url: str | None = None,
         keywords: list[str] | None = None,
         data_sources: list[dict[str, Any]] | None = None,
-        include_url_prefixes: list[str] | None = None,
-        exclude_url_prefixes: list[str] | None = None,
+        allowed_hosts: list[str] | None = None,
+        include_path_prefixes: list[str] | None = None,
+        exclude_path_prefixes: list[str] | None = None,
+        max_urls: int = 200,
+        max_depth: int = 4,
+        max_pdfs: int = 10,
+        max_pdfs_per_page: int = 3,
+        respect_robots_txt: bool = True,
+        request_timeout: int = 10,
+        retry_count: int = 2,
+        concurrency_limit: int = 5,
         scan_interval_minutes: int | None = None,
     ) -> Project:
         project = Project(
@@ -137,8 +146,17 @@ class ProjectRepository(BaseRepository[Project]):
             website_url=website_url or base_url,
             keywords=keywords or [],
             data_sources=data_sources or [],
-            include_url_prefixes=include_url_prefixes or [],
-            exclude_url_prefixes=exclude_url_prefixes or [],
+            allowed_hosts=allowed_hosts or [domain],
+            include_path_prefixes=include_path_prefixes or ["/"],
+            exclude_path_prefixes=exclude_path_prefixes or [],
+            max_urls=max_urls,
+            max_depth=max_depth,
+            max_pdfs=max_pdfs,
+            max_pdfs_per_page=max_pdfs_per_page,
+            respect_robots_txt=respect_robots_txt,
+            request_timeout=request_timeout,
+            retry_count=retry_count,
+            concurrency_limit=concurrency_limit,
             scan_interval_minutes=scan_interval_minutes,
             status=ProjectStatus.ACTIVE,
         )
@@ -157,8 +175,9 @@ class ProjectRepository(BaseRepository[Project]):
         website_url: str | None = None,
         keywords: list[str] | None = None,
         data_sources: list[dict[str, Any]] | None = None,
-        include_url_prefixes: list[str] | None = None,
-        exclude_url_prefixes: list[str] | None = None,
+        allowed_hosts: list[str] | None = None,
+        include_path_prefixes: list[str] | None = None,
+        exclude_path_prefixes: list[str] | None = None,
         scan_interval_minutes: int | None = None,
     ) -> Project:
         project = ProjectRepository.find_by_domain(
@@ -178,8 +197,9 @@ class ProjectRepository(BaseRepository[Project]):
             website_url=website_url,
             keywords=keywords,
             data_sources=data_sources,
-            include_url_prefixes=include_url_prefixes,
-            exclude_url_prefixes=exclude_url_prefixes,
+            allowed_hosts=allowed_hosts,
+            include_path_prefixes=include_path_prefixes,
+            exclude_path_prefixes=exclude_path_prefixes,
             scan_interval_minutes=scan_interval_minutes,
         )
 
@@ -197,11 +217,10 @@ class ProjectRepository(BaseRepository[Project]):
         )
 
     @staticmethod
-    def update_url_prefix_filters(
+    def update_crawl_config(
         session: Session,
         project_id: UUID,
-        include_url_prefixes: list[str],
-        exclude_url_prefixes: list[str],
+        values: dict[str, Any],
     ) -> Project | None:
         project = ProjectRepository.find_by_id(
             session=session,
@@ -211,8 +230,8 @@ class ProjectRepository(BaseRepository[Project]):
         if project is None:
             return None
 
-        project.include_url_prefixes = include_url_prefixes
-        project.exclude_url_prefixes = exclude_url_prefixes
+        for field_name, value in values.items():
+            setattr(project, field_name, value)
 
         return project
 

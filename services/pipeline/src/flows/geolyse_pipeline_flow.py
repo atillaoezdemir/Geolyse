@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import asyncio
 import inspect
 from collections.abc import Callable
 from decimal import Decimal
-from typing import Any, Awaitable, Coroutine, cast
+from typing import Any, Awaitable, cast
 from uuid import UUID
 
 from prefect import flow, get_run_logger
@@ -14,12 +13,6 @@ from sqlalchemy.orm import Session
 from flows.domain_sample_classification_flow import domain_sample_classification_flow
 from flows.llm_scoring.llm_scoring import page_level_geo_evaluation_flow
 from flows.sitemap_flow import pdf_processing_flow, sitemap_flow
-from flows.thws_project import (
-    THWS_DOMAIN,
-    THWS_SEED_URL,
-    THWS_SITEMAP_URL,
-    get_or_create_thws_project_id,
-)
 from flows.worker_flow import worker_flow
 from infra.db.session import get_session
 from packages.core.db.models.PipelineRun import PipelineRun
@@ -37,7 +30,6 @@ from packages.core.pipeline_runs import (
 )
 
 
-DEFAULT_DISCOVERY_LIMIT = 200
 DEFAULT_WORKER_LIMIT = 20
 DEFAULT_CLASSIFICATION_LIMIT = 200
 DEFAULT_AI_LIMIT = 20
@@ -47,17 +39,17 @@ DEFAULT_AI_LIMIT = 20
 async def geolyse_pipeline_flow(
     pipeline_run_id: UUID | str | None = None,
     project_id: UUID | None = None,
-    sitemap_url: str | None = THWS_SITEMAP_URL,
-    seed_url: str = THWS_SEED_URL,
-    domain: str = THWS_DOMAIN,
-    discovery_limit: int = DEFAULT_DISCOVERY_LIMIT,
+    sitemap_url: str | None = None,
+    seed_url: str | None = None,
+    domain: str | None = None,
+    discovery_limit: int | None = None,
     worker_limit: int = DEFAULT_WORKER_LIMIT,
     classification_limit: int = DEFAULT_CLASSIFICATION_LIMIT,
     ai_limit: int = DEFAULT_AI_LIMIT,
     run_ai: bool = True,
     force_ai: bool = False,
     process_pdfs: bool = True,
-    max_pdf_documents: int | None = 10,
+    max_pdf_documents: int | None = None,
     llm_only: bool = False,
     url_ids: list[UUID | str] | None = None,
 ) -> None:
@@ -71,11 +63,14 @@ async def geolyse_pipeline_flow(
     try:
         pipeline_run_tracker.mark_running()
 
-        resolved_project_id = project_id or get_or_create_thws_project_id()
+        if project_id is None:
+            raise ValueError("project_id is required for project-analysis")
+
+        resolved_project_id = project_id
         project = _load_project(resolved_project_id)
-        resolved_sitemap_url = project.sitemap_url or sitemap_url
-        resolved_seed_url = project.website_url or seed_url
-        resolved_domain = project.domain or domain
+        resolved_sitemap_url = sitemap_url if sitemap_url is not None else project.sitemap_url
+        resolved_seed_url = seed_url or project.website_url or project.base_url
+        resolved_domain = domain or project.domain
 
         logger.info(
             "geolyse_pipeline_started",
@@ -647,16 +642,3 @@ def _build_comparison_report(
         "comparison_to_previous_run": deltas,
         "report_ready": True,
     }
-
-
-if __name__ == "__main__":
-    asyncio.run(
-        cast(
-            Coroutine[Any, Any, None],
-            geolyse_pipeline_flow(
-                discovery_limit=20,
-                worker_limit=20,
-                classification_limit=20,
-            ),
-        )
-    )

@@ -114,6 +114,9 @@ def test_pdf_document_upsert_normalizes_fragments_before_deduplication() -> None
 
         documents = list(session.scalars(select(PdfDocument)).all())
 
-    assert len(documents) == 1
-    assert first_document.id == second_document.id
-    assert documents[0].pdf_url == "https://www.thws.de/docs/module.pdf"
+    assert len(documents) == 2
+    assert first_document.id != second_document.id
+    assert {document.pdf_url for document in documents} == {
+        "http://www.thws.de/docs/module.pdf",
+        "https://www.thws.de/docs/module.pdf",
+    }

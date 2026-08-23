@@ -4,7 +4,7 @@ import enum
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Enum as SqlEnum, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Enum as SqlEnum, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from packages.core.db.models.Base import BaseModel
@@ -79,17 +79,28 @@ class Project(BaseModel):
         default=list,
     )
 
-    include_url_prefixes: Mapped[list[str]] = mapped_column(
+    allowed_hosts: Mapped[list[str]] = mapped_column(
         JSON,
         nullable=False,
         default=list,
     )
 
-    exclude_url_prefixes: Mapped[list[str]] = mapped_column(
+    include_path_prefixes: Mapped[list[str]] = mapped_column(
         JSON,
         nullable=False,
         default=list,
     )
+
+    exclude_path_prefixes: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+
+    max_urls: Mapped[int] = mapped_column(Integer, nullable=False, default=200)
+    max_depth: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
+    max_pdfs: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    max_pdfs_per_page: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    respect_robots_txt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    request_timeout: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    concurrency_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
 
     scan_interval_minutes: Mapped[int | None] = mapped_column(
         Integer,

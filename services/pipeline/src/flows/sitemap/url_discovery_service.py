@@ -8,11 +8,11 @@ from typing import Iterable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlparse
 from urllib.request import Request, urlopen
+from urllib.robotparser import RobotFileParser
 
+from packages.core.crawl_config import ProjectCrawlConfig
 from packages.core.crawl_priority import (
-    DEFAULT_THWS_CRAWL_SCOPE,
     CrawlPriority,
-    CrawlScopeConfig,
     calculate_url_priority,
     normalize_url_for_crawl,
 )
@@ -143,23 +143,44 @@ class UrlDiscoveryService:
     def __init__(
         self,
         user_agent: str = "GeolyseBot/0.1",
-        scope_config: CrawlScopeConfig = DEFAULT_THWS_CRAWL_SCOPE,
+        scope_config: ProjectCrawlConfig | None = None,
     ) -> None:
         self.user_agent = user_agent
         self.scope_config = scope_config
+        self._robots_by_origin: dict[str, RobotFileParser | None] = {}
 
     def discover_without_sitemap(
         self,
         seed_url: str,
         max_urls: int = 200,
+        max_depth: int | None = None,
         timeout_seconds: int = DEFAULT_HTML_GET_TIMEOUT_SECONDS,
         pdf_head_timeout_seconds: int = DEFAULT_PDF_HEAD_TIMEOUT_SECONDS,
+        retry_count: int | None = None,
+        respect_robots_txt: bool | None = None,
+        max_pdfs: int | None = None,
+        max_pdfs_per_page: int | None = None,
         project_id: str | None = None,
     ) -> list[DiscoveredPage]:
         normalized_seed = self._normalize_seed_url(seed_url)
-        allowed_netloc = urlparse(normalized_seed).netloc
+        scope_config = self._resolve_scope_config(normalized_seed)
+        resolved_max_depth = scope_config.max_depth if max_depth is None else max_depth
+        resolved_retry_count = scope_config.retry_count if retry_count is None else retry_count
+        resolved_respect_robots = (
+            scope_config.respect_robots_txt
+            if respect_robots_txt is None
+            else respect_robots_txt
+        )
+        resolved_pdf_limit = (
+            scope_config.max_pdfs_per_page
+            if max_pdfs_per_page is None
+            else max_pdfs_per_page
+        )
+        resolved_max_pdfs = scope_config.max_pdfs if max_pdfs is None else max_pdfs
 
-        seed_priority = calculate_url_priority(normalized_seed, config=self.scope_config)
+        seed_priority = calculate_url_priority(normalized_seed, config=scope_config)
+        if not seed_priority.is_allowed:
+            raise ValueError(f"Seed URL is outside project crawl scope: {seed_priority.reason}")
         queue: list[_QueuedUrl] = [
             _QueuedUrl(
                 priority=int(seed_priority.priority),
@@ -173,6 +194,7 @@ class UrlDiscoveryService:
         visited: set[str] = set()
         checked_pdf_urls: set[str] = set()
         checked_pdf_url_results: dict[str, bool] = {}
+        discovered_pdf_urls: set[str] = set()
         discovered: list[DiscoveredPage] = []
         discovery_order = 1
 
@@ -189,6 +211,16 @@ class UrlDiscoveryService:
                 continue
 
             visited.add(current_url)
+            if resolved_respect_robots and not self._can_fetch_by_robots(
+                current_url,
+                timeout_seconds=timeout_seconds,
+                retry_count=resolved_retry_count,
+            ):
+                logger.info(
+                    "url_rejected_by_scope",
+                    extra={"project_id": project_id, "url": current_url, "reason": "robots_denied"},
+                )
+                continue
             logger.info(
                 "internal_discovery_fetch_html_started",
                 extra={
@@ -204,6 +236,7 @@ class UrlDiscoveryService:
             html = self._fetch_html(
                 url=current_url,
                 timeout_seconds=timeout_seconds,
+                retry_count=resolved_retry_count,
             )
 
             if html is None:
@@ -226,32 +259,66 @@ class UrlDiscoveryService:
                 },
             )
 
-            pdf_links = self._pdf_links(
-                source_page_url=current_url,
-                anchors=parser.anchor_links,
-                allowed_netloc=allowed_netloc,
-                timeout_seconds=pdf_head_timeout_seconds,
-                checked_pdf_urls=checked_pdf_urls,
-                checked_pdf_url_results=checked_pdf_url_results,
-                source_priority=queued_url.priority,
-                source_priority_reason=queued_url.priority_reason,
-                discovery_depth=queued_url.discovery_depth,
+            remaining_pdf_slots = max(resolved_max_pdfs - len(discovered_pdf_urls), 0)
+            page_pdf_limit = min(resolved_pdf_limit, remaining_pdf_slots)
+            pdf_links = (
+                self._pdf_links(
+                    source_page_url=current_url,
+                    anchors=parser.anchor_links,
+                    timeout_seconds=pdf_head_timeout_seconds,
+                    checked_pdf_urls=checked_pdf_urls,
+                    checked_pdf_url_results=checked_pdf_url_results,
+                    source_priority=queued_url.priority,
+                    source_priority_reason=queued_url.priority_reason,
+                    discovery_depth=queued_url.discovery_depth,
+                    max_links=page_pdf_limit,
+                )
+                if page_pdf_limit > 0
+                else []
             )
+            discovered_pdf_urls.update(link.pdf_url for link in pdf_links)
 
             queued_internal_links = 0
 
             for link in self._internal_links(
                 base_url=current_url,
                 raw_links=parser.links,
-                allowed_netloc=allowed_netloc,
             ):
                 if link not in visited and link not in queued_urls:
-                    link_priority = calculate_url_priority(link, config=self.scope_config)
+                    next_depth = queued_url.discovery_depth + 1
+                    if next_depth > resolved_max_depth:
+                        logger.debug(
+                            "url_rejected_by_scope",
+                            extra={"url": link, "reason": "max_depth_reached", "depth": next_depth},
+                        )
+                        continue
+                    if len(discovered) + 1 + len(queue) >= max_urls:
+                        logger.info(
+                            "internal_discovery_max_urls_reached",
+                            extra={
+                                "max_urls": max_urls,
+                                "project_id": project_id,
+                                "discovered_count": len(discovered),
+                                "queue_size": len(queue),
+                            },
+                        )
+                        break
+                    link_priority = calculate_url_priority(
+                        link,
+                        config=scope_config,
+                        discovery_depth=next_depth,
+                    )
+                    if not link_priority.is_allowed:
+                        logger.debug(
+                            "url_rejected_by_scope",
+                            extra={"url": link, "reason": link_priority.reason},
+                        )
+                        continue
                     heappush(
                         queue,
                         _QueuedUrl(
                             priority=int(link_priority.priority),
-                            discovery_depth=queued_url.discovery_depth + 1,
+                            discovery_depth=next_depth,
                             discovery_order=discovery_order,
                             url=link,
                             priority_reason=link_priority.reason,
@@ -266,7 +333,7 @@ class UrlDiscoveryService:
                             "url": link,
                             "priority": int(link_priority.priority),
                             "priority_reason": link_priority.reason,
-                            "discovery_depth": queued_url.discovery_depth + 1,
+                            "discovery_depth": next_depth,
                             "source_url": current_url,
                         },
                     )
@@ -326,44 +393,53 @@ class UrlDiscoveryService:
 
         return discovered
 
-    def _fetch_html(self, url: str, timeout_seconds: int) -> str | None:
+    def _fetch_html(self, url: str, timeout_seconds: int, retry_count: int = 0) -> str | None:
         request = Request(
             url,
             headers={"User-Agent": self.user_agent},
         )
 
-        try:
-            with urlopen(request, timeout=timeout_seconds) as response:
-                content_type = response.headers.get("Content-Type", "")
-
-                if "text/html" not in content_type:
-                    logger.info(
-                        "internal_discovery_fetch_html_unsupported_content_type",
-                        extra={"url": url, "content_type": content_type},
-                    )
-                    return None
-
-                charset = response.headers.get_content_charset() or "utf-8"
-                body = response.read()
-
-                return body.decode(charset, errors="replace")
-
-        except (TimeoutError, socket.timeout) as exc:
-            logger.warning(
-                "internal_discovery_fetch_html_timeout",
-                extra={
-                    "url": url,
-                    "timeout_seconds": timeout_seconds,
-                    "error": str(exc),
-                },
-            )
-            return None
-        except (HTTPError, URLError, OSError) as exc:
-            logger.warning(
-                "internal_discovery_fetch_html_failed",
-                extra={"url": url, "error": str(exc)},
-            )
-            return None
+        for attempt in range(retry_count + 1):
+            try:
+                with urlopen(request, timeout=timeout_seconds) as response:
+                    response_url = response.geturl()
+                    final_url = response_url if isinstance(response_url, str) else url
+                    final_scope = calculate_url_priority(final_url, config=self.scope_config)
+                    if not final_scope.is_allowed:
+                        logger.warning(
+                            "url_rejected_by_scope",
+                            extra={
+                                "url": url,
+                                "final_url": final_url,
+                                "reason": "redirect_outside_scope",
+                            },
+                        )
+                        return None
+                    content_type = response.headers.get("Content-Type", "")
+                    if "text/html" not in content_type:
+                        logger.info(
+                            "internal_discovery_fetch_html_unsupported_content_type",
+                            extra={"url": url, "content_type": content_type},
+                        )
+                        return None
+                    charset = response.headers.get_content_charset() or "utf-8"
+                    return response.read().decode(charset, errors="replace")
+            except (TimeoutError, socket.timeout) as exc:
+                logger.warning(
+                    "internal_discovery_fetch_html_timeout",
+                    extra={
+                        "url": url,
+                        "timeout_seconds": timeout_seconds,
+                        "attempt": attempt + 1,
+                        "error": str(exc),
+                    },
+                )
+            except (HTTPError, URLError, OSError) as exc:
+                logger.warning(
+                    "internal_discovery_fetch_html_failed",
+                    extra={"url": url, "attempt": attempt + 1, "error": str(exc)},
+                )
+        return None
 
     def discover_pdf_links_from_html(
         self,
@@ -375,7 +451,7 @@ class UrlDiscoveryService:
         checked_pdf_urls: set[str] | None = None,
     ) -> list[DiscoveredPdfLink]:
         normalized_source_page_url = self._normalize_seed_url(source_page_url)
-        resolved_allowed_netloc = allowed_netloc or urlparse(normalized_source_page_url).netloc
+        self._resolve_scope_config(normalized_source_page_url, allowed_netloc=allowed_netloc)
 
         parser = _HtmlPageParser()
         parser.feed(html)
@@ -383,7 +459,6 @@ class UrlDiscoveryService:
         return self._pdf_links(
             source_page_url=normalized_source_page_url,
             anchors=parser.anchor_links,
-            allowed_netloc=resolved_allowed_netloc,
             timeout_seconds=timeout_seconds,
             check_content_type=check_content_type,
             checked_pdf_urls=checked_pdf_urls,
@@ -396,17 +471,46 @@ class UrlDiscoveryService:
         timeout_seconds: int = DEFAULT_HTML_GET_TIMEOUT_SECONDS,
         pdf_head_timeout_seconds: int = DEFAULT_PDF_HEAD_TIMEOUT_SECONDS,
         project_id: str | None = None,
+        retry_count: int | None = None,
+        respect_robots_txt: bool | None = None,
+        max_pdfs_per_page: int | None = None,
+        max_pdfs: int | None = None,
     ) -> dict[str, list[DiscoveredPdfLink]]:
         pdf_links_by_page_url: dict[str, list[DiscoveredPdfLink]] = {}
         checked_pdf_urls: set[str] = set()
         checked_pdf_url_results: dict[str, bool] = {}
+        discovered_pdf_urls: set[str] = set()
 
         for page_url in page_urls:
             normalized_page_url = self._normalize_seed_url(page_url)
+            scope_config = self._resolve_scope_config(
+                normalized_page_url, allowed_netloc=allowed_netloc
+            )
+            resolved_max_pdfs = scope_config.max_pdfs if max_pdfs is None else max_pdfs
+            if len(discovered_pdf_urls) >= resolved_max_pdfs:
+                break
+            resolved_retry_count = scope_config.retry_count if retry_count is None else retry_count
+            resolved_respect_robots = (
+                scope_config.respect_robots_txt
+                if respect_robots_txt is None
+                else respect_robots_txt
+            )
+            if resolved_respect_robots and not self._can_fetch_by_robots(
+                normalized_page_url,
+                timeout_seconds=timeout_seconds,
+                retry_count=resolved_retry_count,
+            ):
+                logger.info(
+                    "url_rejected_by_scope",
+                    extra={"project_id": project_id, "url": normalized_page_url, "reason": "robots_denied"},
+                )
+                continue
             page_priority = calculate_url_priority(
                 normalized_page_url,
-                config=self.scope_config,
+                config=scope_config,
             )
+            if not page_priority.is_allowed:
+                continue
             logger.info(
                 "internal_discovery_fetch_html_started",
                 extra={
@@ -419,6 +523,7 @@ class UrlDiscoveryService:
             html = self._fetch_html(
                 url=normalized_page_url,
                 timeout_seconds=timeout_seconds,
+                retry_count=resolved_retry_count,
             )
 
             if html is None:
@@ -434,17 +539,22 @@ class UrlDiscoveryService:
 
             parser = _HtmlPageParser()
             parser.feed(html)
-            resolved_allowed_netloc = allowed_netloc or urlparse(normalized_page_url).netloc
+            per_page_limit = (
+                scope_config.max_pdfs_per_page
+                if max_pdfs_per_page is None
+                else max_pdfs_per_page
+            )
             pdf_links = self._pdf_links(
                 source_page_url=normalized_page_url,
                 anchors=parser.anchor_links,
-                allowed_netloc=resolved_allowed_netloc,
                 timeout_seconds=pdf_head_timeout_seconds,
                 checked_pdf_urls=checked_pdf_urls,
                 checked_pdf_url_results=checked_pdf_url_results,
                 source_priority=int(page_priority.priority),
                 source_priority_reason=page_priority.reason,
+                max_links=min(per_page_limit, resolved_max_pdfs - len(discovered_pdf_urls)),
             )
+            discovered_pdf_urls.update(link.pdf_url for link in pdf_links)
             first_500_words = self._first_words(parser.text, limit=500)
             pdf_links_by_page_url[normalized_page_url] = pdf_links
 
@@ -472,7 +582,6 @@ class UrlDiscoveryService:
         self,
         base_url: str,
         raw_links: Iterable[str],
-        allowed_netloc: str,
     ) -> list[str]:
         result: list[str] = []
 
@@ -491,7 +600,8 @@ class UrlDiscoveryService:
             if parsed.scheme not in {"http", "https"}:
                 continue
 
-            if not self._is_allowed_netloc(parsed.netloc, allowed_netloc):
+            scope_result = calculate_url_priority(normalized_url, config=self.scope_config)
+            if not scope_result.is_allowed:
                 continue
 
             result.append(normalized_url)
@@ -518,7 +628,6 @@ class UrlDiscoveryService:
         self,
         source_page_url: str,
         anchors: Iterable[_AnchorLink],
-        allowed_netloc: str,
         timeout_seconds: int,
         check_content_type: bool = True,
         checked_pdf_urls: set[str] | None = None,
@@ -526,6 +635,7 @@ class UrlDiscoveryService:
         source_priority: int | None = None,
         source_priority_reason: str | None = None,
         discovery_depth: int = 0,
+        max_links: int | None = None,
     ) -> list[DiscoveredPdfLink]:
         pdf_links: list[DiscoveredPdfLink] = []
         seen_pdf_urls: set[str] = set()
@@ -558,7 +668,14 @@ class UrlDiscoveryService:
             if parsed_pdf_url.scheme not in {"http", "https"}:
                 continue
 
-            if not self._is_allowed_netloc(parsed_pdf_url.netloc, allowed_netloc):
+            scope_result = calculate_url_priority(pdf_url, config=self.scope_config)
+            if not scope_result.is_allowed:
+                continue
+            if self.scope_config and self.scope_config.respect_robots_txt and not self._can_fetch_by_robots(
+                pdf_url,
+                timeout_seconds=timeout_seconds,
+                retry_count=self.scope_config.retry_count,
+            ):
                 continue
 
             is_pdf = self._is_pdf_url(pdf_url)
@@ -583,6 +700,7 @@ class UrlDiscoveryService:
                         is_pdf = self._is_pdf_content_type(
                             url=pdf_url,
                             timeout_seconds=timeout_seconds,
+                            retry_count=self.scope_config.retry_count if self.scope_config else 0,
                         )
                     except Exception as exc:
                         logger.debug(
@@ -620,6 +738,8 @@ class UrlDiscoveryService:
                     "discovery_depth": discovery_depth,
                 },
             )
+            if max_links is not None and len(pdf_links) >= max_links:
+                break
 
         return pdf_links
 
@@ -647,6 +767,7 @@ class UrlDiscoveryService:
         self,
         url: str,
         timeout_seconds: int,
+        retry_count: int = 0,
     ) -> bool:
         logger.debug(
             "pdf_head_check_started",
@@ -658,33 +779,42 @@ class UrlDiscoveryService:
             method="HEAD",
         )
 
-        try:
-            with urlopen(request, timeout=timeout_seconds) as response:
-                if response.status not in SUPPORTED_HEAD_STATUS_CODES:
-                    logger.debug(
-                        "pdf_head_check_unsupported_status",
-                        extra={"url": url, "status_code": response.status},
-                    )
-                    return False
-
-                content_type = response.headers.get("Content-Type", "")
-                return "application/pdf" in content_type.lower()
-        except (TimeoutError, socket.timeout) as exc:
-            logger.debug(
-                "pdf_head_check_timeout",
-                extra={
-                    "url": url,
-                    "timeout_seconds": timeout_seconds,
-                    "error": str(exc),
-                },
-            )
-            return False
-        except (HTTPError, URLError, OSError) as exc:
-            logger.debug(
-                "pdf_head_check_failed",
-                extra={"url": url, "error": str(exc)},
-            )
-            return False
+        for attempt in range(retry_count + 1):
+            try:
+                with urlopen(request, timeout=timeout_seconds) as response:
+                    response_url = response.geturl()
+                    final_url = response_url if isinstance(response_url, str) else url
+                    final_scope = calculate_url_priority(final_url, config=self.scope_config)
+                    if not final_scope.is_allowed:
+                        logger.debug(
+                            "pdf_head_check_failed",
+                            extra={"url": url, "reason": "redirect_outside_scope"},
+                        )
+                        return False
+                    if response.status not in SUPPORTED_HEAD_STATUS_CODES:
+                        logger.debug(
+                            "pdf_head_check_unsupported_status",
+                            extra={"url": url, "status_code": response.status},
+                        )
+                        return False
+                    content_type = response.headers.get("Content-Type", "")
+                    return "application/pdf" in content_type.lower()
+            except (TimeoutError, socket.timeout) as exc:
+                logger.debug(
+                    "pdf_head_check_timeout",
+                    extra={
+                        "url": url,
+                        "timeout_seconds": timeout_seconds,
+                        "attempt": attempt + 1,
+                        "error": str(exc),
+                    },
+                )
+            except (HTTPError, URLError, OSError) as exc:
+                logger.debug(
+                    "pdf_head_check_failed",
+                    extra={"url": url, "attempt": attempt + 1, "error": str(exc)},
+                )
+        return False
 
     def _should_check_pdf_content_type(
         self,
@@ -729,22 +859,48 @@ class UrlDiscoveryService:
             or normalized_href.startswith("javascript:")
         )
 
-    def _is_allowed_netloc(
-        self,
-        netloc: str,
-        allowed_netloc: str,
+    def _resolve_scope_config(
+        self, seed_url: str, *, allowed_netloc: str | None = None
+    ) -> ProjectCrawlConfig:
+        if self.scope_config is None:
+            raw_host = allowed_netloc or urlparse(seed_url).netloc
+            host = urlparse(f"//{raw_host}").hostname
+            if not host:
+                raise ValueError("Unable to derive an allowed host for URL discovery")
+            self.scope_config = ProjectCrawlConfig(
+                allowed_hosts=(host.lower(),),
+                respect_robots_txt=False,
+            )
+        return self.scope_config
+
+    def _can_fetch_by_robots(
+        self, url: str, *, timeout_seconds: int, retry_count: int
     ) -> bool:
-        normalized_netloc = netloc.lower()
-        normalized_allowed_netloc = allowed_netloc.lower()
-
-        if normalized_netloc == normalized_allowed_netloc:
-            return True
-
-        hostname = normalized_netloc.rsplit("@", 1)[-1].split(":", 1)[0]
-        allowed_hostname = normalized_allowed_netloc.rsplit("@", 1)[-1].split(":", 1)[0]
-        allowed_domains = {domain.lower() for domain in self.scope_config.allowed_domains}
-
-        return allowed_hostname in allowed_domains and hostname in allowed_domains
+        parsed = urlparse(url)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        if origin not in self._robots_by_origin:
+            robots_url = f"{origin}/robots.txt"
+            parser = RobotFileParser()
+            parser.set_url(robots_url)
+            body: str | None = None
+            for attempt in range(retry_count + 1):
+                try:
+                    request = Request(robots_url, headers={"User-Agent": self.user_agent})
+                    with urlopen(request, timeout=timeout_seconds) as response:
+                        body = response.read().decode("utf-8", errors="replace")
+                    break
+                except (HTTPError, URLError, TimeoutError, socket.timeout, OSError) as exc:
+                    logger.debug(
+                        "robots_fetch_failed",
+                        extra={"url": robots_url, "attempt": attempt + 1, "error": str(exc)},
+                    )
+            if body is None:
+                self._robots_by_origin[origin] = None
+            else:
+                parser.parse(body.splitlines())
+                self._robots_by_origin[origin] = parser
+        cached_parser = self._robots_by_origin[origin]
+        return cached_parser is None or cached_parser.can_fetch(self.user_agent, url)
 
     def _first_words(self, text: str, limit: int) -> str:
         words = text.split()
