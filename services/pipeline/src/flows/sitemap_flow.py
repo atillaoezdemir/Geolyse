@@ -465,15 +465,26 @@ def _discover_pdf_links_from_snapshots(
     )
     discovery_service = UrlDiscoveryService(scope_config=crawl_config)
     links_by_page_url: dict[str, list[DiscoveredPdfLink]] = {}
+    checked_pdf_urls: set[str] = set()
+    checked_pdf_url_results: dict[str, bool] = {}
+    discovered_pdf_urls: set[str] = set()
     for source_page in source_pages:
+        remaining_pdf_slots = max(crawl_config.max_pdfs - len(discovered_pdf_urls), 0)
+        if remaining_pdf_slots == 0:
+            break
         snapshot = snapshots.get(source_page.id)
         if snapshot is None or not snapshot.raw_html:
             continue
-        links_by_page_url[source_page.url] = discovery_service.discover_pdf_links_from_html(
+        pdf_links = discovery_service.discover_pdf_links_from_html(
             source_page_url=source_page.url,
             html=snapshot.raw_html,
             timeout_seconds=min(crawl_config.request_timeout, 5),
+            checked_pdf_urls=checked_pdf_urls,
+            checked_pdf_url_results=checked_pdf_url_results,
+            max_links=min(crawl_config.max_pdfs_per_page, remaining_pdf_slots),
         )
+        links_by_page_url[source_page.url] = pdf_links
+        discovered_pdf_urls.update(link.pdf_url for link in pdf_links)
     return links_by_page_url
 
 

@@ -449,6 +449,8 @@ class UrlDiscoveryService:
         timeout_seconds: int = DEFAULT_PDF_HEAD_TIMEOUT_SECONDS,
         check_content_type: bool = True,
         checked_pdf_urls: set[str] | None = None,
+        checked_pdf_url_results: dict[str, bool] | None = None,
+        max_links: int | None = None,
     ) -> list[DiscoveredPdfLink]:
         normalized_source_page_url = self._normalize_seed_url(source_page_url)
         self._resolve_scope_config(normalized_source_page_url, allowed_netloc=allowed_netloc)
@@ -462,6 +464,8 @@ class UrlDiscoveryService:
             timeout_seconds=timeout_seconds,
             check_content_type=check_content_type,
             checked_pdf_urls=checked_pdf_urls,
+            checked_pdf_url_results=checked_pdf_url_results,
+            max_links=max_links,
         )
 
     def discover_pdf_links_for_pages(
