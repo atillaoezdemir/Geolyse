@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
-from packages.core.db.models.PdfDocument import PdfDocument
+from packages.core.db.models.PdfContentSnapshot import PdfContentSnapshot
+from packages.core.db.models.PdfDocument import PdfDocument, PdfDocumentStatus
 from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.Project import Project, ProjectStatus
 from packages.core.db.models.URL import URL, URLStatus
@@ -46,22 +47,26 @@ def test_project_analysis_summary_uses_persisted_content_and_run_data(
     )
     db_session.add_all([done_url, failed_url])
     db_session.flush()
+    parsed_pdf = PdfDocument(
+        project_id=project.id,
+        pdf_url="https://www.thws.de/one.pdf",
+        status=PdfDocumentStatus.PARSED,
+    )
+    failed_pdf = PdfDocument(
+        project_id=project.id,
+        pdf_url="https://www.thws.de/two.pdf",
+        status=PdfDocumentStatus.FAILED,
+        error="parse failed",
+    )
+    db_session.add_all([parsed_pdf, failed_pdf])
+    db_session.flush()
     db_session.add_all(
         [
-            PdfDocument(
-                project_id=project.id,
-                source_page_id=done_url.id,
-                source_page_url=done_url.url,
-                pdf_url="https://www.thws.de/one.pdf",
+            PdfContentSnapshot(
+                pdf_document_id=parsed_pdf.id,
                 content_hash="hash",
+                extractor_version="test",
                 fetched_at=now,
-            ),
-            PdfDocument(
-                project_id=project.id,
-                source_page_id=done_url.id,
-                source_page_url=done_url.url,
-                pdf_url="https://www.thws.de/two.pdf",
-                error="parse failed",
             ),
             LLMPageEvaluationRun(
                 project_id=project.id,

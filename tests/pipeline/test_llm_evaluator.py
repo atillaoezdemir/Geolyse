@@ -15,6 +15,7 @@ from packages.core.db.models.LLMStepResult import LLMStepResult
 from packages.core.db.models.LLMStepRun import LLMStepRun, LLMStepRunStatus
 from packages.core.db.models.Project import Project, ProjectStatus
 from packages.core.db.models.URL import URL, URLStatus
+from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
 from flows.llm_scoring.evaluator import evaluate_project_pages
 
 
@@ -32,8 +33,10 @@ class FakeLLMClient:
 class FailingLLMClient:
     provider: str = "fake"
     model: str = "fake-model"
+    call_count: int = 0
 
     def generate(self, prompt: str) -> str:
+        self.call_count += 1
         raise TimeoutError("provider timed out")
 
 
@@ -54,6 +57,17 @@ class DeterministicLLMClient:
         if "evaluate how well each relationship" in prompt:
             return _relationship_score_response()
         raise AssertionError(f"Unexpected prompt: {prompt[:80]}")
+
+
+@dataclass
+class CapturingDeterministicLLMClient(DeterministicLLMClient):
+    prompts: list[str] | None = None
+
+    def generate(self, prompt: str) -> str:
+        if self.prompts is None:
+            self.prompts = []
+        self.prompts.append(prompt)
+        return super().generate(prompt)
 
 
 def test_evaluate_project_page_persists_raw_and_parsed_step_outputs() -> None:
@@ -157,8 +171,54 @@ def test_provider_failure_produces_failed_evaluation_without_score() -> None:
         assert evaluation.final_score is None
 
         step_runs = list(session.scalars(select(LLMStepRun)).all())
-        assert len(step_runs) == 11
+        assert len(step_runs) == 1
         assert all(run.status == LLMStepRunStatus.FAILED for run in step_runs)
+
+
+def test_provider_failure_halts_remaining_pages_in_batch() -> None:
+    session_factory = _build_session_factory()
+
+    with session_factory() as session:
+        project = _create_project(session)
+        _create_url(session, project=project)
+        second_page = _create_url(session, project=project)
+        second_page.url = "https://www.thws.de/admissions/"
+        client = FailingLLMClient()
+
+        summaries = evaluate_project_pages(
+            session=session,
+            project_id=project.id,
+            client=client,
+            limit=2,
+            force=True,
+        )
+
+        assert len(summaries) == 1
+        assert summaries[0].provider_halted is True
+        assert client.call_count == 1
+        assert len(session.scalars(select(LLMPageEvaluationRun)).all()) == 1
+
+
+def test_html_evaluator_uses_complete_snapshot_not_display_preview() -> None:
+    session_factory = _build_session_factory()
+    with session_factory() as session:
+        project = _create_project(session)
+        page = _create_url(session, project=project)
+        snapshot = session.scalar(select(URLContentSnapshot).where(URLContentSnapshot.url_id == page.id))
+        assert snapshot is not None
+        snapshot.text_content = " ".join(["word"] * 600) + " FULL_SNAPSHOT_SENTINEL"
+        client = CapturingDeterministicLLMClient()
+
+        evaluate_project_pages(
+            session=session,
+            project_id=project.id,
+            client=client,
+            limit=1,
+            force=True,
+        )
+
+        assert client.prompts is not None
+        assert any("FULL_SNAPSHOT_SENTINEL" in prompt for prompt in client.prompts)
 
 
 def test_malformed_scoring_output_produces_partial_evaluation() -> None:
@@ -248,7 +308,10 @@ def test_changed_content_is_re_evaluated_without_force() -> None:
             limit=1,
         )
 
-        page.first_500_words = "Contact the admissions office for application questions."
+        snapshot = session.scalar(select(URLContentSnapshot).where(URLContentSnapshot.url_id == page.id))
+        assert snapshot is not None
+        snapshot.text_content = "Contact the admissions office for application questions."
+        snapshot.source_hash = str(uuid4()).replace("-", "")
         session.flush()
         changed_run = evaluate_project_pages(
             session=session,
@@ -286,7 +349,7 @@ def test_running_evaluation_is_not_started_twice_without_force() -> None:
                 url_id=page.id,
                 content_type_id=None,
                 page_url=page.url,
-                content_snapshot=page.first_500_words or "",
+                content_snapshot="Contact the office for questions.",
                 status="running",
                 provider="fake",
                 model="fake-model",
@@ -374,10 +437,26 @@ def _create_url(session, project: Project) -> URL:
         id=uuid4(),
         project_id=project.id,
         url="https://www.thws.de/contact/",
-        h1="Contact",
-        first_500_words="Contact the office for questions.",
         status=URLStatus.DONE,
         last_crawled=datetime(2026, 6, 24, tzinfo=timezone.utc),
     )
     session.add(page)
+    session.add(
+        URLContentSnapshot(
+            id=uuid4(),
+            url_id=page.id,
+            raw_html="<h1>Contact</h1><p>Contact the office for questions.</p>",
+            text_content="Contact the office for questions.",
+            h1="Contact",
+            title="Contact",
+            source_hash=str(uuid4()).replace("-", ""),
+            final_url=page.url,
+            status_code=200,
+            content_type="text/html",
+            content_length=50,
+            extractor_version="test",
+            is_complete=True,
+            fetched_at=page.last_crawled,
+        )
+    )
     return page

@@ -1,12 +1,90 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 ScoreStatus = Literal["completed", "partial", "pending", "failed", "not_available"]
+
+
+class ReportHtmlEvaluationDto(BaseModel):
+    evaluation_run_id: str
+    status: str
+    score: float | None
+    score_max: float | None
+    summary: str | None
+    gaps: list[str]
+    recommendations: list[str]
+
+
+class ReportPdfEvaluationDto(BaseModel):
+    evaluation_run_id: str | None
+    pdf_document_id: str
+    title: str | None
+    url: str
+    status: str
+    score: float | None
+    summary: str | None
+    strengths: list[str]
+    gaps: list[str]
+    recommendations: list[object]
+    extraction_quality_issues: list[str]
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    estimated_cost: Decimal | None
+    cost_currency: str | None
+
+
+class ReportPdfOverviewDto(BaseModel):
+    status: str
+    pdf_count: int
+    completed_count: int
+    overall_score: float | None
+    summary: str | None
+    strengths: list[str]
+    gaps: list[str]
+    recommendations: list[object]
+
+
+class ReportPageContentEvaluationDto(BaseModel):
+    evaluation_run_id: str
+    status: str
+    score: float | None
+    summary: str | None
+    html_strengths: list[str]
+    html_gaps: list[str]
+    pdf_contributions: list[str]
+    cross_content_issues: list[str]
+    recommendations: list[object]
+    provider: str
+    model: str
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    estimated_cost: Decimal | None
+    cost_currency: str | None
+
+
+class ReportProjectContentEvaluationDto(BaseModel):
+    evaluation_run_id: str
+    status: str
+    score: float | None
+    summary: str | None
+    strongest_topics: list[str]
+    recurring_gaps: list[str]
+    prioritized_recommendations: list[object]
+    page_count: int
+    provider: str
+    model: str
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    estimated_cost: Decimal | None
+    cost_currency: str | None
 
 
 class ReportProjectDto(BaseModel):
@@ -38,6 +116,8 @@ class ReportPageRowDto(BaseModel):
     summary: str | None
     gaps: list[str]
     score_status: ScoreStatus
+    pdf_overview: ReportPdfOverviewDto | None = None
+    page_content_evaluation: ReportPageContentEvaluationDto | None = None
 
 
 class ReportPageListDto(BaseModel):
@@ -53,6 +133,7 @@ class ReportPageListDto(BaseModel):
     limit: int
     offset: int
     pages: list[ReportPageRowDto]
+    project_content_evaluation: ReportProjectContentEvaluationDto | None = None
 
 
 class ReportCriterionDetailDto(BaseModel):
@@ -80,7 +161,7 @@ class ReportStepDetailDto(BaseModel):
 
 
 class ReportPageDetailDto(ReportPageRowDto):
-    first_500_words: str | None
+    content_preview: str | None
     error: str | None
     provider: str | None
     model: str | None
@@ -89,3 +170,5 @@ class ReportPageDetailDto(ReportPageRowDto):
     recommended_actions: list[str]
     criteria: list[ReportCriterionDetailDto]
     steps: list[ReportStepDetailDto]
+    html_evaluation: ReportHtmlEvaluationDto | None = None
+    linked_pdf_evaluations: list[ReportPdfEvaluationDto] = Field(default_factory=list)

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from uuid import uuid4
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 import packages.core.db.models  # noqa: F401
@@ -13,10 +14,17 @@ from packages.core.db.models.LLMContentType import LLMContentType
 from packages.core.db.models.LLMCriterion import LLMCriterion
 from packages.core.db.models.LLMCriterionStep import LLMCriterionStep
 from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
+from packages.core.db.models.PageContentEvaluationRun import PageContentEvaluationRun
+from packages.core.db.models.PdfContentSnapshot import PdfContentSnapshot
+from packages.core.db.models.PdfDocument import PdfDocument, PdfDocumentStatus
+from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
+from packages.core.db.models.PdfLlmEvaluationRun import PdfLlmEvaluationRun
 from packages.core.db.models.LLMStepResult import LLMStepResult
 from packages.core.db.models.LLMStepRun import LLMStepRun
 from packages.core.db.models.Project import Project, ProjectStatus
+from packages.core.db.models.ProjectContentEvaluationRun import ProjectContentEvaluationRun
 from packages.core.db.models.URL import URL, URLStatus
+from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
 from services.api.src.reports import services
 
 
@@ -220,7 +228,7 @@ def test_report_page_detail_returns_page_content_steps_and_actions(mocker) -> No
 
     with session_factory() as session:
         project = _create_project(session)
-        page = _create_url(session, project=project, first_500_words="Page excerpt")
+        page = _create_url(session, project=project, text_content="Page excerpt")
         content_type = _create_content_type(session)
         criterion = _create_criterion(session)
         step = _create_step(session, criterion=criterion)
@@ -252,7 +260,7 @@ def test_report_page_detail_returns_page_content_steps_and_actions(mocker) -> No
     )
 
     assert detail is not None
-    assert detail.first_500_words == "Page excerpt"
+    assert detail.content_preview == "Page excerpt"
     assert detail.content_type == "Studiengangsbeschreibung"
     assert detail.provider == "gemini"
     assert detail.model == "gemini-test"
@@ -260,6 +268,165 @@ def test_report_page_detail_returns_page_content_steps_and_actions(mocker) -> No
     assert detail.criteria[0].normalized_score == 75
     assert detail.steps[0].raw_response == "TOTAL SCORE: 6 / 8"
     assert detail.recommended_actions == ["Add more international details."]
+
+
+def test_report_api_exposes_html_pdf_group_page_and_project_layers(mocker) -> None:
+    session_factory = _build_session_factory()
+
+    with session_factory() as session:
+        project = _create_project(session)
+        page = _create_url(session, project=project, text_content="Application overview")
+        content_type = _create_content_type(session)
+        html_evaluation = _create_evaluation(
+            session=session,
+            project=project,
+            page=page,
+            content_type=content_type,
+            final_score=70,
+        )
+        document = PdfDocument(
+            project_id=project.id,
+            pdf_url="https://www.thws.de/application.pdf",
+            status=PdfDocumentStatus.PARSED,
+        )
+        session.add(document)
+        session.flush()
+        session.add(
+            PdfDocumentSource(
+                pdf_document_id=document.id,
+                source_page_id=page.id,
+                first_seen_at=datetime.now(timezone.utc),
+                last_seen_at=datetime.now(timezone.utc),
+            )
+        )
+        pdf_snapshot = PdfContentSnapshot(
+            pdf_document_id=document.id,
+            content_hash="b" * 64,
+            title="Application guide",
+            file_name="application.pdf",
+            markdown_content="# Application",
+            text_content="Application details",
+            final_url=document.pdf_url,
+            extractor_version="test+normalize-v1",
+            is_complete=True,
+            fetched_at=datetime.now(timezone.utc),
+        )
+        session.add(pdf_snapshot)
+        session.flush()
+        pdf_evaluation = PdfLlmEvaluationRun(
+            project_id=project.id,
+            pdf_document_id=document.id,
+            pdf_content_snapshot_id=pdf_snapshot.id,
+            status="completed",
+            provider="gemini",
+            model="gemini-test",
+            chunk_prompt_template="chunk",
+            aggregation_prompt_template="aggregate",
+            aggregation_status="completed",
+            final_score=82,
+            executive_summary="Detailed application guide.",
+            gaps=["No update date"],
+            recommendations=[{"priority": "high", "recommendation": "Add update date"}],
+            result_payload={
+                "strongest_topics": ["Required documents"],
+                "extraction_quality_issues": ["One complex table"],
+            },
+            started_at=datetime.now(timezone.utc),
+            finished_at=datetime.now(timezone.utc),
+            input_tokens=100,
+            output_tokens=50,
+            total_tokens=150,
+            estimated_cost=Decimal("0.01"),
+            cost_currency="USD",
+        )
+        session.add(pdf_evaluation)
+        session.flush()
+        page_aggregate = PageContentEvaluationRun(
+            project_id=project.id,
+            url_id=page.id,
+            html_evaluation_run_id=html_evaluation.id,
+            pdf_evaluation_run_ids=[str(pdf_evaluation.id)],
+            input_hash="c" * 64,
+            status="completed",
+            provider="gemini",
+            model="gemini-test",
+            prompt_template="page aggregate",
+            result_payload={
+                "pdf_overview": {
+                    "status": "completed",
+                    "pdf_count": 1,
+                    "completed_count": 1,
+                    "overall_score": 80,
+                    "summary": "The PDF adds application details.",
+                    "strengths": ["Detailed documents"],
+                    "gaps": ["Update date missing"],
+                    "recommendations": [],
+                },
+                "combined_page_evaluation": {
+                    "overall_score": 78,
+                    "summary": "HTML and PDF complement each other.",
+                    "html_strengths": ["Clear overview"],
+                    "html_gaps": ["Documents missing"],
+                    "pdf_contributions": ["The PDF lists required documents"],
+                    "cross_content_issues": ["Details require opening a PDF"],
+                    "recommendations": [],
+                },
+            },
+            final_score=78,
+            summary="HTML and PDF complement each other.",
+            gaps=[],
+            recommendations=[],
+            started_at=datetime.now(timezone.utc),
+            finished_at=datetime.now(timezone.utc),
+        )
+        session.add(page_aggregate)
+        session.flush()
+        session.add(
+            ProjectContentEvaluationRun(
+                project_id=project.id,
+                page_evaluation_run_ids=[str(page_aggregate.id)],
+                input_hash="d" * 64,
+                status="completed",
+                provider="gemini",
+                model="gemini-test",
+                prompt_template="project aggregate",
+                result_payload={
+                    "overall_score": 76,
+                    "summary": "Project summary",
+                    "strongest_topics": ["Admissions"],
+                    "recurring_gaps": ["PDF-only details"],
+                    "prioritized_recommendations": [],
+                },
+                final_score=76,
+                summary="Project summary",
+                gaps=["PDF-only details"],
+                recommendations=[],
+                started_at=datetime.now(timezone.utc),
+                finished_at=datetime.now(timezone.utc),
+            )
+        )
+        session.commit()
+
+    _patch_get_session(mocker=mocker, session_factory=session_factory)
+
+    report = services.get_project_report_pages(project_id=str(project.id))
+    detail = services.get_project_report_page_detail(
+        project_id=str(project.id),
+        page_id=str(page.id),
+    )
+
+    assert report is not None
+    assert report.project_content_evaluation is not None
+    assert report.project_content_evaluation.score == 76
+    assert report.pages[0].pdf_overview is not None
+    assert report.pages[0].pdf_overview.overall_score == 80
+    assert detail is not None
+    assert detail.html_evaluation is not None
+    assert detail.linked_pdf_evaluations[0].score == 82
+    assert detail.page_content_evaluation is not None
+    assert detail.page_content_evaluation.pdf_contributions == [
+        "The PDF lists required documents"
+    ]
 
 
 def test_report_page_detail_returns_none_for_unknown_project(mocker) -> None:
@@ -310,20 +477,42 @@ def _create_url(
     project: Project,
     url: str = "https://www.thws.de/",
     h1: str = "THWS",
-    first_500_words: str = "",
+    text_content: str = "",
     status: URLStatus = URLStatus.DONE,
 ) -> URL:
     page = URL(
         id=uuid4(),
         project_id=project.id,
         url=url,
-        h1=h1,
-        first_500_words=first_500_words,
         status=status,
         last_crawled=datetime(2026, 6, 24, tzinfo=timezone.utc),
     )
     session.add(page)
+    session.add(
+        URLContentSnapshot(
+            id=uuid4(),
+            url_id=page.id,
+            raw_html=f"<h1>{h1}</h1><p>{text_content}</p>",
+            text_content=text_content,
+            h1=h1,
+            title=h1,
+            source_hash=str(uuid4()).replace("-", ""),
+            final_url=url,
+            status_code=200,
+            content_type="text/html",
+            content_length=len(text_content),
+            extractor_version="test",
+            is_complete=True,
+            fetched_at=page.last_crawled,
+        )
+    )
     return page
+
+
+def _page_text_content(session: Session, page: URL) -> str:
+    snapshot = session.scalar(select(URLContentSnapshot).where(URLContentSnapshot.url_id == page.id))
+    assert snapshot is not None
+    return snapshot.text_content or ""
 
 
 def _create_content_type(session: Session) -> LLMContentType:
@@ -387,7 +576,7 @@ def _create_evaluation(
         url_id=page.id,
         content_type_id=content_type.id,
         page_url=page.url,
-        content_snapshot=page.first_500_words or "",
+        content_snapshot=_page_text_content(session=session, page=page),
         status=status,
         provider="gemini",
         model="gemini-test",
@@ -429,9 +618,9 @@ def _create_step_result(
         status="completed",
         provider="gemini",
         model="gemini-test",
-        input_payload={"content": page.first_500_words},
+        input_payload={"content": _page_text_content(session=session, page=page)},
         prompt_template="{{content}}",
-        rendered_prompt=page.first_500_words or "",
+        rendered_prompt=_page_text_content(session=session, page=page),
         started_at=datetime(2026, 6, 24, tzinfo=timezone.utc),
         finished_at=datetime(2026, 6, 24, 1, tzinfo=timezone.utc),
     )

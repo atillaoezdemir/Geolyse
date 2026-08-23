@@ -19,8 +19,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from packages.core.db.models.Base import BaseModel
 
 if TYPE_CHECKING:
-    from packages.core.db.models.PdfDocument import PdfDocument
+    from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
     from packages.core.db.models.Project import Project
+    from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
 
 
 class URLStatus(str, enum.Enum):
@@ -85,22 +86,19 @@ class URL(BaseModel):
         nullable=True,
     )
 
-    h1: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-    )
-
-    first_500_words: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-    )
-
     project: Mapped[Project] = relationship(
         "Project",
         back_populates="urls",
     )
 
-    pdf_documents: Mapped[list[PdfDocument]] = relationship(
-        "PdfDocument",
+    pdf_document_sources: Mapped[list[PdfDocumentSource]] = relationship(
+        "PdfDocumentSource",
         back_populates="source_page",
+        cascade="all, delete-orphan",
+    )
+
+    content_snapshots: Mapped[list[URLContentSnapshot]] = relationship(
+        "URLContentSnapshot",
+        back_populates="url",
+        cascade="all, delete-orphan",
     )

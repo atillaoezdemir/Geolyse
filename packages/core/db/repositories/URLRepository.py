@@ -147,20 +147,6 @@ class URLRepository(BaseRepository[URL]):
         url_obj.updated_at = _now()
 
     @staticmethod
-    def store_page_extract(
-        session: Session,
-        url_obj: URL,
-        h1: str | None,
-        first_500_words: str,
-    ) -> None:
-        url_obj.h1 = h1.strip() if h1 else None
-
-        cleaned_first_500_words = first_500_words.strip()
-        url_obj.first_500_words = cleaned_first_500_words or None
-
-        url_obj.updated_at = _now()
-
-    @staticmethod
     def upsert(
         session: Session,
         project_id: UUID,

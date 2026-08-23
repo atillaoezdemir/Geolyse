@@ -8,6 +8,7 @@ from sqlalchemy.orm import sessionmaker
 import packages.core.db.models  # noqa: F401
 from packages.core.db.models.Base import Base
 from packages.core.db.models.PdfDocument import PdfDocument
+from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
 from packages.core.db.models.Project import Project, ProjectStatus
 from packages.core.db.models.URL import URL, URLStatus
 from packages.core.db.repositories.PdfDocumentRepository import PdfDocumentRepository
@@ -44,7 +45,6 @@ def test_pdf_document_upsert_deduplicates_per_project() -> None:
             session=session,
             project_id=project.id,
             source_page_id=source_page.id,
-            source_page_url=source_page.url,
             pdf_url="https://www.thws.de/docs/module.pdf",
             anchor_text="Module handbook",
         )
@@ -54,7 +54,6 @@ def test_pdf_document_upsert_deduplicates_per_project() -> None:
             session=session,
             project_id=project.id,
             source_page_id=source_page.id,
-            source_page_url=source_page.url,
             pdf_url="https://www.thws.de/docs/module.pdf",
             anchor_text="Updated anchor",
         )
@@ -64,7 +63,9 @@ def test_pdf_document_upsert_deduplicates_per_project() -> None:
 
     assert len(documents) == 1
     assert first_document.id == second_document.id
-    assert documents[0].anchor_text == "Updated anchor"
+    source = session.scalar(select(PdfDocumentSource).where(PdfDocumentSource.pdf_document_id == documents[0].id))
+    assert source is not None
+    assert source.anchor_text == "Updated anchor"
 
 
 def test_pdf_document_upsert_normalizes_fragments_before_deduplication() -> None:
@@ -98,7 +99,6 @@ def test_pdf_document_upsert_normalizes_fragments_before_deduplication() -> None
             session=session,
             project_id=project.id,
             source_page_id=source_page.id,
-            source_page_url=source_page.url,
             pdf_url="http://www.thws.de/docs/module.pdf#page=2",
             anchor_text="Module handbook",
         )
@@ -106,7 +106,6 @@ def test_pdf_document_upsert_normalizes_fragments_before_deduplication() -> None
             session=session,
             project_id=project.id,
             source_page_id=source_page.id,
-            source_page_url=source_page.url,
             pdf_url="https://www.thws.de/docs/module.pdf",
             anchor_text="Updated anchor",
         )

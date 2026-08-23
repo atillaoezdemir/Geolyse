@@ -1,31 +1,22 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, case, or_, select
 from sqlalchemy.orm import Session
 
 from packages.core.crawl_priority import normalize_url_for_crawl
-from packages.core.db.models.PdfDocument import PdfDocument
+from packages.core.db.models.PdfDocument import PdfDocument, PdfDocumentStatus
+from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
 from packages.core.db.repositories.BaseRepository import BaseRepository
 
 
 class PdfDocumentRepository(BaseRepository[PdfDocument]):
     @staticmethod
-    def find_by_id(
-        session: Session,
-        entity_id: UUID,
-    ) -> PdfDocument | None:
-        stmt: Select[tuple[PdfDocument]] = select(PdfDocument).where(
-            PdfDocument.id == entity_id,
-        )
+    def find_by_id(session: Session, entity_id: UUID) -> PdfDocument | None:
+        stmt: Select[tuple[PdfDocument]] = select(PdfDocument).where(PdfDocument.id == entity_id)
         return session.scalar(stmt)
-
-    @staticmethod
-    def find_all(session: Session) -> list[PdfDocument]:
-        stmt: Select[tuple[PdfDocument]] = select(PdfDocument)
-        return list(session.scalars(stmt).all())
 
     @staticmethod
     def find_by_project_and_pdf_url(
@@ -34,112 +25,194 @@ class PdfDocumentRepository(BaseRepository[PdfDocument]):
         pdf_url: str,
     ) -> PdfDocument | None:
         normalized_pdf_url = _normalize_pdf_url_for_storage(pdf_url)
-        stmt: Select[tuple[PdfDocument]] = (
+        return session.scalar(
             select(PdfDocument)
             .where(PdfDocument.project_id == project_id)
             .where(PdfDocument.pdf_url == normalized_pdf_url)
             .limit(1)
         )
-        return session.scalar(stmt)
 
     @staticmethod
     def upsert_discovered(
         session: Session,
+        *,
         project_id: UUID,
-        source_page_id: UUID | None,
-        source_page_url: str,
+        source_page_id: UUID,
         pdf_url: str,
         anchor_text: str | None,
+        seen_at: datetime | None = None,
     ) -> PdfDocument:
+        now = seen_at or _now()
         normalized_pdf_url = _normalize_pdf_url_for_storage(pdf_url)
-        existing_document = PdfDocumentRepository.find_by_project_and_pdf_url(
+        pdf_document = PdfDocumentRepository.find_by_project_and_pdf_url(
             session=session,
             project_id=project_id,
             pdf_url=normalized_pdf_url,
         )
+        if pdf_document is None:
+            pdf_document = PdfDocument(
+                id=uuid4(),
+                project_id=project_id,
+                pdf_url=normalized_pdf_url,
+                status=PdfDocumentStatus.PENDING,
+                retry_count=0,
+            )
+            session.add(pdf_document)
 
-        if existing_document is not None:
-            existing_document.source_page_id = source_page_id
-            existing_document.source_page_url = source_page_url
-            existing_document.anchor_text = anchor_text
-            return existing_document
-
-        pdf_document = PdfDocument(
-            id=uuid4(),
-            project_id=project_id,
-            source_page_id=source_page_id,
-            source_page_url=source_page_url,
-            pdf_url=normalized_pdf_url,
-            anchor_text=anchor_text,
+        source = session.scalar(
+            select(PdfDocumentSource)
+            .where(PdfDocumentSource.pdf_document_id == pdf_document.id)
+            .where(PdfDocumentSource.source_page_id == source_page_id)
+            .limit(1)
         )
+        if source is None:
+            session.add(
+                PdfDocumentSource(
+                    id=uuid4(),
+                    pdf_document_id=pdf_document.id,
+                    source_page_id=source_page_id,
+                    anchor_text=anchor_text.strip() if anchor_text else None,
+                    first_seen_at=now,
+                    last_seen_at=now,
+                )
+            )
+        else:
+            source.anchor_text = anchor_text.strip() if anchor_text else None
+            source.last_seen_at = now
 
-        session.add(pdf_document)
-
+        # SessionLocal intentionally has autoflush disabled. Flush here so another
+        # discovery of the same PDF in this run sees the canonical document/source
+        # instead of creating duplicates.
+        session.flush()
         return pdf_document
 
     @staticmethod
-    def store_success(
-        pdf_document: PdfDocument,
-        file_name: str,
-        status_code: int | None,
-        content_type: str | None,
-        content_length: int,
-        content_hash: str,
-        title: str | None,
-        extracted_text: str,
-        first_500_words: str,
-        fetched_at: datetime,
-    ) -> None:
-        content_changed = pdf_document.content_hash != content_hash
-
-        pdf_document.file_name = file_name
-        pdf_document.status_code = status_code
-        pdf_document.content_type = content_type
-        pdf_document.content_length = content_length
-        pdf_document.content_hash = content_hash
-        pdf_document.error = None
-        pdf_document.fetched_at = fetched_at
-
-        if content_changed:
-            pdf_document.title = title
-            pdf_document.extracted_text = extracted_text
-            pdf_document.first_500_words = first_500_words
+    def claim_next_pending_batch(
+        session: Session,
+        *,
+        project_id: UUID,
+        batch_size: int,
+        stale_after: timedelta = timedelta(minutes=30),
+    ) -> list[PdfDocument]:
+        if batch_size <= 0:
+            return []
+        stmt: Select[tuple[PdfDocument]] = (
+            select(PdfDocument)
+            .where(PdfDocument.project_id == project_id)
+            .where(
+                or_(
+                    PdfDocument.status == PdfDocumentStatus.PENDING,
+                    (PdfDocument.status == PdfDocumentStatus.PROCESSING)
+                    & (PdfDocument.processing_started_at < _now() - stale_after),
+                )
+            )
+            .order_by(
+                case(
+                    (PdfDocument.status == PdfDocumentStatus.PENDING, 0), else_=1,
+                ),
+                PdfDocument.last_checked_at.asc().nullsfirst(),
+                PdfDocument.created_at.asc(),
+            )
+            .limit(batch_size)
+            .with_for_update(skip_locked=True)
+        )
+        documents = list(session.scalars(stmt).all())
+        claimed_at = _now()
+        for pdf_document in documents:
+            PdfDocumentRepository.mark_processing(pdf_document, claimed_at=claimed_at)
+        session.flush()
+        return documents
 
     @staticmethod
-    def store_failure(
-        pdf_document: PdfDocument,
-        status_code: int | None,
-        content_type: str | None,
-        content_length: int | None,
-        file_name: str | None,
-        error: str,
-        fetched_at: datetime,
-    ) -> None:
-        pdf_document.status_code = status_code
-        pdf_document.content_type = content_type
-        pdf_document.content_length = content_length
-        pdf_document.file_name = file_name
+    def claim_next_ocr_batch(
+        session: Session,
+        *,
+        project_id: UUID,
+        batch_size: int,
+        stale_after: timedelta = timedelta(minutes=30),
+    ) -> list[PdfDocument]:
+        if batch_size <= 0:
+            return []
+        stmt: Select[tuple[PdfDocument]] = (
+            select(PdfDocument)
+            .where(PdfDocument.project_id == project_id)
+            .where(
+                or_(
+                    PdfDocument.status == PdfDocumentStatus.OCR_PENDING,
+                    (PdfDocument.status == PdfDocumentStatus.OCR_PROCESSING)
+                    & (PdfDocument.processing_started_at < _now() - stale_after),
+                )
+            )
+            .order_by(PdfDocument.created_at.asc())
+            .limit(batch_size)
+            .with_for_update(skip_locked=True)
+        )
+        documents = list(session.scalars(stmt).all())
+        claimed_at = _now()
+        for pdf_document in documents:
+            PdfDocumentRepository.mark_ocr_processing(pdf_document, claimed_at=claimed_at)
+        session.flush()
+        return documents
+
+    @staticmethod
+    def mark_processing(pdf_document: PdfDocument, claimed_at: datetime | None = None) -> None:
+        now = claimed_at or _now()
+        pdf_document.status = PdfDocumentStatus.PROCESSING
+        pdf_document.error = None
+        pdf_document.processing_started_at = now
+        pdf_document.next_retry_at = None
+        pdf_document.updated_at = now
+
+    @staticmethod
+    def mark_parsed(pdf_document: PdfDocument, needs_ocr: bool, checked_at: datetime) -> None:
+        pdf_document.status = (
+            PdfDocumentStatus.OCR_PENDING if needs_ocr else PdfDocumentStatus.PARSED
+        )
+        pdf_document.error = None
+        pdf_document.last_checked_at = checked_at
+        pdf_document.processing_started_at = None
+        pdf_document.next_retry_at = None
+        pdf_document.updated_at = checked_at
+
+    @staticmethod
+    def mark_ocr_processing(pdf_document: PdfDocument, claimed_at: datetime | None = None) -> None:
+        now = claimed_at or _now()
+        pdf_document.status = PdfDocumentStatus.OCR_PROCESSING
+        pdf_document.error = None
+        pdf_document.processing_started_at = now
+        pdf_document.next_retry_at = None
+        pdf_document.updated_at = now
+
+    @staticmethod
+    def mark_ocr_completed(pdf_document: PdfDocument, checked_at: datetime) -> None:
+        pdf_document.status = PdfDocumentStatus.PARSED
+        pdf_document.error = None
+        pdf_document.last_checked_at = checked_at
+        pdf_document.processing_started_at = None
+        pdf_document.next_retry_at = None
+        pdf_document.updated_at = checked_at
+
+    @staticmethod
+    def mark_retrying(pdf_document: PdfDocument, error: str, next_retry_at: datetime) -> None:
         pdf_document.error = error
-        pdf_document.fetched_at = fetched_at
+        pdf_document.retry_count = (pdf_document.retry_count or 0) + 1
+        pdf_document.next_retry_at = next_retry_at
+        pdf_document.updated_at = _now()
+
+    @staticmethod
+    def mark_failed(pdf_document: PdfDocument, error: str, checked_at: datetime) -> None:
+        pdf_document.status = PdfDocumentStatus.FAILED
+        pdf_document.error = error
+        pdf_document.last_checked_at = checked_at
+        pdf_document.processing_started_at = None
+        pdf_document.next_retry_at = None
+        pdf_document.updated_at = checked_at
 
 
-def is_successfully_parsed_pdf_document(
-    pdf_document: PdfDocument,
-) -> bool:
-    has_text = bool(
-        (pdf_document.extracted_text and pdf_document.extracted_text.strip())
-        or (pdf_document.first_500_words and pdf_document.first_500_words.strip())
-    )
-
-    return pdf_document.error is None and bool(pdf_document.content_hash) and has_text
-
-
-def _normalize_pdf_url_for_storage(
-    pdf_url: str,
-) -> str:
+def _normalize_pdf_url_for_storage(pdf_url: str) -> str:
     normalized_url = normalize_url_for_crawl(pdf_url, preserve_query=True)
+    return normalized_url or ""
 
-    if normalized_url is None:
-        return ""
 
-    return normalized_url
+def _now() -> datetime:
+    return datetime.now(timezone.utc)

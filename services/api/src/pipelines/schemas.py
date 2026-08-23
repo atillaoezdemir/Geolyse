@@ -24,7 +24,7 @@ class PipelineRunCreateRequestDto(BaseModel):
     run_ai: bool = True
     force_ai: bool = False
     process_pdfs: bool = True
-    max_pdf_documents: int | None = Field(default=None, ge=1)
+    pdf_batch_size: int | None = Field(default=None, ge=1, le=50)
     llm_only: bool = False
     url_ids: list[UUID] | None = None
 

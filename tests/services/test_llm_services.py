@@ -8,6 +8,7 @@ from packages.core.db.models.LLMCriterion import LLMCriterion
 from packages.core.db.models.LLMStepRun import LLMStepRunMode, LLMStepRunStatus
 from packages.core.db.models.Page import Page
 from packages.core.db.models.PageSnapshot import PageSnapshot
+from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
 from packages.core.db.repositories.LLMCustomerInputRepository import LLMCustomerInputRepository
 from packages.core.db.repositories.LLMStepResultRepository import LLMStepResultRepository
 from packages.core.db.repositories.LLMStepRunRepository import LLMStepRunRepository
@@ -30,6 +31,26 @@ from services.api.src.llm.services import (
 @contextmanager
 def _session_context(db_session):
     yield db_session
+
+
+def _store_page_snapshot(db_session, url_obj, h1: str, text_content: str) -> None:
+    db_session.add(
+        URLContentSnapshot(
+            id=uuid4(),
+            url_id=url_obj.id,
+            raw_html=f"<h1>{h1}</h1><p>{text_content}</p>",
+            text_content=text_content,
+            h1=h1,
+            title=h1,
+            source_hash=str(uuid4()).replace("-", ""),
+            final_url=url_obj.url,
+            status_code=200,
+            content_type="text/html",
+            content_length=len(text_content),
+            extractor_version="test",
+            is_complete=True,
+        )
+    )
 
 
 class TestLLMServices:
@@ -71,12 +92,7 @@ class TestLLMServices:
         )
         assert complete_url is not None
         URLRepository.mark_done(db_session, complete_url)
-        URLRepository.store_page_extract(
-            session=db_session,
-            url_obj=complete_url,
-            h1="Complete Page",
-            first_500_words="Useful preview content",
-        )
+        _store_page_snapshot(db_session, complete_url, "Complete Page", "Useful preview content")
 
         URLRepository.upsert(
             session=db_session,
@@ -130,7 +146,7 @@ class TestLLMServices:
             {
                 "url": "https://resolver.example/complete/",
                 "h1": "Complete Page",
-                "first_500_words": "Useful preview content",
+                "content_preview": "Useful preview content",
             }
         ]
         assert context.excluded_urls == [
@@ -206,12 +222,7 @@ class TestLLMServices:
         )
         assert included_url is not None
         URLRepository.mark_done(db_session, included_url)
-        URLRepository.store_page_extract(
-            session=db_session,
-            url_obj=included_url,
-            h1="Included",
-            first_500_words="Preview",
-        )
+        _store_page_snapshot(db_session, included_url, "Included", "Preview")
 
         URLRepository.upsert(
             session=db_session,
@@ -232,7 +243,7 @@ class TestLLMServices:
             {
                 "url": "https://preview.example/included/",
                 "h1": "Included",
-                "first_500_words": "Preview",
+                "content_preview": "Preview",
             }
         ]
         assert [preview.dict() for preview in response.excluded_urls] == [
@@ -350,12 +361,7 @@ class TestLLMServices:
         )
         assert included_url is not None
         URLRepository.mark_done(db_session, included_url)
-        URLRepository.store_page_extract(
-            session=db_session,
-            url_obj=included_url,
-            h1="About",
-            first_500_words="Helpful content",
-        )
+        _store_page_snapshot(db_session, included_url, "About", "Helpful content")
         db_session.flush()
 
         mocker.patch(
@@ -506,12 +512,7 @@ class TestLLMServices:
             )
             assert url_obj is not None
             URLRepository.mark_done(db_session, url_obj)
-            URLRepository.store_page_extract(
-                session=db_session,
-                url_obj=url_obj,
-                h1=title,
-                first_500_words=f"{title} content",
-            )
+            _store_page_snapshot(db_session, url_obj, title, f"{title} content")
         db_session.flush()
 
         mocker.patch(
@@ -611,12 +612,7 @@ class TestLLMServices:
         )
         assert url_obj is not None
         URLRepository.mark_done(db_session, url_obj)
-        URLRepository.store_page_extract(
-            session=db_session,
-            url_obj=url_obj,
-            h1="About",
-            first_500_words="About content",
-        )
+        _store_page_snapshot(db_session, url_obj, "About", "About content")
         db_session.flush()
 
         mocker.patch(

@@ -92,9 +92,20 @@ domain component instead of duplicating state-machine rules.
 `project-analysis` run resolves URL/domain settings from the persisted project and executes:
 
 ```text
-discovery -> HTML crawl -> PDF processing -> page classification -> LLM evaluation
--> project aggregation -> comparison/report snapshot
+discovery -> HTML crawl -> PDF processing -> page classification -> HTML LLM evaluation
+-> PDF LLM evaluation -> page-content aggregation -> project-content aggregation
+-> comparison/report snapshot
 ```
+
+Page-content aggregation consumes saved structured HTML and linked-PDF evaluations, producing a
+PDF-group assessment and a combined HTML-plus-PDF result in one LLM request. It never resends raw
+HTML or complete PDF Markdown. Project-content aggregation consumes only completed saved page
+aggregates from the URL scope selected for that pipeline run.
+
+Gemini calls are rate-limited across the worker process. Provider timeouts and exhausted quota halt
+the remaining calls in the batch; downstream aggregates are persisted as waiting/failed and the
+pipeline closes with `report_ready=false`. Each PDF evaluation is committed in its own transaction,
+so stopping a later document does not discard already completed PDF results.
 
 The admin site-fetch endpoint is a compatibility wrapper: it creates or resolves the project and
 then triggers this same deployment. It must not execute crawler or LLM flows inside the API

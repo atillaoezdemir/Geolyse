@@ -2,15 +2,17 @@ from __future__ import annotations
 
 import logging
 import sys
+import time
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from logging import Logger, LoggerAdapter
 from typing import Any
 from urllib.parse import urlparse
 from uuid import UUID
 
 from prefect import flow, get_run_logger
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from packages.core.crawl_config import ProjectCrawlConfig
@@ -21,26 +23,39 @@ from packages.core.crawl_priority import (
 )
 from flows.sitemap.pdf_document_service import (
     FailedPdfFetch,
-    ParsedPdfDocument,
     PdfDocumentService,
     derive_pdf_file_name,
+)
+from flows.sitemap.pdf_ocr_service import PDF_OCR_EXTRACTOR_VERSION, OcrProcessedPdf, PdfOcrService
+from flows.sitemap.pdf_markdown_normalizer import (
+    PDF_MARKDOWN_NORMALIZER_VERSION,
+    PdfMarkdownNormalizer,
 )
 from flows.sitemap.service import SitemapService
 from flows.sitemap.url_discovery_service import DiscoveredPdfLink, UrlDiscoveryService
 from infra.db.session import get_session
-from packages.core.db.models.PdfDocument import PdfDocument
 from packages.core.db.models.URL import URL
+from packages.core.db.models.PdfDocument import PdfDocument, PdfDocumentStatus
+from packages.core.db.repositories.PdfContentSnapshotRepository import PdfContentSnapshotRepository
+from packages.core.db.repositories.PdfContentSnapshotPageRepository import (
+    PdfContentSnapshotPageRepository,
+    PdfSnapshotPageInput,
+)
 from packages.core.db.repositories.PdfDocumentRepository import (
     PdfDocumentRepository,
-    is_successfully_parsed_pdf_document,
 )
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from packages.core.db.repositories.URLRepository import URLRepository
+from packages.core.db.repositories.URLContentSnapshotRepository import URLContentSnapshotRepository
 from packages.core.logging import get_logger
 from packages.core.logging.formatter import JsonFormatter
 
 
 DEFAULT_PROCESS_PDFS = True
+DEFAULT_PDF_BATCH_SIZE = 5
+DEFAULT_OCR_BATCH_SIZE = 1
+PDF_MAX_ATTEMPTS = 3
+PDF_RETRY_DELAYS_SECONDS = (2, 10)
 PDF_LOG_PREVIEW_LIMIT = 10
 
 logger = get_logger(__name__)
@@ -56,6 +71,20 @@ class PdfProcessingSummary:
     skipped_pdf_count: int = 0
     skipped_already_parsed_count: int = 0
     skipped_due_to_limit_count: int = 0
+    queued_pdf_count: int = 0
+    unchanged_pdf_count: int = 0
+    ocr_pending_pdf_count: int = 0
+    batch_count: int = 0
+    pending_pdf_count: int = 0
+    remaining_pdf_count: int = 0
+    retry_pdf_count: int = 0
+    ocr_batch_count: int = 0
+    ocr_processed_pdf_count: int = 0
+    ocr_failed_pdf_count: int = 0
+    remaining_ocr_count: int = 0
+    normalized_pdf_count: int = 0
+    normalization_failed_count: int = 0
+    pages_normalized_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -76,6 +105,7 @@ def sitemap_flow(
     process_pdfs: bool = DEFAULT_PROCESS_PDFS,
     max_pdf_documents: int | None = None,
     max_pdfs_per_page: int | None = None,
+    pdf_batch_size: int = DEFAULT_PDF_BATCH_SIZE,
     verbose_pdf_logging: bool = False,
 ) -> dict[str, int]:
     _ensure_application_logging_configured(verbose_pdf_logging=verbose_pdf_logging)
@@ -190,30 +220,37 @@ def sitemap_flow(
                 h1_by_page_url={},
                 pdf_links_by_page_url=pdf_links_by_page_url,
             )
-            summary = _process_discovered_pdf_links(
-                session=session,
-                logger=flow_logger,
-                project_id=resolved_project_id,
-                source_pages_by_url=source_pages_by_url,
-                pdf_links=[
-                    pdf_link
-                    for pdf_links in pdf_links_by_page_url.values()
-                    for pdf_link in pdf_links
-                ],
-                process_pdfs=process_pdfs,
-                max_pdf_documents=resolved_max_pdfs,
-                max_pdfs_per_page=resolved_max_pdfs_per_page,
-                request_timeout=crawl_config.request_timeout,
-                retry_count=crawl_config.retry_count,
-                crawl_config=crawl_config,
-                verbose_pdf_logging=verbose_pdf_logging,
+            discovered_pdf_links = [
+                pdf_link
+                for pdf_links in pdf_links_by_page_url.values()
+                for pdf_link in pdf_links
+            ]
+            summary = PdfProcessingSummary(
+                discovered_pdf_count=len({link.pdf_url for link in discovered_pdf_links})
             )
+            if process_pdfs and discovered_pdf_links:
+                summary = _process_discovered_pdf_links(
+                    session=session,
+                    logger=flow_logger,
+                    project_id=resolved_project_id,
+                    source_pages_by_url=source_pages_by_url,
+                    pdf_links=discovered_pdf_links,
+                    process_pdfs=True,
+                    max_pdf_documents=resolved_max_pdfs,
+                    max_pdfs_per_page=resolved_max_pdfs_per_page,
+                    request_timeout=crawl_config.request_timeout,
+                    retry_count=crawl_config.retry_count,
+                    crawl_config=crawl_config,
+                    pdf_batch_size=pdf_batch_size,
+                    verbose_pdf_logging=verbose_pdf_logging,
+                )
             _log_pdf_processing_summary(
                 logger=flow_logger,
                 project_id=resolved_project_id,
                 summary=summary,
                 max_pdf_documents=resolved_max_pdfs,
                 max_pdfs_per_page=resolved_max_pdfs_per_page,
+                pdf_batch_size=pdf_batch_size,
             )
 
             flow_logger.info("Upserted %d sitemap URLs", len(limited_sitemap_entries))
@@ -275,26 +312,33 @@ def sitemap_flow(
                 page.url: list(page.pdf_links) for page in discovered_pages if page.pdf_links
             },
         )
-        summary = _process_discovered_pdf_links(
-            session=session,
-            logger=flow_logger,
-            project_id=resolved_project_id,
-            source_pages_by_url=fallback_source_pages_by_url,
-            pdf_links=[pdf_link for page in discovered_pages for pdf_link in page.pdf_links],
-            process_pdfs=process_pdfs,
-            max_pdf_documents=resolved_max_pdfs,
-            max_pdfs_per_page=resolved_max_pdfs_per_page,
-            request_timeout=crawl_config.request_timeout,
-            retry_count=crawl_config.retry_count,
-            crawl_config=crawl_config,
-            verbose_pdf_logging=verbose_pdf_logging,
+        discovered_pdf_links = [pdf_link for page in discovered_pages for pdf_link in page.pdf_links]
+        summary = PdfProcessingSummary(
+            discovered_pdf_count=len({link.pdf_url for link in discovered_pdf_links})
         )
+        if process_pdfs and discovered_pdf_links:
+            summary = _process_discovered_pdf_links(
+                session=session,
+                logger=flow_logger,
+                project_id=resolved_project_id,
+                source_pages_by_url=fallback_source_pages_by_url,
+                pdf_links=discovered_pdf_links,
+                process_pdfs=True,
+                max_pdf_documents=resolved_max_pdfs,
+                max_pdfs_per_page=resolved_max_pdfs_per_page,
+                request_timeout=crawl_config.request_timeout,
+                retry_count=crawl_config.retry_count,
+                crawl_config=crawl_config,
+                pdf_batch_size=pdf_batch_size,
+                verbose_pdf_logging=verbose_pdf_logging,
+            )
         _log_pdf_processing_summary(
             logger=flow_logger,
             project_id=resolved_project_id,
             summary=summary,
             max_pdf_documents=resolved_max_pdfs,
             max_pdfs_per_page=resolved_max_pdfs_per_page,
+            pdf_batch_size=pdf_batch_size,
         )
 
         flow_logger.info("Upserted %d discovered URLs", len(discovered_pages))
@@ -316,6 +360,8 @@ def pdf_processing_flow(
     seed_url: str | None = None,
     max_pdf_documents: int | None = None,
     max_pdfs_per_page: int | None = None,
+    pdf_batch_size: int = DEFAULT_PDF_BATCH_SIZE,
+    ocr_batch_size: int = DEFAULT_OCR_BATCH_SIZE,
     verbose_pdf_logging: bool = False,
 ) -> dict[str, int]:
     _ensure_application_logging_configured(verbose_pdf_logging=verbose_pdf_logging)
@@ -325,8 +371,8 @@ def pdf_processing_flow(
         extra={
             "project_id": str(project_id),
             "seed_url": seed_url,
-            "max_pdf_documents": max_pdf_documents,
-            "max_pdfs_per_page": max_pdfs_per_page,
+            "pdf_batch_size": pdf_batch_size,
+            "ocr_batch_size": ocr_batch_size,
             "verbose_pdf_logging": verbose_pdf_logging,
         },
     )
@@ -346,16 +392,33 @@ def pdf_processing_flow(
         )
         source_pages = URLRepository.find_by_project(session=session, project_id=project_id)
         source_pages_by_url = {source_page.url: source_page for source_page in source_pages}
-        discovery_service = UrlDiscoveryService(scope_config=crawl_config)
-        pdf_links_by_page_url = discovery_service.discover_pdf_links_for_pages(
-            page_urls=list(source_pages_by_url),
-            timeout_seconds=crawl_config.request_timeout,
-            pdf_head_timeout_seconds=min(crawl_config.request_timeout, 5),
-            retry_count=crawl_config.retry_count,
-            respect_robots_txt=crawl_config.respect_robots_txt,
-            max_pdfs_per_page=resolved_max_pdfs_per_page,
-            max_pdfs=resolved_max_pdfs,
-            project_id=str(project_id),
+        pdf_links_by_page_url = _discover_pdf_links_from_snapshots(
+            session=session,
+            source_pages=source_pages,
+            crawl_config=crawl_config,
+        )
+        missing_page_urls = [
+            page_url for page_url in source_pages_by_url if page_url not in pdf_links_by_page_url
+        ]
+        if missing_page_urls:
+            discovery_service = UrlDiscoveryService(scope_config=crawl_config)
+            fallback_links = discovery_service.discover_pdf_links_for_pages(
+                page_urls=missing_page_urls,
+                timeout_seconds=crawl_config.request_timeout,
+                pdf_head_timeout_seconds=min(crawl_config.request_timeout, 5),
+                retry_count=crawl_config.retry_count,
+                respect_robots_txt=crawl_config.respect_robots_txt,
+                max_pdfs_per_page=resolved_max_pdfs_per_page,
+                max_pdfs=resolved_max_pdfs,
+                project_id=str(project_id),
+            )
+            pdf_links_by_page_url.update(fallback_links)
+        _log_page_pdf_links_found(
+            logger=flow_logger,
+            project_id=project_id,
+            source_pages_by_url=source_pages_by_url,
+            h1_by_page_url={},
+            pdf_links_by_page_url=pdf_links_by_page_url,
         )
         summary = _process_discovered_pdf_links(
             session=session,
@@ -371,7 +434,9 @@ def pdf_processing_flow(
             request_timeout=crawl_config.request_timeout,
             retry_count=crawl_config.retry_count,
             crawl_config=crawl_config,
+            pdf_batch_size=pdf_batch_size,
             verbose_pdf_logging=verbose_pdf_logging,
+            ocr_batch_size=ocr_batch_size,
         )
         _log_pdf_processing_summary(
             logger=flow_logger,
@@ -379,6 +444,7 @@ def pdf_processing_flow(
             summary=summary,
             max_pdf_documents=resolved_max_pdfs,
             max_pdfs_per_page=resolved_max_pdfs_per_page,
+            pdf_batch_size=pdf_batch_size,
         )
         metrics = _summary_to_metrics(discovered_url_count=0, summary=summary)
         flow_logger.info(
@@ -386,6 +452,29 @@ def pdf_processing_flow(
             extra={"project_id": str(project_id), **metrics},
         )
         return metrics
+
+
+def _discover_pdf_links_from_snapshots(
+    session: Session,
+    source_pages: list[URL],
+    crawl_config: ProjectCrawlConfig,
+) -> dict[str, list[DiscoveredPdfLink]]:
+    snapshots = URLContentSnapshotRepository.find_latest_by_url_ids(
+        session=session,
+        url_ids=[source_page.id for source_page in source_pages],
+    )
+    discovery_service = UrlDiscoveryService(scope_config=crawl_config)
+    links_by_page_url: dict[str, list[DiscoveredPdfLink]] = {}
+    for source_page in source_pages:
+        snapshot = snapshots.get(source_page.id)
+        if snapshot is None or not snapshot.raw_html:
+            continue
+        links_by_page_url[source_page.url] = discovery_service.discover_pdf_links_from_html(
+            source_page_url=source_page.url,
+            html=snapshot.raw_html,
+            timeout_seconds=min(crawl_config.request_timeout, 5),
+        )
+    return links_by_page_url
 
 
 def _summary_to_metrics(
@@ -399,6 +488,20 @@ def _summary_to_metrics(
         "parsed_pdf_count": summary.parsed_pdf_count,
         "failed_pdf_count": summary.failed_pdf_count,
         "skipped_pdf_count": summary.skipped_pdf_count,
+        "queued_pdf_count": summary.queued_pdf_count,
+        "unchanged_pdf_count": summary.unchanged_pdf_count,
+        "ocr_pending_pdf_count": summary.ocr_pending_pdf_count,
+        "pdf_batch_count": summary.batch_count,
+        "pending_pdf_count": summary.pending_pdf_count,
+        "remaining_pdf_count": summary.remaining_pdf_count,
+        "retry_pdf_count": summary.retry_pdf_count,
+        "ocr_batch_count": summary.ocr_batch_count,
+        "ocr_processed_pdf_count": summary.ocr_processed_pdf_count,
+        "ocr_failed_pdf_count": summary.ocr_failed_pdf_count,
+        "remaining_ocr_count": summary.remaining_ocr_count,
+        "normalized_pdf_count": summary.normalized_pdf_count,
+        "normalization_failed_count": summary.normalization_failed_count,
+        "pages_normalized_count": summary.pages_normalized_count,
     }
 
 
@@ -620,7 +723,9 @@ def _process_discovered_pdf_links(
     request_timeout: int = 20,
     retry_count: int = 0,
     crawl_config: ProjectCrawlConfig | None = None,
+    pdf_batch_size: int = DEFAULT_PDF_BATCH_SIZE,
     verbose_pdf_logging: bool = False,
+    ocr_batch_size: int = DEFAULT_OCR_BATCH_SIZE,
 ) -> PdfProcessingSummary:
     if crawl_config is None:
         first_host = urlparse(pdf_links[0].source_page_url).hostname if pdf_links else "localhost"
@@ -628,13 +733,50 @@ def _process_discovered_pdf_links(
             allowed_hosts=(first_host or "localhost",),
             respect_robots_txt=False,
         )
-    prioritized_pdf_links = _prioritize_pdf_links(pdf_links, crawl_config=crawl_config)
-    summary = PdfProcessingSummary(
-        discovered_pdf_count=len(prioritized_pdf_links),
+    ordered_links = sorted(
+        pdf_links,
+        key=lambda link: (link.source_priority, link.discovery_depth, link.source_page_url),
     )
+    accepted_links: list[DiscoveredPdfLink] = []
+    accepted_count_by_page: dict[str, int] = {}
+    skipped_for_page_limit = 0
+    for pdf_link in ordered_links:
+        normalized_pdf_url = normalize_url_for_crawl(pdf_link.pdf_url, preserve_query=True)
+        if normalized_pdf_url is None or not is_url_host_allowed(normalized_pdf_url, crawl_config):
+            continue
+        page_count = accepted_count_by_page.get(pdf_link.source_page_url, 0)
+        if max_pdfs_per_page is not None and page_count >= max_pdfs_per_page:
+            skipped_for_page_limit += 1
+            continue
+        accepted_count_by_page[pdf_link.source_page_url] = page_count + 1
+        accepted_links.append(replace(pdf_link, pdf_url=normalized_pdf_url))
 
+    unique_pdf_urls = {pdf_link.pdf_url for pdf_link in accepted_links}
+    summary = PdfProcessingSummary(discovered_pdf_count=len(unique_pdf_urls))
+    summary.skipped_due_to_limit_count = skipped_for_page_limit
+
+    for pdf_link in accepted_links:
+        source_page = source_pages_by_url.get(pdf_link.source_page_url)
+        if source_page is None:
+            source_page = URLRepository.find_by_project_and_url(
+                session=session,
+                project_id=project_id,
+                url=pdf_link.source_page_url,
+            )
+        if source_page is None:
+            continue
+        PdfDocumentRepository.upsert_discovered(
+            session=session,
+            project_id=project_id,
+            source_page_id=source_page.id,
+            pdf_url=pdf_link.pdf_url,
+            anchor_text=pdf_link.anchor_text,
+        )
+        summary.upserted_pdf_count += 1
+
+    summary.pending_pdf_count = _pending_pdf_count(session, project_id)
     if not process_pdfs:
-        summary.skipped_pdf_count = summary.discovered_pdf_count
+        summary.skipped_pdf_count = summary.pending_pdf_count
         return summary
 
     logger.info(
@@ -642,255 +784,383 @@ def _process_discovered_pdf_links(
         extra={
             "project_id": str(project_id),
             "discovered_pdf_count": summary.discovered_pdf_count,
+            "pending_pdf_count": summary.pending_pdf_count,
             "max_pdf_documents": max_pdf_documents,
             "max_pdfs_per_page": max_pdfs_per_page,
+            "pdf_batch_size": pdf_batch_size,
         },
     )
-
     pdf_service = PdfDocumentService(
         timeout_seconds=request_timeout,
-        retry_count=retry_count,
+        retry_count=0,
         allowed_hosts=crawl_config.allowed_hosts,
     )
-    processed_pdf_urls: set[str] = set()
-    processed_pdf_count_by_page_url: dict[str, int] = {}
-
-    for pdf_link in prioritized_pdf_links:
-        if pdf_link.pdf_url in processed_pdf_urls:
-            summary.skipped_pdf_count += 1
-            continue
-
-        if max_pdf_documents is not None and summary.processed_pdf_count >= max_pdf_documents:
-            summary.skipped_pdf_count += 1
-            summary.skipped_due_to_limit_count += 1
-            _log_pdf_detail(
-                logger=logger,
-                verbose_pdf_logging=verbose_pdf_logging,
-                event_name="pdf_skipped_due_to_limit",
-                extra={
-                    "project_id": str(project_id),
-                    "source_page_url": pdf_link.source_page_url,
-                    "pdf_url": pdf_link.pdf_url,
-                    "anchor_text": pdf_link.anchor_text,
-                    "max_pdf_documents": max_pdf_documents,
-                    "max_pdfs_per_page": max_pdfs_per_page,
-                    "priority": pdf_link.source_priority,
-                    "priority_reason": pdf_link.source_priority_reason,
-                },
-            )
-            continue
-
-        processed_pdf_urls.add(pdf_link.pdf_url)
-
-        try:
-            source_page = source_pages_by_url.get(pdf_link.source_page_url)
-
-            if source_page is None:
-                source_page = URLRepository.find_by_project_and_url(
-                    session=session,
-                    project_id=project_id,
-                    url=pdf_link.source_page_url,
-                )
-
-            source_page_id = _source_page_id(source_page)
-
-            pdf_document = PdfDocumentRepository.upsert_discovered(
-                session=session,
-                project_id=project_id,
-                source_page_id=source_page_id,
-                source_page_url=pdf_link.source_page_url,
-                pdf_url=pdf_link.pdf_url,
-                anchor_text=pdf_link.anchor_text,
-            )
-            summary.upserted_pdf_count += 1
-
-            _log_pdf_detail(
-                logger=logger,
-                verbose_pdf_logging=verbose_pdf_logging,
-                event_name="pdf_link_discovered",
-                extra={
-                    "project_id": str(project_id),
-                    "source_page_url": pdf_link.source_page_url,
-                    "source_page_id": str(source_page_id) if source_page_id else None,
-                    "pdf_url": pdf_link.pdf_url,
-                    "anchor_text": pdf_link.anchor_text,
-                    "priority": pdf_link.source_priority,
-                    "priority_reason": f"inherited_from_{pdf_link.source_priority_reason}",
-                },
-            )
-            _log_pdf_detail(
-                logger=logger,
-                verbose_pdf_logging=verbose_pdf_logging,
-                event_name="pdf_upserted",
-                extra={
-                    "project_id": str(project_id),
-                    "pdf_document_id": str(pdf_document.id),
-                    "source_page_url": pdf_link.source_page_url,
-                    "source_page_id": str(source_page_id) if source_page_id else None,
-                    "pdf_url": pdf_link.pdf_url,
-                    "anchor_text": pdf_link.anchor_text,
-                    "priority": pdf_link.source_priority,
-                    "priority_reason": f"inherited_from_{pdf_link.source_priority_reason}",
-                },
-            )
-
-            if is_successfully_parsed_pdf_document(pdf_document):
-                summary.skipped_pdf_count += 1
-                summary.skipped_already_parsed_count += 1
-                _log_pdf_detail(
-                    logger=logger,
-                    verbose_pdf_logging=verbose_pdf_logging,
-                    event_name="pdf_skipped_already_parsed",
-                    extra={
-                        "project_id": str(project_id),
-                        "source_page_url": pdf_link.source_page_url,
-                        "source_page_id": str(source_page_id) if source_page_id else None,
-                        "pdf_url": pdf_link.pdf_url,
-                        "file_name": pdf_document.file_name,
-                        "anchor_text": pdf_link.anchor_text,
-                        "priority": pdf_link.source_priority,
-                        "priority_reason": f"inherited_from_{pdf_link.source_priority_reason}",
-                    },
-                )
-                continue
-
-            page_pdf_count = processed_pdf_count_by_page_url.get(pdf_link.source_page_url, 0)
-
-            if max_pdfs_per_page is not None and page_pdf_count >= max_pdfs_per_page:
-                summary.skipped_pdf_count += 1
-                summary.skipped_due_to_limit_count += 1
-                _log_pdf_detail(
-                    logger=logger,
-                    verbose_pdf_logging=verbose_pdf_logging,
-                    event_name="pdf_skipped_due_to_limit",
-                    extra={
-                        "project_id": str(project_id),
-                        "source_page_url": pdf_link.source_page_url,
-                        "source_page_id": str(source_page_id) if source_page_id else None,
-                        "pdf_url": pdf_link.pdf_url,
-                        "file_name": pdf_document.file_name,
-                        "anchor_text": pdf_link.anchor_text,
-                        "max_pdf_documents": max_pdf_documents,
-                        "max_pdfs_per_page": max_pdfs_per_page,
-                        "priority": pdf_link.source_priority,
-                        "priority_reason": f"inherited_from_{pdf_link.source_priority_reason}",
-                    },
-                )
-                continue
-
-            processed_pdf_count_by_page_url[pdf_link.source_page_url] = page_pdf_count + 1
+    remaining_budget = max_pdf_documents
+    while True:
+        if remaining_budget is not None and remaining_budget <= 0:
+            break
+        claim_size = pdf_batch_size
+        if remaining_budget is not None:
+            claim_size = min(claim_size, remaining_budget)
+        queued_documents = PdfDocumentRepository.claim_next_pending_batch(
+            session=session,
+            project_id=project_id,
+            batch_size=claim_size,
+        )
+        if not queued_documents:
+            break
+        summary.batch_count += 1
+        summary.queued_pdf_count += len(queued_documents)
+        for pdf_document in queued_documents:
             summary.processed_pdf_count += 1
-            _log_pdf_detail(
-                logger=logger,
-                verbose_pdf_logging=verbose_pdf_logging,
-                event_name="pdf_fetch_started",
-                extra={
-                    "project_id": str(project_id),
-                    "source_page_url": pdf_link.source_page_url,
-                    "source_page_id": str(source_page_id) if source_page_id else None,
-                    "pdf_url": pdf_link.pdf_url,
-                    "file_name": pdf_document.file_name,
-                    "anchor_text": pdf_link.anchor_text,
-                    "priority": pdf_link.source_priority,
-                    "priority_reason": f"inherited_from_{pdf_link.source_priority_reason}",
-                },
+            fetch_result = _fetch_pdf_with_retries(
+                session=session,
+                pdf_document=pdf_document,
+                pdf_service=pdf_service,
+                summary=summary,
+                max_attempts=max(1, retry_count + 1),
             )
-
-            fetch_result = pdf_service.fetch_and_parse(pdf_link.pdf_url)
-
-            if isinstance(fetch_result, ParsedPdfDocument):
-                PdfDocumentRepository.store_success(
-                    pdf_document=pdf_document,
-                    file_name=fetch_result.file_name,
-                    status_code=fetch_result.status_code,
-                    content_type=fetch_result.content_type,
-                    content_length=fetch_result.content_length,
-                    content_hash=fetch_result.content_hash,
-                    title=fetch_result.title,
-                    extracted_text=fetch_result.extracted_text,
-                    first_500_words=fetch_result.first_500_words,
-                    fetched_at=fetch_result.fetched_at,
+            if isinstance(fetch_result, FailedPdfFetch):
+                PdfDocumentRepository.mark_failed(
+                    pdf_document,
+                    error=fetch_result.error,
+                    checked_at=fetch_result.fetched_at,
                 )
-                summary.parsed_pdf_count += 1
-                _log_pdf_detail(
-                    logger=logger,
-                    verbose_pdf_logging=verbose_pdf_logging,
-                    event_name="pdf_parsed_successfully",
-                    extra={
-                        "project_id": str(project_id),
-                        "source_page_url": pdf_link.source_page_url,
-                        "source_page_id": str(source_page_id) if source_page_id else None,
-                        "pdf_url": fetch_result.pdf_url,
-                        "file_name": fetch_result.file_name,
-                        "content_hash": fetch_result.content_hash,
-                        "content_length": fetch_result.content_length,
-                        "text_length": len(fetch_result.extracted_text),
-                    },
+                summary.failed_pdf_count += 1
+                logger.warning(
+                    "pdf_processing_failed",
+                    extra={"project_id": str(project_id), "pdf_url": fetch_result.pdf_url, "error_message": fetch_result.error},
                 )
                 continue
-
-            _store_failed_pdf_fetch(
-                logger=logger,
-                pdf_document=pdf_document,
-                fetch_result=fetch_result,
-                project_id=project_id,
-                source_page_url=pdf_link.source_page_url,
-                source_page_id=source_page_id,
-                anchor_text=pdf_link.anchor_text,
+            snapshot, created = PdfContentSnapshotRepository.create_if_changed(
+                session=session,
+                pdf_document_id=pdf_document.id,
+                content_hash=fetch_result.content_hash,
+                markdown_content=fetch_result.markdown_content,
+                text_content=fetch_result.text_content,
+                title=fetch_result.title,
+                file_name=fetch_result.file_name,
+                pdf_type=fetch_result.pdf_type,
+                page_count=fetch_result.page_count,
+                confidence=fetch_result.confidence,
+                pages_needing_ocr=fetch_result.pages_needing_ocr,
+                pages_ocr_processed=[],
+                pages_with_tables=fetch_result.pages_with_tables,
+                pages_with_columns=fetch_result.pages_with_columns,
+                is_complex_layout=fetch_result.is_complex_layout,
+                has_encoding_issues=fetch_result.has_encoding_issues,
+                final_url=fetch_result.final_url,
+                status_code=fetch_result.status_code,
+                content_type=fetch_result.content_type,
+                content_length=fetch_result.content_length,
+                fetched_at=fetch_result.fetched_at,
+                extractor_version="pdf-inspector-native-v1",
             )
-            summary.failed_pdf_count += 1
-        except Exception as exc:
-            summary.failed_pdf_count += 1
-            logger.warning(
-                "pdf_processing_failed",
-                extra={
-                    "project_id": str(project_id),
-                    "source_page_url": pdf_link.source_page_url,
-                    "pdf_url": pdf_link.pdf_url,
-                    "anchor_text": pdf_link.anchor_text,
-                    "error_type": type(exc).__name__,
-                    "error_message": str(exc),
-                },
-            )
-
+            _save_native_snapshot_pages(session, snapshot.id, fetch_result)
+            PdfDocumentRepository.mark_parsed(pdf_document, bool(fetch_result.pages_needing_ocr), fetch_result.fetched_at)
+            summary.parsed_pdf_count += int(created)
+            summary.unchanged_pdf_count += int(not created)
+            summary.ocr_pending_pdf_count += int(bool(fetch_result.pages_needing_ocr))
+            if not fetch_result.pages_needing_ocr:
+                _normalize_pdf_snapshot(session, snapshot, summary)
+        session.flush()
+        if remaining_budget is not None:
+            remaining_budget -= len(queued_documents)
+    summary.remaining_pdf_count = _pending_pdf_count(session, project_id)
+    summary.skipped_due_to_limit_count += summary.remaining_pdf_count
+    _process_ocr_pending_pdfs(
+        session=session,
+        logger=logger,
+        project_id=project_id,
+        summary=summary,
+        ocr_batch_size=ocr_batch_size,
+    )
     return summary
 
 
-def _store_failed_pdf_fetch(
+def _fetch_pdf_with_retries(
+    session: Session,
+    pdf_document: Any,
+    pdf_service: PdfDocumentService,
+    summary: PdfProcessingSummary,
+    max_attempts: int = PDF_MAX_ATTEMPTS,
+) -> Any:
+    result: Any = None
+    resolved_max_attempts = max(1, min(max_attempts, PDF_MAX_ATTEMPTS))
+    for attempt in range(resolved_max_attempts):
+        result = pdf_service.fetch_and_parse(pdf_document.pdf_url)
+        if not isinstance(result, FailedPdfFetch) or not _is_transient_pdf_failure(result):
+            return result
+        if attempt == resolved_max_attempts - 1:
+            return result
+        delay_seconds = PDF_RETRY_DELAYS_SECONDS[min(attempt, len(PDF_RETRY_DELAYS_SECONDS) - 1)]
+        PdfDocumentRepository.mark_retrying(
+            pdf_document,
+            error=result.error,
+            next_retry_at=datetime.now(timezone.utc) + timedelta(seconds=delay_seconds),
+        )
+        summary.retry_pdf_count += 1
+        session.flush()
+        time.sleep(delay_seconds)
+    return result
+
+
+def _process_ocr_pending_pdfs(
+    session: Session,
     logger: Logger | LoggerAdapter[Any],
-    pdf_document: PdfDocument,
-    fetch_result: FailedPdfFetch,
     project_id: UUID,
-    source_page_url: str,
-    source_page_id: UUID | None,
-    anchor_text: str | None,
+    summary: PdfProcessingSummary,
+    ocr_batch_size: int,
 ) -> None:
-    PdfDocumentRepository.store_failure(
-        pdf_document=pdf_document,
-        status_code=fetch_result.status_code,
-        content_type=fetch_result.content_type,
-        content_length=fetch_result.content_length,
-        file_name=fetch_result.file_name,
-        error=fetch_result.error,
-        fetched_at=fetch_result.fetched_at,
+    """Drain OCR_PENDING documents after native PDF extraction in the same Prefect run."""
+    ocr_service = PdfOcrService()
+    while True:
+        documents = PdfDocumentRepository.claim_next_ocr_batch(
+            session=session,
+            project_id=project_id,
+            batch_size=ocr_batch_size,
+        )
+        if not documents:
+            break
+        summary.ocr_batch_count += 1
+        for pdf_document in documents:
+            summary.ocr_processed_pdf_count += 1
+            native_snapshot = PdfContentSnapshotRepository.find_latest_by_pdf_document_id(
+                session=session,
+                pdf_document_id=pdf_document.id,
+            )
+            if native_snapshot is None or not native_snapshot.content_hash:
+                PdfDocumentRepository.mark_failed(
+                    pdf_document,
+                    error="No native PDF snapshot is available for OCR.",
+                    checked_at=datetime.now(timezone.utc),
+                )
+                summary.ocr_failed_pdf_count += 1
+                continue
+
+            result = _run_ocr_with_retries(
+                session=session,
+                pdf_document=pdf_document,
+                expected_content_hash=native_snapshot.content_hash,
+                ocr_service=ocr_service,
+                summary=summary,
+            )
+            if isinstance(result, FailedPdfFetch):
+                PdfDocumentRepository.mark_failed(
+                    pdf_document,
+                    error=result.error,
+                    checked_at=result.fetched_at,
+                )
+                summary.ocr_failed_pdf_count += 1
+                logger.warning(
+                    "pdf_ocr_failed",
+                    extra={
+                        "project_id": str(project_id),
+                        "pdf_url": pdf_document.pdf_url,
+                        "error_message": result.error,
+                    },
+                )
+                continue
+
+            ocr_snapshot = _save_ocr_snapshot(
+                session=session,
+                pdf_document=pdf_document,
+                native_snapshot=native_snapshot,
+                result=result,
+            )
+            PdfDocumentRepository.mark_ocr_completed(
+                pdf_document,
+                checked_at=datetime.now(timezone.utc),
+            )
+            _normalize_pdf_snapshot(session, ocr_snapshot, summary)
+        session.flush()
+    summary.remaining_ocr_count = _ocr_pending_count(session, project_id)
+
+
+def _run_ocr_with_retries(
+    session: Session,
+    pdf_document: PdfDocument,
+    expected_content_hash: str,
+    ocr_service: PdfOcrService,
+    summary: PdfProcessingSummary,
+) -> OcrProcessedPdf | FailedPdfFetch:
+    result: OcrProcessedPdf | FailedPdfFetch
+    for attempt in range(PDF_MAX_ATTEMPTS):
+        result = ocr_service.process(pdf_document.pdf_url, expected_content_hash)
+        if not isinstance(result, FailedPdfFetch) or attempt == PDF_MAX_ATTEMPTS - 1:
+            return result
+        delay_seconds = PDF_RETRY_DELAYS_SECONDS[attempt]
+        PdfDocumentRepository.mark_retrying(
+            pdf_document,
+            error=result.error,
+            next_retry_at=datetime.now(timezone.utc) + timedelta(seconds=delay_seconds),
+        )
+        summary.retry_pdf_count += 1
+        session.flush()
+        time.sleep(delay_seconds)
+    return result
+
+
+def _save_ocr_snapshot(
+    session: Session,
+    pdf_document: PdfDocument,
+    native_snapshot: Any,
+    result: OcrProcessedPdf,
+) -> Any:
+    snapshot, _ = PdfContentSnapshotRepository.create_if_changed(
+        session=session,
+        pdf_document_id=pdf_document.id,
+        content_hash=native_snapshot.content_hash,
+        markdown_content=result.markdown_content,
+        text_content=result.text_content,
+        title=native_snapshot.title,
+        file_name=native_snapshot.file_name,
+        pdf_type=native_snapshot.pdf_type,
+        page_count=native_snapshot.page_count,
+        confidence=native_snapshot.confidence,
+        pages_needing_ocr=[],
+        pages_ocr_processed=result.processed_pages,
+        pages_with_tables=native_snapshot.pages_with_tables,
+        pages_with_columns=native_snapshot.pages_with_columns,
+        is_complex_layout=native_snapshot.is_complex_layout,
+        has_encoding_issues=native_snapshot.has_encoding_issues,
+        final_url=native_snapshot.final_url or pdf_document.pdf_url,
+        status_code=native_snapshot.status_code,
+        content_type=native_snapshot.content_type,
+        content_length=native_snapshot.content_length or 0,
+        fetched_at=datetime.now(timezone.utc),
+        extractor_version=PDF_OCR_EXTRACTOR_VERSION,
+    )
+    PdfContentSnapshotPageRepository.create_many_if_empty(
+        session,
+        snapshot.id,
+        [
+            PdfSnapshotPageInput(
+                page_number=page.page_number,
+                source=page.source,
+                raw_markdown=page.markdown_content,
+                normalized_markdown=None,
+                text_content=None,
+                ocr_confidence=page.confidence,
+                has_table=page.page_number in native_snapshot.pages_with_tables,
+                has_columns=page.page_number in native_snapshot.pages_with_columns,
+                normalization_warnings=[],
+            )
+            for page in result.pages
+        ],
+    )
+    return snapshot
+
+
+def _save_native_snapshot_pages(session: Session, snapshot_id: UUID, result: Any) -> None:
+    PdfContentSnapshotPageRepository.create_many_if_empty(
+        session,
+        snapshot_id,
+        [
+            PdfSnapshotPageInput(
+                page_number=page.page_number,
+                source="native",
+                raw_markdown=page.markdown_content,
+                normalized_markdown=None,
+                text_content=None,
+                ocr_confidence=None,
+                has_table=page.page_number in result.pages_with_tables,
+                has_columns=page.page_number in result.pages_with_columns,
+                normalization_warnings=["needs_ocr"] if page.needs_ocr else [],
+            )
+            for page in result.pages
+        ],
     )
 
-    error_type = "PdfTooLarge" if "exceeds size limit" in fetch_result.error else "PdfFetchFailed"
-    logger.warning(
-        "pdf_processing_failed",
-        extra={
-            "project_id": str(project_id),
-            "source_page_url": source_page_url,
-            "source_page_id": str(source_page_id) if source_page_id else None,
-            "pdf_url": fetch_result.pdf_url,
-            "file_name": fetch_result.file_name,
-            "anchor_text": anchor_text,
-            "status_code": fetch_result.status_code,
-            "content_type": fetch_result.content_type,
-            "content_length": fetch_result.content_length,
-            "error_type": error_type,
-            "error_message": fetch_result.error,
-        },
+
+def _normalize_pdf_snapshot(
+    session: Session,
+    source_snapshot: Any,
+    summary: PdfProcessingSummary,
+) -> None:
+    if not source_snapshot.content_hash or source_snapshot.pages_needing_ocr:
+        return
+    pages = PdfContentSnapshotPageRepository.find_by_snapshot_id(session, source_snapshot.id)
+    if not pages:
+        return
+    normalizer = PdfMarkdownNormalizer()
+    try:
+        normalized = normalizer.normalize(
+            [
+                PdfSnapshotPageInput(
+                    page_number=page.page_number,
+                    source=page.source,
+                    raw_markdown=page.raw_markdown,
+                    normalized_markdown=page.normalized_markdown,
+                    text_content=page.text_content,
+                    ocr_confidence=page.ocr_confidence,
+                    has_table=page.has_table,
+                    has_columns=page.has_columns,
+                    normalization_warnings=page.normalization_warnings,
+                )
+                for page in pages
+            ]
+        )
+        snapshot, created = PdfContentSnapshotRepository.create_if_changed(
+            session=session,
+            pdf_document_id=source_snapshot.pdf_document_id,
+            content_hash=source_snapshot.content_hash,
+            markdown_content=normalized.markdown_content,
+            text_content=normalized.text_content,
+            title=source_snapshot.title,
+            file_name=source_snapshot.file_name,
+            pdf_type=source_snapshot.pdf_type,
+            page_count=source_snapshot.page_count,
+            confidence=source_snapshot.confidence,
+            pages_needing_ocr=[],
+            pages_ocr_processed=source_snapshot.pages_ocr_processed,
+            pages_with_tables=source_snapshot.pages_with_tables,
+            pages_with_columns=source_snapshot.pages_with_columns,
+            is_complex_layout=source_snapshot.is_complex_layout,
+            has_encoding_issues=source_snapshot.has_encoding_issues,
+            final_url=source_snapshot.final_url or "",
+            status_code=source_snapshot.status_code,
+            content_type=source_snapshot.content_type,
+            content_length=source_snapshot.content_length or 0,
+            fetched_at=datetime.now(timezone.utc),
+            extractor_version=f"{source_snapshot.extractor_version}+{PDF_MARKDOWN_NORMALIZER_VERSION}",
+        )
+        if created:
+            PdfContentSnapshotPageRepository.create_many_if_empty(session, snapshot.id, normalized.pages)
+            summary.normalized_pdf_count += 1
+            summary.pages_normalized_count += len(normalized.pages)
+    except Exception:
+        summary.normalization_failed_count += 1
+        logger.exception("pdf_markdown_normalization_failed", extra={"snapshot_id": str(source_snapshot.id)})
+
+
+def _ocr_pending_count(session: Session, project_id: UUID) -> int:
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(PdfDocument)
+            .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.status == PdfDocumentStatus.OCR_PENDING)
+        )
+        or 0
+    )
+
+
+def _is_transient_pdf_failure(result: FailedPdfFetch) -> bool:
+    if result.status_code is None:
+        return True
+    return result.status_code in {408, 429} or result.status_code >= 500
+
+
+def _pending_pdf_count(session: Session, project_id: UUID) -> int:
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(PdfDocument)
+            .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.status == PdfDocumentStatus.PENDING)
+        )
+        or 0
     )
 
 
@@ -954,7 +1224,8 @@ def _log_pdf_processing_summary(
     project_id: UUID,
     summary: PdfProcessingSummary,
     max_pdf_documents: int | None,
-    max_pdfs_per_page: int | None,
+    max_pdfs_per_page: int | None = None,
+    pdf_batch_size: int = DEFAULT_PDF_BATCH_SIZE,
 ) -> None:
     logger.info(
         "pdf_processing_summary",
@@ -968,8 +1239,16 @@ def _log_pdf_processing_summary(
             "skipped_pdf_count": summary.skipped_pdf_count,
             "skipped_already_parsed_count": summary.skipped_already_parsed_count,
             "skipped_due_to_limit_count": summary.skipped_due_to_limit_count,
+            "queued_pdf_count": summary.queued_pdf_count,
+            "unchanged_pdf_count": summary.unchanged_pdf_count,
+            "ocr_pending_pdf_count": summary.ocr_pending_pdf_count,
             "max_pdf_documents": max_pdf_documents,
             "max_pdfs_per_page": max_pdfs_per_page,
+            "pdf_batch_size": pdf_batch_size,
+            "batch_count": summary.batch_count,
+            "pending_pdf_count": summary.pending_pdf_count,
+            "remaining_pdf_count": summary.remaining_pdf_count,
+            "retry_pdf_count": summary.retry_pdf_count,
         },
     )
 

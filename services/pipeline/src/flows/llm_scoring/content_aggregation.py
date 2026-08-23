@@ -1,0 +1,758 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+from collections.abc import Mapping
+from typing import Callable
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from packages.core.db.models.LLMCriterionStep import LLMCriterionStep
+from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
+from packages.core.db.models.PageContentEvaluationRun import PageContentEvaluationRun
+from packages.core.db.models.PdfContentSnapshot import PdfContentSnapshot
+from packages.core.db.models.PdfDocument import PdfDocument
+from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
+from packages.core.db.models.PdfLlmEvaluationRun import PdfLlmEvaluationRun
+from packages.core.db.models.Project import Project
+from packages.core.db.models.ProjectContentEvaluationRun import ProjectContentEvaluationRun
+from packages.core.db.models.URL import URL, URLStatus
+from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
+from packages.core.db.repositories.URLContentSnapshotRepository import URLContentSnapshotRepository
+from packages.core.llm_pipeline.config_service import ensure_default_llm_config
+
+from .client import (
+    LLMClient,
+    LLMGeneration,
+    is_retryable_provider_error,
+    should_halt_provider,
+)
+
+
+PAGE_AGGREGATION_STEP_CODE = "pageContentAggregation"
+PROJECT_AGGREGATION_STEP_CODE = "projectContentAggregation"
+MAX_AGGREGATION_ATTEMPTS = 3
+RETRY_DELAYS_SECONDS = (2.0, 10.0)
+
+
+@dataclass(frozen=True)
+class PageAggregationSummary:
+    evaluation_run_id: UUID
+    url_id: UUID
+    status: str
+    reused: bool
+    linked_pdf_count: int
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    estimated_cost: Decimal | None
+    provider: str
+    model: str
+    retry_count: int
+    provider_halted: bool
+
+
+@dataclass(frozen=True)
+class ProjectAggregationSummary:
+    evaluation_run_id: UUID
+    status: str
+    reused: bool
+    page_count: int
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    estimated_cost: Decimal | None
+    provider: str
+    model: str
+    retry_count: int
+
+
+def resolve_analysis_scope(
+    session: Session,
+    *,
+    project_id: UUID,
+    limit: int,
+    url_ids: list[UUID] | None,
+) -> list[UUID]:
+    if url_ids == []:
+        return []
+    stmt = (
+        select(URL.id)
+        .where(URL.project_id == project_id)
+        .where(URL.status == URLStatus.DONE)
+        .where(
+            select(URLContentSnapshot.id)
+            .where(URLContentSnapshot.url_id == URL.id)
+            .where(URLContentSnapshot.text_content.is_not(None))
+            .limit(1)
+            .exists()
+        )
+        .order_by(URL.last_crawled.desc().nullslast(), URL.updated_at.desc())
+        .limit(max(1, min(limit, 100)))
+    )
+    if url_ids is not None:
+        stmt = stmt.where(URL.id.in_(url_ids))
+    return list(session.scalars(stmt).all())
+
+
+def find_eligible_pdf_document_ids(
+    session: Session,
+    *,
+    project_id: UUID,
+    url_ids: list[UUID],
+) -> list[UUID]:
+    if not url_ids:
+        return []
+    document_ids = list(
+        session.scalars(
+            select(PdfDocument.id)
+            .join(PdfDocumentSource, PdfDocumentSource.pdf_document_id == PdfDocument.id)
+            .where(PdfDocument.project_id == project_id)
+            .where(PdfDocumentSource.source_page_id.in_(url_ids))
+            .distinct()
+            .order_by(PdfDocument.id)
+        ).all()
+    )
+    return [document_id for document_id in document_ids if _latest_pdf_snapshot(session, document_id)]
+
+
+class ContentAggregationEvaluator:
+    def __init__(self, *, sleep: Callable[[float], None] = time.sleep) -> None:
+        self._sleep = sleep
+
+    def aggregate_pages(
+        self,
+        session: Session,
+        *,
+        project_id: UUID,
+        url_ids: list[UUID],
+        client: LLMClient,
+        pipeline_run_id: UUID | None = None,
+        force: bool = False,
+    ) -> list[PageAggregationSummary]:
+        ensure_default_llm_config(session)
+        step = _get_step(session, PAGE_AGGREGATION_STEP_CODE)
+        summaries: list[PageAggregationSummary] = []
+        provider_unavailable = False
+        for url_id in url_ids:
+            summary = self._aggregate_page(
+                session,
+                project_id=project_id,
+                url_id=url_id,
+                client=client,
+                step=step,
+                pipeline_run_id=pipeline_run_id,
+                force=force,
+                provider_unavailable=provider_unavailable,
+            )
+            summaries.append(summary)
+            provider_unavailable = provider_unavailable or summary.provider_halted
+        return summaries
+
+    def _aggregate_page(
+        self,
+        session: Session,
+        *,
+        project_id: UUID,
+        url_id: UUID,
+        client: LLMClient,
+        step: LLMCriterionStep,
+        pipeline_run_id: UUID | None,
+        force: bool,
+        provider_unavailable: bool = False,
+    ) -> PageAggregationSummary:
+        html_evaluation = _latest_current_html_evaluation(session, project_id, url_id)
+        pdf_inputs = _linked_pdf_inputs(session, project_id, url_id)
+        input_hash = _input_hash(
+            {
+                "html_evaluation_id": str(html_evaluation.id) if html_evaluation else None,
+                "html_status": html_evaluation.status if html_evaluation else "missing",
+                "pdf_evaluations": [
+                    {
+                        "snapshot_id": str(item.snapshot.id) if item.snapshot else None,
+                        "evaluation_id": str(item.evaluation.id) if item.evaluation else None,
+                        "status": item.evaluation.status if item.evaluation else "missing",
+                    }
+                    for item in pdf_inputs
+                ],
+                "provider": client.provider,
+                "model": client.model,
+                "prompt": step.prompt_template,
+                "force_nonce": (
+                    str(pipeline_run_id) if force and pipeline_run_id else _now().isoformat()
+                )
+                if force
+                else None,
+            }
+        )
+        existing = _find_page_aggregate(session, url_id, input_hash)
+        if existing is not None and existing.status == "completed" and not force:
+            return _page_summary(existing, reused=True, linked_pdf_count=len(pdf_inputs))
+
+        evaluation = existing or PageContentEvaluationRun(
+            project_id=project_id,
+            url_id=url_id,
+            pipeline_run_id=pipeline_run_id,
+            html_evaluation_run_id=html_evaluation.id if html_evaluation else None,
+            pdf_evaluation_run_ids=[
+                str(item.evaluation.id) for item in pdf_inputs if item.evaluation is not None
+            ],
+            input_hash=input_hash,
+            status="pending",
+            provider=client.provider,
+            model=client.model,
+            prompt_template=step.prompt_template,
+            rendered_prompt=None,
+            raw_response=None,
+            result_payload={},
+            final_score=None,
+            summary=None,
+            gaps=[],
+            recommendations=[],
+            error_message=None,
+            started_at=_now(),
+            finished_at=None,
+        )
+        if existing is None:
+            session.add(evaluation)
+        evaluation.pipeline_run_id = pipeline_run_id
+        evaluation.started_at = _now()
+        evaluation.finished_at = None
+        evaluation.error_message = None
+        evaluation.html_evaluation_run_id = html_evaluation.id if html_evaluation else None
+        evaluation.pdf_evaluation_run_ids = [
+            str(item.evaluation.id) for item in pdf_inputs if item.evaluation is not None
+        ]
+
+        waiting_reasons = _page_waiting_reasons(html_evaluation, pdf_inputs)
+        if waiting_reasons:
+            evaluation.status = "waiting_for_inputs"
+            evaluation.result_payload = {"waiting_reasons": waiting_reasons}
+            evaluation.error_message = "; ".join(waiting_reasons)
+            session.flush()
+            return _page_summary(evaluation, reused=False, linked_pdf_count=len(pdf_inputs))
+
+        if provider_unavailable:
+            evaluation.status = "waiting_for_inputs"
+            evaluation.result_payload = {
+                "waiting_reasons": ["LLM provider unavailable; aggregation was not attempted"]
+            }
+            evaluation.error_message = "LLM provider unavailable; aggregation was not attempted"
+            session.flush()
+            return _page_summary(
+                evaluation,
+                reused=False,
+                linked_pdf_count=len(pdf_inputs),
+                provider_halted=True,
+            )
+
+        assert html_evaluation is not None
+        payload = {
+            "html_evaluation": json.dumps(_html_payload(html_evaluation), ensure_ascii=False),
+            "pdf_evaluations": json.dumps(
+                [_pdf_payload(item) for item in pdf_inputs], ensure_ascii=False
+            ),
+        }
+        rendered = _render_prompt(step.prompt_template, payload)
+        evaluation.status = "running"
+        evaluation.provider = client.provider
+        evaluation.model = client.model
+        evaluation.prompt_template = step.prompt_template
+        evaluation.rendered_prompt = rendered
+        evaluation.raw_response = None
+        evaluation.result_payload = {}
+        evaluation.input_tokens = 0
+        evaluation.output_tokens = 0
+        evaluation.total_tokens = 0
+        evaluation.estimated_cost = None
+        evaluation.cost_currency = None
+        session.flush()
+
+        generation: LLMGeneration | None = None
+        provider_halted = False
+        try:
+            generation, retry_count = self._generate(client, rendered)
+            parsed = _parse_page_aggregate(generation.text, expects_pdfs=bool(pdf_inputs))
+            combined = parsed["combined_page_evaluation"]
+            assert isinstance(combined, dict)
+            evaluation.raw_response = generation.text
+            evaluation.result_payload = parsed
+            evaluation.final_score = _score(combined.get("overall_score"))
+            evaluation.summary = _optional_string(combined.get("summary"))
+            evaluation.gaps = _strings(combined.get("html_gaps")) + _strings(
+                combined.get("cross_content_issues")
+            )
+            evaluation.recommendations = _objects(combined.get("recommendations"))
+            evaluation.status = "completed"
+        except Exception as exc:
+            evaluation.status = "failed"
+            evaluation.error_message = str(exc)
+            provider_halted = should_halt_provider(exc)
+        finally:
+            if generation is not None:
+                _set_usage(evaluation, generation)
+            evaluation.finished_at = _now()
+            session.flush()
+        return _page_summary(
+            evaluation,
+            reused=False,
+            linked_pdf_count=len(pdf_inputs),
+            retry_count=retry_count if generation is not None else 0,
+            provider_halted=provider_halted,
+        )
+
+    def aggregate_project(
+        self,
+        session: Session,
+        *,
+        project_id: UUID,
+        page_evaluation_run_ids: list[UUID],
+        client: LLMClient,
+        pipeline_run_id: UUID | None = None,
+        force: bool = False,
+    ) -> ProjectAggregationSummary:
+        ensure_default_llm_config(session)
+        step = _get_step(session, PROJECT_AGGREGATION_STEP_CODE)
+        page_runs = _page_runs_by_ids(session, project_id, page_evaluation_run_ids)
+        input_hash = _input_hash(
+            {
+                "page_evaluations": [
+                    {"id": str(run.id), "status": run.status} for run in page_runs
+                ],
+                "provider": client.provider,
+                "model": client.model,
+                "prompt": step.prompt_template,
+                "force_nonce": (
+                    str(pipeline_run_id) if force and pipeline_run_id else _now().isoformat()
+                )
+                if force
+                else None,
+            }
+        )
+        existing = _find_project_aggregate(session, project_id, input_hash)
+        if existing is not None and existing.status == "completed" and not force:
+            return _project_summary(existing, reused=True)
+
+        evaluation = existing or ProjectContentEvaluationRun(
+            project_id=project_id,
+            pipeline_run_id=pipeline_run_id,
+            page_evaluation_run_ids=[str(run.id) for run in page_runs],
+            input_hash=input_hash,
+            status="pending",
+            provider=client.provider,
+            model=client.model,
+            prompt_template=step.prompt_template,
+            rendered_prompt=None,
+            raw_response=None,
+            result_payload={},
+            final_score=None,
+            summary=None,
+            gaps=[],
+            recommendations=[],
+            error_message=None,
+            started_at=_now(),
+            finished_at=None,
+        )
+        if existing is None:
+            session.add(evaluation)
+        evaluation.pipeline_run_id = pipeline_run_id
+        evaluation.page_evaluation_run_ids = [str(run.id) for run in page_runs]
+        evaluation.started_at = _now()
+        evaluation.finished_at = None
+        evaluation.error_message = None
+
+        if len(page_runs) != len(page_evaluation_run_ids) or any(
+            run.status != "completed" for run in page_runs
+        ):
+            evaluation.status = "waiting_for_inputs"
+            evaluation.result_payload = {"waiting_page_count": len(page_evaluation_run_ids) - sum(
+                run.status == "completed" for run in page_runs
+            )}
+            evaluation.error_message = "One or more page-content evaluations are not completed"
+            session.flush()
+            return _project_summary(evaluation, reused=False)
+
+        project = session.get(Project, project_id)
+        payload = {
+            "project_metadata": json.dumps(
+                {
+                    "project_id": str(project_id),
+                    "name": project.name if project else None,
+                    "domain": project.domain if project else None,
+                    "page_count": len(page_runs),
+                },
+                ensure_ascii=False,
+            ),
+            "page_evaluations": json.dumps(
+                [_page_payload(run) for run in page_runs], ensure_ascii=False
+            ),
+        }
+        rendered = _render_prompt(step.prompt_template, payload)
+        evaluation.status = "running"
+        evaluation.provider = client.provider
+        evaluation.model = client.model
+        evaluation.prompt_template = step.prompt_template
+        evaluation.rendered_prompt = rendered
+        evaluation.raw_response = None
+        evaluation.result_payload = {}
+        evaluation.input_tokens = 0
+        evaluation.output_tokens = 0
+        evaluation.total_tokens = 0
+        evaluation.estimated_cost = None
+        evaluation.cost_currency = None
+        session.flush()
+
+        generation: LLMGeneration | None = None
+        try:
+            generation, retry_count = self._generate(client, rendered)
+            parsed = _parse_project_aggregate(generation.text)
+            evaluation.raw_response = generation.text
+            evaluation.result_payload = parsed
+            evaluation.final_score = _score(parsed.get("overall_score"))
+            evaluation.summary = _optional_string(parsed.get("summary"))
+            evaluation.gaps = _strings(parsed.get("recurring_gaps"))
+            evaluation.recommendations = _objects(parsed.get("prioritized_recommendations"))
+            evaluation.status = "completed"
+        except Exception as exc:
+            evaluation.status = "failed"
+            evaluation.error_message = str(exc)
+        finally:
+            if generation is not None:
+                _set_usage(evaluation, generation)
+            evaluation.finished_at = _now()
+            session.flush()
+        return _project_summary(
+            evaluation,
+            reused=False,
+            retry_count=retry_count if generation is not None else 0,
+        )
+
+    def _generate(self, client: LLMClient, prompt: str) -> tuple[LLMGeneration, int]:
+        last_error: Exception | None = None
+        for attempt in range(MAX_AGGREGATION_ATTEMPTS):
+            try:
+                generate_with_usage = getattr(client, "generate_with_usage", None)
+                generation = (
+                    generate_with_usage(prompt)
+                    if callable(generate_with_usage)
+                    else LLMGeneration(text=client.generate(prompt))
+                )
+                return generation, attempt
+            except Exception as exc:
+                last_error = exc
+                if not is_retryable_provider_error(exc) or attempt == MAX_AGGREGATION_ATTEMPTS - 1:
+                    raise
+                self._sleep(RETRY_DELAYS_SECONDS[attempt])
+        assert last_error is not None
+        raise last_error
+
+
+@dataclass(frozen=True)
+class _PdfInput:
+    document: PdfDocument
+    snapshot: PdfContentSnapshot | None
+    evaluation: PdfLlmEvaluationRun | None
+
+
+def _linked_pdf_inputs(session: Session, project_id: UUID, url_id: UUID) -> list[_PdfInput]:
+    documents = list(
+        session.scalars(
+            select(PdfDocument)
+            .join(PdfDocumentSource, PdfDocumentSource.pdf_document_id == PdfDocument.id)
+            .where(PdfDocument.project_id == project_id)
+            .where(PdfDocumentSource.source_page_id == url_id)
+            .order_by(PdfDocument.pdf_url)
+        ).all()
+    )
+    inputs: list[_PdfInput] = []
+    for document in documents:
+        snapshot = _latest_pdf_snapshot(session, document.id)
+        if snapshot is None:
+            inputs.append(_PdfInput(document=document, snapshot=None, evaluation=None))
+            continue
+        evaluation = session.scalar(
+            select(PdfLlmEvaluationRun)
+            .where(PdfLlmEvaluationRun.pdf_content_snapshot_id == snapshot.id)
+            .order_by(PdfLlmEvaluationRun.started_at.desc(), PdfLlmEvaluationRun.created_at.desc())
+            .limit(1)
+        )
+        inputs.append(_PdfInput(document=document, snapshot=snapshot, evaluation=evaluation))
+    return inputs
+
+
+def _latest_pdf_snapshot(session: Session, document_id: UUID) -> PdfContentSnapshot | None:
+    return session.scalar(
+        select(PdfContentSnapshot)
+        .where(PdfContentSnapshot.pdf_document_id == document_id)
+        .where(PdfContentSnapshot.extractor_version.like("%+normalize-v1"))
+        .where(PdfContentSnapshot.is_complete.is_(True))
+        .order_by(
+            PdfContentSnapshot.fetched_at.desc().nullslast(),
+            PdfContentSnapshot.created_at.desc(),
+        )
+        .limit(1)
+    )
+
+
+def _latest_current_html_evaluation(
+    session: Session, project_id: UUID, url_id: UUID
+) -> LLMPageEvaluationRun | None:
+    snapshot = URLContentSnapshotRepository.find_latest_by_url_id(session=session, url_id=url_id)
+    content = (snapshot.text_content if snapshot else None) or ""
+    return session.scalar(
+        select(LLMPageEvaluationRun)
+        .where(LLMPageEvaluationRun.project_id == project_id)
+        .where(LLMPageEvaluationRun.url_id == url_id)
+        .where(LLMPageEvaluationRun.content_snapshot == content)
+        .order_by(LLMPageEvaluationRun.started_at.desc(), LLMPageEvaluationRun.created_at.desc())
+        .limit(1)
+    )
+
+
+def _page_waiting_reasons(
+    html_evaluation: LLMPageEvaluationRun | None, pdf_inputs: list[_PdfInput]
+) -> list[str]:
+    reasons: list[str] = []
+    if html_evaluation is None:
+        reasons.append("Current HTML evaluation is missing")
+    elif html_evaluation.status != "completed":
+        reasons.append(f"Current HTML evaluation is {html_evaluation.status}")
+    for item in pdf_inputs:
+        if item.snapshot is None:
+            reasons.append(f"Normalized PDF snapshot is missing: {item.document.pdf_url}")
+        elif item.evaluation is None:
+            reasons.append(f"PDF evaluation is missing: {item.document.pdf_url}")
+        elif item.evaluation.status != "completed":
+            reasons.append(
+                f"PDF evaluation is {item.evaluation.status}: {item.document.pdf_url}"
+            )
+    return reasons
+
+
+def _html_payload(evaluation: LLMPageEvaluationRun) -> dict[str, object]:
+    return {
+        "evaluation_run_id": str(evaluation.id),
+        "url": evaluation.page_url,
+        "status": evaluation.status,
+        "score": evaluation.final_score,
+        "score_max": evaluation.final_score_max,
+        "summary": evaluation.summary,
+        "gaps": evaluation.gaps,
+        "recommendations": evaluation.recommendations,
+    }
+
+
+def _pdf_payload(item: _PdfInput) -> dict[str, object]:
+    assert item.evaluation is not None
+    assert item.snapshot is not None
+    return {
+        "evaluation_run_id": str(item.evaluation.id),
+        "pdf_document_id": str(item.document.id),
+        "title": item.snapshot.title or item.snapshot.file_name,
+        "url": item.snapshot.final_url or item.document.pdf_url,
+        "status": item.evaluation.status,
+        "score": item.evaluation.final_score,
+        "summary": item.evaluation.executive_summary,
+        "gaps": item.evaluation.gaps,
+        "recommendations": item.evaluation.recommendations,
+        "result": item.evaluation.result_payload,
+    }
+
+
+def _page_payload(evaluation: PageContentEvaluationRun) -> dict[str, object]:
+    return {
+        "evaluation_run_id": str(evaluation.id),
+        "url_id": str(evaluation.url_id),
+        "score": evaluation.final_score,
+        "summary": evaluation.summary,
+        "gaps": evaluation.gaps,
+        "recommendations": evaluation.recommendations,
+        "result": evaluation.result_payload,
+    }
+
+
+def _get_step(session: Session, code: str) -> LLMCriterionStep:
+    step = session.scalar(
+        select(LLMCriterionStep)
+        .where(LLMCriterionStep.code == code)
+        .where(LLMCriterionStep.is_active.is_(True))
+        .limit(1)
+    )
+    if step is None:
+        raise ValueError(f"Active content aggregation prompt is missing: {code}")
+    return step
+
+
+def _find_page_aggregate(
+    session: Session, url_id: UUID, input_hash: str
+) -> PageContentEvaluationRun | None:
+    return session.scalar(
+        select(PageContentEvaluationRun)
+        .where(PageContentEvaluationRun.url_id == url_id)
+        .where(PageContentEvaluationRun.input_hash == input_hash)
+        .order_by(PageContentEvaluationRun.created_at.desc())
+        .limit(1)
+    )
+
+
+def _find_project_aggregate(
+    session: Session, project_id: UUID, input_hash: str
+) -> ProjectContentEvaluationRun | None:
+    return session.scalar(
+        select(ProjectContentEvaluationRun)
+        .where(ProjectContentEvaluationRun.project_id == project_id)
+        .where(ProjectContentEvaluationRun.input_hash == input_hash)
+        .order_by(ProjectContentEvaluationRun.created_at.desc())
+        .limit(1)
+    )
+
+
+def _page_runs_by_ids(
+    session: Session, project_id: UUID, evaluation_ids: list[UUID]
+) -> list[PageContentEvaluationRun]:
+    if not evaluation_ids:
+        return []
+    rows = list(
+        session.scalars(
+            select(PageContentEvaluationRun)
+            .where(PageContentEvaluationRun.project_id == project_id)
+            .where(PageContentEvaluationRun.id.in_(evaluation_ids))
+        ).all()
+    )
+    by_id = {row.id: row for row in rows}
+    return [by_id[row_id] for row_id in evaluation_ids if row_id in by_id]
+
+
+def _parse_page_aggregate(raw: str, *, expects_pdfs: bool) -> dict[str, object]:
+    parsed = _parse_json(raw)
+    combined = parsed.get("combined_page_evaluation")
+    if not isinstance(combined, dict):
+        raise ValueError("combined_page_evaluation must be an object")
+    _score(combined.get("overall_score"))
+    if not _optional_string(combined.get("summary")):
+        raise ValueError("combined_page_evaluation.summary is required")
+    pdf_overview = parsed.get("pdf_overview")
+    if expects_pdfs:
+        if not isinstance(pdf_overview, dict):
+            raise ValueError("pdf_overview must be an object when PDFs are linked")
+        _score(pdf_overview.get("overall_score"))
+    elif pdf_overview is not None:
+        raise ValueError("pdf_overview must be null when no PDFs are linked")
+    return parsed
+
+
+def _parse_project_aggregate(raw: str) -> dict[str, object]:
+    parsed = _parse_json(raw)
+    _score(parsed.get("overall_score"))
+    if not _optional_string(parsed.get("summary")):
+        raise ValueError("summary is required")
+    return parsed
+
+
+def _parse_json(raw: str) -> dict[str, object]:
+    candidate = raw.strip()
+    if candidate.startswith("```"):
+        candidate = candidate.split("\n", 1)[1] if "\n" in candidate else ""
+        if candidate.endswith("```"):
+            candidate = candidate[:-3]
+    parsed = json.loads(candidate.strip())
+    if not isinstance(parsed, dict):
+        raise ValueError("LLM response must be a JSON object")
+    return parsed
+
+
+def _score(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("overall_score must be numeric")
+    score = float(value)
+    if not 0 <= score <= 100:
+        raise ValueError("overall_score must be between 0 and 100")
+    return score
+
+
+def _input_hash(payload: dict[str, object]) -> str:
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def _render_prompt(template: str, values: Mapping[str, object]) -> str:
+    rendered = template
+    for key, value in values.items():
+        rendered = rendered.replace("{{" + key + "}}", str(value))
+    return rendered
+
+
+def _set_usage(
+    evaluation: PageContentEvaluationRun | ProjectContentEvaluationRun,
+    generation: LLMGeneration,
+) -> None:
+    evaluation.input_tokens = generation.input_tokens
+    evaluation.output_tokens = generation.output_tokens
+    evaluation.total_tokens = generation.total_tokens
+    evaluation.estimated_cost = generation.estimated_cost
+    evaluation.cost_currency = generation.cost_currency
+
+
+def _page_summary(
+    evaluation: PageContentEvaluationRun,
+    *,
+    reused: bool,
+    linked_pdf_count: int,
+    retry_count: int = 0,
+    provider_halted: bool = False,
+) -> PageAggregationSummary:
+    return PageAggregationSummary(
+        evaluation_run_id=evaluation.id,
+        url_id=evaluation.url_id,
+        status=evaluation.status,
+        reused=reused,
+        linked_pdf_count=linked_pdf_count,
+        input_tokens=0 if reused else evaluation.input_tokens,
+        output_tokens=0 if reused else evaluation.output_tokens,
+        total_tokens=0 if reused else evaluation.total_tokens,
+        estimated_cost=None if reused else evaluation.estimated_cost,
+        provider=evaluation.provider,
+        model=evaluation.model,
+        retry_count=retry_count,
+        provider_halted=provider_halted,
+    )
+
+
+def _project_summary(
+    evaluation: ProjectContentEvaluationRun, *, reused: bool, retry_count: int = 0
+) -> ProjectAggregationSummary:
+    return ProjectAggregationSummary(
+        evaluation_run_id=evaluation.id,
+        status=evaluation.status,
+        reused=reused,
+        page_count=len(evaluation.page_evaluation_run_ids),
+        input_tokens=0 if reused else evaluation.input_tokens,
+        output_tokens=0 if reused else evaluation.output_tokens,
+        total_tokens=0 if reused else evaluation.total_tokens,
+        estimated_cost=None if reused else evaluation.estimated_cost,
+        provider=evaluation.provider,
+        model=evaluation.model,
+        retry_count=retry_count,
+    )
+
+
+def _optional_string(value: object) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _strings(value: object) -> list[str]:
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def _objects(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)

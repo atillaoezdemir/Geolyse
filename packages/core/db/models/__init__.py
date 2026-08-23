@@ -20,11 +20,20 @@ from packages.core.db.models.LLMDerivedVariable import LLMDerivedVariable
 from packages.core.db.models.LLMStepRun import LLMStepRun, LLMStepRunMode, LLMStepRunStatus
 from packages.core.db.models.Page import Page
 from packages.core.db.models.PageSnapshot import PageSnapshot
-from packages.core.db.models.PdfDocument import PdfDocument
+from packages.core.db.models.PdfContentSnapshot import PdfContentSnapshot
+from packages.core.db.models.PdfContentSnapshotPage import PdfContentSnapshotPage
+from packages.core.db.models.PdfLlmChunk import PdfLlmChunk
+from packages.core.db.models.PdfLlmChunkRun import PdfLlmChunkRun
+from packages.core.db.models.PdfLlmEvaluationRun import PdfLlmEvaluationRun
+from packages.core.db.models.PageContentEvaluationRun import PageContentEvaluationRun
+from packages.core.db.models.ProjectContentEvaluationRun import ProjectContentEvaluationRun
+from packages.core.db.models.PdfDocument import PdfDocument, PdfDocumentStatus
+from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
 from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.PipelineRunStage import PipelineRunStage
 from packages.core.db.models.Project import Project, ProjectStatus
 from packages.core.db.models.URL import URL, URLStatus
+from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
 from packages.core.pipeline_runs import PipelineRunStageStatus, PipelineRunStatus, PipelineStageName
 
 __all__ = [
@@ -49,6 +58,15 @@ __all__ = [
     "Page",
     "PageSnapshot",
     "PdfDocument",
+    "PdfDocumentSource",
+    "PdfDocumentStatus",
+    "PdfContentSnapshot",
+    "PdfContentSnapshotPage",
+    "PdfLlmChunk",
+    "PdfLlmChunkRun",
+    "PdfLlmEvaluationRun",
+    "PageContentEvaluationRun",
+    "ProjectContentEvaluationRun",
     "PipelineRun",
     "PipelineRunStage",
     "PipelineRunStageStatus",
@@ -58,4 +76,5 @@ __all__ = [
     "ProjectStatus",
     "URL",
     "URLStatus",
+    "URLContentSnapshot",
 ]

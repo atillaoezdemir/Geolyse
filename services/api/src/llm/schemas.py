@@ -29,7 +29,7 @@ class LLMStepExecutionRequestDto(BaseModel):
 class LLMPagePreviewDto(BaseModel):
     url: str
     h1: str | None
-    first_500_words: str | None
+    content_preview: str | None
 
 
 class LLMPagePreviewExcludedDto(BaseModel):

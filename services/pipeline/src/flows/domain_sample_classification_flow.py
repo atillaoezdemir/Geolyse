@@ -6,8 +6,7 @@ from flows.classify_pages.models.domain_classification_summary import DomainClas
 from flows.classify_pages.models.page_classification_result import PageClassificationResult
 from flows.classify_pages.models.page_type import PageType
 from flows.classify_pages.tasks.classify_pages_task import classify_page_task
-from flows.classify_pages.tasks.fetch_pages_task import fetch_page_task
-from flows.classify_pages.tasks.load_domain_urls_task import load_domain_urls_task
+from flows.classify_pages.tasks.load_domain_snapshots_task import load_domain_snapshots_task
 from flows.classify_pages.tasks.parse_pages_task import parse_page_task
 
 
@@ -16,7 +15,7 @@ def domain_sample_classification_flow(
     domain: str,
     limit: int,
 ) -> DomainClassificationSummary:
-    urls = load_domain_urls_task(
+    fetched_pages = load_domain_snapshots_task(
         domain=domain,
         limit=limit,
     )
@@ -24,13 +23,7 @@ def domain_sample_classification_flow(
     results: list[PageClassificationResult] = []
     failed_fetches = 0
 
-    for url in urls:
-        fetched_page = fetch_page_task(url)
-
-        if fetched_page is None:
-            failed_fetches += 1
-            continue
-
+    for fetched_page in fetched_pages:
         parsed_page = parse_page_task(fetched_page)
         classification_result = classify_page_task(parsed_page)
 
@@ -78,7 +71,7 @@ def domain_sample_classification_flow(
     summary = DomainClassificationSummary(
         domain=domain,
         requested_limit=limit,
-        total_urls_from_db=len(urls),
+        total_urls_from_db=len(fetched_pages),
         successfully_fetched=successfully_fetched,
         failed_fetches=failed_fetches,
         counts_by_page_type=counts_by_page_type,

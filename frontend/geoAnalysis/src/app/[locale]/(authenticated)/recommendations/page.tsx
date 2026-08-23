@@ -61,7 +61,7 @@ type ReportList = {
 };
 
 type ReportDetail = ReportPage & {
-  first_500_words: string | null;
+  content_preview: string | null;
   error: string | null;
   provider: string | null;
   model: string | null;
@@ -620,7 +620,7 @@ function PageDetail({
           {tReports("page_excerpt")}
         </h3>
         <p className="mt-3 max-h-52 overflow-y-auto rounded-2xl border border-border p-4 text-sm leading-6 text-muted-foreground">
-          {detail.first_500_words || tReports("excerpt_empty")}
+          {detail.content_preview || tReports("excerpt_empty")}
         </p>
         </section>
       </div>

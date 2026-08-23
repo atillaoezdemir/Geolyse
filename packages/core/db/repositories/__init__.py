@@ -6,6 +6,8 @@ from packages.core.db.repositories.LLMStepResultRepository import LLMStepResultR
 from packages.core.db.repositories.LLMStepRunRepository import LLMStepRunRepository
 from packages.core.db.repositories.PageRepository import PageRepository
 from packages.core.db.repositories.PageSnapshotRepository import PageSnapshotRepository
+from packages.core.db.repositories.URLContentSnapshotRepository import URLContentSnapshotRepository
+from packages.core.db.repositories.PdfContentSnapshotRepository import PdfContentSnapshotRepository
 from packages.core.db.repositories.PdfDocumentRepository import PdfDocumentRepository
 
 __all__ = [
@@ -18,4 +20,6 @@ __all__ = [
     "PageRepository",
     "PageSnapshotRepository",
     "PdfDocumentRepository",
+    "PdfContentSnapshotRepository",
+    "URLContentSnapshotRepository",
 ]
