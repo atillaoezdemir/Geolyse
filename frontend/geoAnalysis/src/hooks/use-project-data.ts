@@ -5,9 +5,15 @@ import { useCallback, useEffect, useState } from "react";
 import {
   getProjectAnalysisSummary,
   getProjectReportSummary,
+  getProjectScoreHistory,
   listProjects,
 } from "@/api/projects";
-import type { Project, ProjectAnalysisSummary, ProjectReportSummary } from "@/api/types";
+import type {
+  Project,
+  ProjectAnalysisSummary,
+  ProjectReportSummary,
+  ProjectScoreHistory,
+} from "@/api/types";
 
 interface ResourceState<T> {
   data: T | null;
@@ -68,6 +74,16 @@ export function useProjectReport(projectId: string | undefined): ResourceState<P
   const loader = useCallback(() => {
     if (!projectId) return Promise.reject(new Error("Project ID is missing"));
     return getProjectReportSummary(projectId);
+  }, [projectId]);
+  return useResource(loader, Boolean(projectId));
+}
+
+export function useProjectScoreHistory(
+  projectId: string | undefined,
+): ResourceState<ProjectScoreHistory> {
+  const loader = useCallback(() => {
+    if (!projectId) return Promise.reject(new Error("Project ID is missing"));
+    return getProjectScoreHistory(projectId);
   }, [projectId]);
   return useResource(loader, Boolean(projectId));
 }

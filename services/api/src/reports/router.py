@@ -2,13 +2,30 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query
 
-from services.api.src.reports.schemas import ReportPageDetailDto, ReportPageListDto
+from services.api.src.reports.schemas import (
+    ProjectScoreHistoryDto,
+    ReportPageDetailDto,
+    ReportPageListDto,
+)
 from services.api.src.reports.services import (
+    get_project_score_history,
     get_project_report_page_detail,
     get_project_report_pages,
 )
 
 router = APIRouter(prefix="/reports", tags=["Reports"])
+
+
+@router.get(
+    "/projects/{project_id}/score-history",
+    response_model=ProjectScoreHistoryDto,
+    summary="Get project score history",
+)
+def get_score_history(project_id: str) -> ProjectScoreHistoryDto:
+    history = get_project_score_history(project_id)
+    if history is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return history
 
 
 @router.get(

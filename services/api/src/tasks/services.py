@@ -376,6 +376,8 @@ def _workflow_status(
 def _highest_priority(
     recommendations: list[RecommendationTaskDto],
 ) -> RecommendationPriority | None:
+    if not recommendations:
+        return None
     rank = {
         RecommendationPriority.LOW: 1,
         RecommendationPriority.MEDIUM: 2,
@@ -384,7 +386,6 @@ def _highest_priority(
     return max(
         (task.priority for task in recommendations),
         key=lambda priority: rank[priority],
-        default=None,
     )
 
 

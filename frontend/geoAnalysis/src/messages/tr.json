@@ -117,6 +117,24 @@
     "time_2h": "2 saat önce",
     "time_5h": "5 saat önce"
   },
+  "score_history": {
+    "title": "Puan gelişimi",
+    "subtitle": "Tamamlanan analizlerdeki genel ve kategori puanları",
+    "overall": "Genel puan",
+    "categories": "Kategoriler",
+    "range_30": "Son 30 gün",
+    "range_90": "Son 90 gün",
+    "range_365": "Son 12 ay",
+    "range_all": "Tüm zamanlar",
+    "loading": "Puan geçmişi yükleniyor...",
+    "error": "Puan geçmişi yüklenemedi",
+    "retry": "Tekrar dene",
+    "empty_title": "Henüz tamamlanmış analiz yok",
+    "empty_description": "İlk başarılı analizden sonra puan geçmişi burada görünecek.",
+    "range_empty": "Bu dönemde tamamlanan analiz yok.",
+    "single_point": "Bu ilk kaydedilen analizdir. Gelişim, bir sonraki analiz tamamlandıktan sonra görünür olacaktır.",
+    "aria_label": "Geçmiş genel ve kategori puanları çizgi grafiği"
+  },
   "projects": {
     "title": "Tek Proje Görünümü",
     "subtitle": "Bu alan tek bir proje üzerinden sade takip akışı sunar.",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import re
 from typing import Any
@@ -30,6 +31,9 @@ from packages.core.db.repositories.URLContentSnapshotRepository import (
 )
 from packages.core.llm_pipeline.score_contract import AGGREGATION_METHOD, SCORE_CONTRACT_VERSION
 from services.api.src.reports.schemas import (
+    HistoricalCategoryScoreDto,
+    HistoricalScorePointDto,
+    ProjectScoreHistoryDto,
     ReportCriterionDetailDto,
     ReportHtmlEvaluationDto,
     ReportPageDetailDto,
@@ -50,6 +54,94 @@ from services.api.src.reports.schemas import (
 class LatestEvaluation:
     evaluation: LLMPageEvaluationRun
     content_type: LLMContentType | None
+
+
+def get_project_score_history(project_id: str) -> ProjectScoreHistoryDto | None:
+    """Return persisted site-level scores and their page-criterion breakdowns."""
+    resolved_project_id = UUID(project_id)
+
+    with get_session() as session:
+        project = ProjectRepository.find_by_id(session=session, entity_id=resolved_project_id)
+        if project is None:
+            return None
+
+        evaluations = list(
+            session.scalars(
+                select(ProjectContentEvaluationRun)
+                .where(ProjectContentEvaluationRun.project_id == resolved_project_id)
+                .where(ProjectContentEvaluationRun.status == "completed")
+                .order_by(
+                    ProjectContentEvaluationRun.finished_at.asc().nullslast(),
+                    ProjectContentEvaluationRun.created_at.asc(),
+                )
+            ).all()
+        )
+        page_evaluation_ids = {
+            page_evaluation_id
+            for evaluation in evaluations
+            for value in evaluation.page_evaluation_run_ids
+            if (page_evaluation_id := _safe_uuid(value)) is not None
+        }
+        category_rows: Sequence[
+            tuple[UUID | None, str, str | None, float | None, float | None]
+        ] = ()
+        if page_evaluation_ids:
+            category_rows = session.execute(
+                select(
+                    LLMStepRun.page_evaluation_run_id,
+                    LLMCriterion.code,
+                    LLMCriterion.name,
+                    LLMStepResult.score,
+                    LLMStepResult.score_max,
+                )
+                .join(LLMStepResult, LLMStepResult.step_run_id == LLMStepRun.id)
+                .join(LLMCriterion, LLMCriterion.id == LLMStepRun.criterion_id)
+                .where(LLMStepRun.project_id == resolved_project_id)
+                .where(LLMStepRun.page_evaluation_run_id.in_(page_evaluation_ids))
+                .where(LLMStepResult.score.is_not(None))
+                .order_by(LLMCriterion.sort_order, LLMCriterion.code)
+            ).tuples().all()
+
+        scores_by_page: dict[UUID, list[tuple[str, str, float]]] = {}
+        for page_id, code, name, score, score_max in category_rows:
+            normalized = _score_ratio_to_100(score, score_max)
+            if page_id is None or normalized is None:
+                continue
+            scores_by_page.setdefault(page_id, []).append((code, name or code, normalized))
+
+        points = []
+        for evaluation in evaluations:
+            grouped: dict[str, tuple[str, list[float]]] = {}
+            for value in evaluation.page_evaluation_run_ids:
+                page_id = _safe_uuid(value)
+                if page_id is None:
+                    continue
+                for code, name, score in scores_by_page.get(page_id, []):
+                    category_name, values = grouped.setdefault(code, (name, []))
+                    values.append(score)
+                    grouped[code] = (category_name, values)
+
+            points.append(
+                HistoricalScorePointDto(
+                    analysis_at=evaluation.finished_at or evaluation.started_at,
+                    evaluation_run_id=str(evaluation.id),
+                    pipeline_run_id=(
+                        str(evaluation.pipeline_run_id) if evaluation.pipeline_run_id else None
+                    ),
+                    overall_score=evaluation.final_score,
+                    categories=[
+                        HistoricalCategoryScoreDto(
+                            code=code,
+                            name=name,
+                            score=round(sum(values) / len(values), 1),
+                        )
+                        for code, (name, values) in grouped.items()
+                        if values
+                    ],
+                )
+            )
+
+        return ProjectScoreHistoryDto(project_id=str(project.id), points=points)
 
 
 def get_project_report_pages(
@@ -563,6 +655,13 @@ def _safe_int(value: object) -> int:
 
 def _safe_float(value: object) -> float | None:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _safe_uuid(value: object) -> UUID | None:
+    try:
+        return UUID(str(value))
+    except (TypeError, ValueError):
+        return None
 
 
 def _criterion_details(session: Session, evaluation_run_id: UUID) -> list[ReportCriterionDetailDto]:
