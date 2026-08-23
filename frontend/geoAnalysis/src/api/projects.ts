@@ -3,6 +3,7 @@ import type {
   Project,
   ProjectAnalysisSummary,
   ProjectReportSummary,
+  ProjectScoreHistory,
   ProjectUpdate,
 } from "@/api/types";
 
@@ -20,6 +21,10 @@ export function getProjectAnalysisSummary(projectId: string): Promise<ProjectAna
 
 export function getProjectReportSummary(projectId: string): Promise<ProjectReportSummary> {
   return apiJson<ProjectReportSummary>(`/reports/projects/${projectId}/pages?limit=1`);
+}
+
+export function getProjectScoreHistory(projectId: string): Promise<ProjectScoreHistory> {
+  return apiJson<ProjectScoreHistory>(`/reports/projects/${projectId}/score-history`);
 }
 
 export function updateProject(projectId: string, values: ProjectUpdate): Promise<Project> {

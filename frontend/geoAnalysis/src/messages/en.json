@@ -117,6 +117,24 @@
     "time_2h": "2 hours ago",
     "time_5h": "5 hours ago"
   },
+  "score_history": {
+    "title": "Score development",
+    "subtitle": "Overall and category scores across completed analyses",
+    "overall": "Overall score",
+    "categories": "Categories",
+    "range_30": "Last 30 days",
+    "range_90": "Last 90 days",
+    "range_365": "Last 12 months",
+    "range_all": "All time",
+    "loading": "Loading score history...",
+    "error": "Score history could not be loaded",
+    "retry": "Retry",
+    "empty_title": "No completed analyses yet",
+    "empty_description": "Score history will appear here after the first successful analysis.",
+    "range_empty": "No analyses were completed in this period.",
+    "single_point": "This is the first recorded analysis. Development will become visible after another analysis is completed.",
+    "aria_label": "Historical overall and category score line chart"
+  },
   "projects": {
     "title": "Single Project View",
     "subtitle": "This area keeps the flow focused on one project.",

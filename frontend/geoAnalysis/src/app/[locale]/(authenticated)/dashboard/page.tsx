@@ -5,13 +5,15 @@ import { Activity, Bot, FileText, Globe, Link2 } from "lucide-react";
 import { useParams } from "next/navigation";
 
 import { ResourceState, formatTimestamp } from "@/components/project/resource-state";
-import { useProjectAnalysis, useProjects } from "@/hooks/use-project-data";
+import { ScoreHistoryChart } from "@/components/dashboard/score-history-chart";
+import { useProjectAnalysis, useProjects, useProjectScoreHistory } from "@/hooks/use-project-data";
 
 export default function DashboardPage() {
   const { locale } = useParams<{ locale: string }>();
   const projects = useProjects();
   const projectId = projects.data?.[0]?.id;
   const analysis = useProjectAnalysis(projectId);
+  const scoreHistory = useProjectScoreHistory(projectId);
   const loading = projects.isLoading || (Boolean(projectId) && analysis.isLoading);
   const error = projects.error ?? analysis.error;
 
@@ -47,6 +49,13 @@ export default function DashboardPage() {
         <Metric icon={Bot} label="Evaluated pages" value={String(data.evaluations.evaluated_pages)} />
         <Metric icon={Activity} label="Latest run" value={run?.status ?? "Not started"} />
       </div>
+
+      <ScoreHistoryChart
+        error={scoreHistory.error}
+        history={scoreHistory.data}
+        loading={scoreHistory.isLoading}
+        onRetry={scoreHistory.reload}
+      />
 
       <section className="border-t pt-6">
         <h2 className="text-lg font-semibold">Latest persisted activity</h2>

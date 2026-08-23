@@ -94,6 +94,27 @@ export interface ProjectReportSummary {
   };
 }
 
+export interface HistoricalCategoryScore {
+  code: string;
+  name: string;
+  score: number;
+}
+
+export interface HistoricalScorePoint {
+  analysis_at: string;
+  evaluation_run_id: string;
+  pipeline_run_id: string | null;
+  overall_score: number | null;
+  categories: HistoricalCategoryScore[];
+}
+
+export interface ProjectScoreHistory {
+  project_id: string;
+  score_min: number;
+  score_max: number;
+  points: HistoricalScorePoint[];
+}
+
 export type ProjectUpdate = Partial<
   Pick<
     Project,

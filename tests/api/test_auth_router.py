@@ -59,6 +59,12 @@ def test_application_routes_require_bearer_token(auth_client: TestClient) -> Non
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == "Bearer"
 
+    history_response = auth_client.get(
+        "/reports/projects/12345678-1234-5678-1234-567812345678/score-history"
+    )
+    assert history_response.status_code == 401
+    assert history_response.headers["www-authenticate"] == "Bearer"
+
 
 def test_login_me_refresh_and_logout(auth_client: TestClient) -> None:
     login_response = auth_client.post(

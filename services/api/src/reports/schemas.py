@@ -87,6 +87,27 @@ class ReportProjectContentEvaluationDto(BaseModel):
     cost_currency: str | None
 
 
+class HistoricalCategoryScoreDto(BaseModel):
+    code: str
+    name: str
+    score: float
+
+
+class HistoricalScorePointDto(BaseModel):
+    analysis_at: datetime
+    evaluation_run_id: str
+    pipeline_run_id: str | None
+    overall_score: float | None
+    categories: list[HistoricalCategoryScoreDto]
+
+
+class ProjectScoreHistoryDto(BaseModel):
+    project_id: str
+    score_min: int = 0
+    score_max: int = 100
+    points: list[HistoricalScorePointDto]
+
+
 class ReportProjectDto(BaseModel):
     id: str
     name: str

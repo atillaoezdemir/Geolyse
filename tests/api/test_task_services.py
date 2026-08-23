@@ -68,7 +68,9 @@ def test_project_task_list_includes_unanalyzed_pages_and_work_summary(db_session
     assert result.summary.high_priority_recommendations == 1
     by_id = {page.page_id: page for page in result.pages}
     assert by_id[analyzed_page.id].workflow_status == PageWorkflowStatus.NEEDS_ATTENTION
+    assert by_id[analyzed_page.id].highest_priority == RecommendationPriority.HIGH
     assert by_id[pending_page.id].workflow_status == PageWorkflowStatus.NOT_ANALYZED
+    assert by_id[pending_page.id].highest_priority is None
 
     filtered = get_project_tasks(project.id, task_filter=PageTaskFilter.NEEDS_ATTENTION)
     assert [page.page_id for page in filtered.pages] == [analyzed_page.id]

@@ -117,6 +117,24 @@
     "time_2h": "vor 2 Stunden",
     "time_5h": "vor 5 Stunden"
   },
+  "score_history": {
+    "title": "Score-Entwicklung",
+    "subtitle": "Gesamt- und Kategorie-Scores aus abgeschlossenen Analysen",
+    "overall": "Gesamt-Score",
+    "categories": "Kategorien",
+    "range_30": "Letzte 30 Tage",
+    "range_90": "Letzte 90 Tage",
+    "range_365": "Letzte 12 Monate",
+    "range_all": "Gesamter Zeitraum",
+    "loading": "Score-Verlauf wird geladen...",
+    "error": "Der Score-Verlauf konnte nicht geladen werden",
+    "retry": "Erneut versuchen",
+    "empty_title": "Noch keine abgeschlossenen Analysen",
+    "empty_description": "Der Score-Verlauf erscheint hier nach der ersten erfolgreichen Analyse.",
+    "range_empty": "In diesem Zeitraum wurden keine Analysen abgeschlossen.",
+    "single_point": "Dies ist die erste gespeicherte Analyse. Die Entwicklung wird nach einer weiteren abgeschlossenen Analyse sichtbar.",
+    "aria_label": "Liniendiagramm mit historischen Gesamt- und Kategorie-Scores"
+  },
   "projects": {
     "title": "Einzelprojektansicht",
     "subtitle": "Dieser Bereich hält den Ablauf auf ein Projekt fokussiert.",
