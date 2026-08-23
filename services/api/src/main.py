@@ -15,6 +15,7 @@ from services.api.src.llm.router import router as llm_router
 from services.api.src.pipelines.router import router as pipelines_router
 from services.api.src.project.router import router as project_router
 from services.api.src.reports.router import router as reports_router
+from services.api.src.tasks.router import router as tasks_router
 
 
 @asynccontextmanager
@@ -57,3 +58,4 @@ app.include_router(reports_router, dependencies=protected)
 app.include_router(crawl_router, dependencies=protected)
 app.include_router(llm_router, dependencies=protected)
 app.include_router(pipelines_router, dependencies=protected)
+app.include_router(tasks_router, dependencies=protected)

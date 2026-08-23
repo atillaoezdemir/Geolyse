@@ -32,6 +32,11 @@ from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
 from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.PipelineRunStage import PipelineRunStage
 from packages.core.db.models.Project import Project, ProjectStatus
+from packages.core.db.models.RecommendationTask import (
+    RecommendationPriority,
+    RecommendationStatus,
+    RecommendationTask,
+)
 from packages.core.db.models.URL import URL, URLStatus
 from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
 from packages.core.pipeline_runs import PipelineRunStageStatus, PipelineRunStatus, PipelineStageName
@@ -74,6 +79,9 @@ __all__ = [
     "PipelineStageName",
     "Project",
     "ProjectStatus",
+    "RecommendationPriority",
+    "RecommendationStatus",
+    "RecommendationTask",
     "URL",
     "URLStatus",
     "URLContentSnapshot",

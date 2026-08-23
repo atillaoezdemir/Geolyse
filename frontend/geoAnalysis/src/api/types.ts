@@ -1,4 +1,14 @@
 export type ProjectStatus = "active" | "inactive" | "archived";
+export type RecommendationStatus = "open" | "done" | "dismissed";
+export type RecommendationPriority = "low" | "medium" | "high";
+export type PageAnalysisStatus = "not_analyzed" | "queued" | "analyzing" | "completed" | "failed";
+export type PageWorkflowStatus =
+  | "not_analyzed"
+  | "analyzing"
+  | "needs_attention"
+  | "completed"
+  | "dismissed"
+  | "failed";
 
 export interface Project {
   id: string;
@@ -90,3 +100,65 @@ export type ProjectUpdate = Partial<
     "name" | "website_url" | "sitemap_url" | "status" | "keywords" | "scan_interval_minutes"
   >
 >;
+
+export interface RecommendationTask {
+  id: string;
+  page_id: string;
+  evaluation_run_id: string | null;
+  description: string;
+  reason: string | null;
+  category: string | null;
+  priority: RecommendationPriority;
+  status: RecommendationStatus;
+  completed_at: string | null;
+  dismissed_at: string | null;
+  dismissal_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PageTask {
+  page_id: string;
+  title: string | null;
+  url: string;
+  crawl_status: string;
+  analysis_status: PageAnalysisStatus;
+  workflow_status: PageWorkflowStatus;
+  content_type: string | null;
+  recommendation_count: number;
+  open_recommendation_count: number;
+  done_recommendation_count: number;
+  dismissed_recommendation_count: number;
+  highest_priority: RecommendationPriority | null;
+  last_analyzed_at: string | null;
+  last_crawled_at: string | null;
+  analysis_error: string | null;
+  recommendations: RecommendationTask[];
+}
+
+export interface ProjectTaskList {
+  project_id: string;
+  summary: {
+    total_pages: number;
+    pages_requiring_action: number;
+    open_recommendations: number;
+    high_priority_recommendations: number;
+    completed_recommendations: number;
+    dismissed_recommendations: number;
+  };
+  total: number;
+  limit: number;
+  offset: number;
+  pages: PageTask[];
+}
+
+export interface RecommendationTaskUpdate {
+  status?: RecommendationStatus;
+  priority?: RecommendationPriority;
+  dismissal_reason?: string | null;
+}
+
+export interface PageAnalysisTrigger {
+  pipeline_run_id: string;
+  status: PipelineRunStatus;
+}

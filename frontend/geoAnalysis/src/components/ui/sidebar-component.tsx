@@ -15,6 +15,7 @@ import {
   LogOut,
   FileBarChart2,
   FlaskConical,
+  ListTodo,
 } from "lucide-react";
 import { useRouter, usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -105,6 +106,7 @@ export default function Sidebar({ locale = "tr" }: { locale?: string }) {
     () => [
       { id: "dashboard", icon: <LayoutDashboard size={16} />, label: tSidebar("dashboard"), path: `/${locale}/dashboard` },
       { id: "site", icon: <Globe size={16} />, label: tSidebar("projects"), path: projectId ? `${projectBase}/overview` : projectBase },
+      { id: "tasks", icon: <ListTodo size={16} />, label: tSidebar("tasks"), path: `/${locale}/tasks` },
       { id: "reports", icon: <FileText size={16} />, label: tSidebar("reports"), path: `/${locale}/recommendations` },
       { id: "site_fetch", icon: <Globe size={16} />, label: tSidebar("site_fetch"), path: `/${locale}/admin/site-fetch` },
       { id: "settings", icon: <Settings size={16} />, label: tSidebar("sub_settings"), path: projectId ? `${projectBase}/settings` : projectBase },
