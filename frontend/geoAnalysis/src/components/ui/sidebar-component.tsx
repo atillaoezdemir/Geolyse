@@ -21,8 +21,8 @@ import { useTheme } from "next-themes";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { trackedProject } from "@/lib/mock-project";
 import { logout } from "@/lib/auth";
+import { useProjects } from "@/hooks/use-project-data";
 
 interface MenuItem {
   id: string;
@@ -39,6 +39,16 @@ export default function Sidebar({ locale = "tr" }: { locale?: string }) {
   const pathname = usePathname();
   const router = useRouter();
   const navRef = useRef<HTMLElement>(null);
+  const projects = useProjects();
+  const pathProjectId = pathname.match(/\/projects\/([^/]+)/)?.[1];
+  const projectId =
+    projects.data?.find((project) => project.id === pathProjectId)?.id ??
+    projects.data?.find(
+      (project) =>
+        project.name.toLowerCase() === pathProjectId?.toLowerCase() ||
+        project.domain.replace(/^www\./, "").toLowerCase() === pathProjectId?.toLowerCase(),
+    )?.id ??
+    projects.data?.[0]?.id;
 
   async function handleLogout() {
     await logout();
@@ -50,7 +60,7 @@ export default function Sidebar({ locale = "tr" }: { locale?: string }) {
   }, []);
 
   // Paths that live under /projects/:id/ but are NOT "Data & Metrics" sub-items
-  const projectBase = `/${locale}/projects/${trackedProject.id}`;
+  const projectBase = projectId ? `/${locale}/projects/${projectId}` : `/${locale}/projects`;
   const prototypePaths = useMemo(
     () => new Set([
       `${projectBase}/ai-engines`,
@@ -94,12 +104,12 @@ export default function Sidebar({ locale = "tr" }: { locale?: string }) {
   const mainNavItems: MenuItem[] = useMemo(
     () => [
       { id: "dashboard", icon: <LayoutDashboard size={16} />, label: tSidebar("dashboard"), path: `/${locale}/dashboard` },
-      { id: "site", icon: <Globe size={16} />, label: tSidebar("projects"), path: `${projectBase}/overview` },
+      { id: "site", icon: <Globe size={16} />, label: tSidebar("projects"), path: projectId ? `${projectBase}/overview` : projectBase },
       { id: "reports", icon: <FileText size={16} />, label: tSidebar("reports"), path: `/${locale}/recommendations` },
       { id: "site_fetch", icon: <Globe size={16} />, label: tSidebar("site_fetch"), path: `/${locale}/admin/site-fetch` },
-      { id: "settings", icon: <Settings size={16} />, label: tSidebar("sub_settings"), path: `${projectBase}/settings` },
+      { id: "settings", icon: <Settings size={16} />, label: tSidebar("sub_settings"), path: projectId ? `${projectBase}/settings` : projectBase },
     ],
-    [locale, tSidebar, projectBase]
+    [locale, tSidebar, projectBase, projectId]
   );
 
   const projectSubItems = useMemo(

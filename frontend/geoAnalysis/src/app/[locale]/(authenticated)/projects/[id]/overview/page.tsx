@@ -1,167 +1,28 @@
-import {
-  competitorBenchmarks,
-  openPoints,
-  recommendedFocusAreas,
-  scoreBreakdown,
-  scoreHistory,
-  strengths,
-  trackedProject,
-} from "@/lib/mock-project";
-import { getTranslations } from "next-intl/server";
-import MeetingNotes from "@/components/dashboard/meeting-notes";
+"use client";
 
-export default async function ProjectOverviewPage() {
-  const tThws = await getTranslations("thws");
-  const tData = await getTranslations("thws_data");
-  return (
-    <div className="space-y-6">
-      <div className="grid gap-4 md:grid-cols-3">
-        <div className="rounded-3xl border border-border bg-background p-6">
-          <p className="text-sm text-muted-foreground">{tThws("score_level")}</p>
-          <p className="mt-3 text-3xl font-bold text-foreground">%{trackedProject.currentScore}</p>
-          <p className="mt-1 text-sm text-primary">{tThws("score_level_note")}</p>
-        </div>
-        <div className="rounded-3xl border border-border bg-background p-6">
-          <p className="text-sm text-muted-foreground">{tThws("next_scan")}</p>
-          <p className="mt-3 text-2xl font-bold text-foreground">{trackedProject.nextScan}</p>
-          <p className="mt-1 text-sm text-muted-foreground">{tThws("next_scan_note")}</p>
-        </div>
-        <div className="rounded-3xl border border-border bg-background p-6">
-          <p className="text-sm text-muted-foreground">{tThws("report_recipient")}</p>
-          <p className="mt-3 text-2xl font-bold text-foreground">{trackedProject.reportContact}</p>
-          <p className="mt-1 text-sm text-muted-foreground">{tThws("report_recipient_note")}</p>
-        </div>
-      </div>
+import { useParams } from "next/navigation";
 
-      <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
-        <div className="rounded-3xl border border-border bg-background p-6">
-          <h2 className="text-xl font-semibold text-foreground">{tThws("score_distribution")}</h2>
-          <div className="mt-6 space-y-4">
-            {scoreBreakdown.map((item) => (
-              <div key={item.id} className="rounded-2xl border border-border p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="font-medium text-foreground">{tData(`score_breakdown.${item.id}.title`)}</p>
-                  <span className="text-sm font-medium text-primary">%{item.score}</span>
-                </div>
-                <div className="mt-3 h-2 rounded-full bg-muted">
-                  <div className="h-2 rounded-full bg-primary" style={{ width: `${item.score}%` }} />
-                </div>
-                <p className="mt-3 text-sm text-muted-foreground">{tData(`score_breakdown.${item.id}.note`)}</p>
-              </div>
-            ))}
-          </div>
-        </div>
+import { ResourceState } from "@/components/project/resource-state";
+import { useProjectAnalysis } from "@/hooks/use-project-data";
 
-        <div className="rounded-3xl border border-border bg-background p-6">
-          <h2 className="text-xl font-semibold text-foreground">{tThws("meeting_notes")}</h2>
-          <MeetingNotes notes={openPoints.map((point) => tData(`open_points.${point}`))} />
-        </div>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
-        <div className="rounded-3xl border border-border bg-background p-6">
-          <h2 className="text-xl font-semibold text-foreground">{tThws("strengths_title")}</h2>
-          <div className="mt-5 space-y-3">
-            {strengths.map((item) => (
-              <div key={item} className="rounded-2xl bg-muted px-4 py-3 text-sm text-foreground">
-                {tData(`strengths.${item}`)}
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="rounded-3xl border border-border bg-background p-6">
-          <h2 className="text-xl font-semibold text-foreground">{tThws("weekly_score_summary")}</h2>
-          <div className="mt-5 space-y-3">
-            {scoreHistory.map((item) => (
-              <div key={item.id} className="flex items-center justify-between rounded-2xl border border-border px-4 py-3">
-                <span className="text-sm text-foreground">{tData(`days.${item.id}`)}</span>
-                <span className="text-sm font-medium text-primary">%{item.score}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="rounded-3xl border border-border bg-background p-6">
-          <h2 className="text-xl font-semibold text-foreground">{tThws("focus_matrix_title")}</h2>
-          <p className="mt-2 text-sm text-muted-foreground">{tThws("focus_matrix_subtitle")}</p>
-          <div className="mt-6 space-y-3">
-            {recommendedFocusAreas.map((item) => (
-              <div key={item.id} className="rounded-2xl border border-border p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="font-medium text-foreground">{tData(`focus_areas.${item.id}.title`)}</p>
-                  <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
-                    {tData(`impacts.${item.impact}`)}
-                  </span>
-                </div>
-                <p className="mt-2 text-sm text-muted-foreground">{tData(`focus_areas.${item.id}.note`)}</p>
-              </div>
-            ))}
-          </div>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-[1.1fr_1fr]">
-        <div className="rounded-3xl border border-border bg-background p-6">
-          <h2 className="text-xl font-semibold text-foreground">{tThws("benchmark_ladder_title")}</h2>
-          <p className="mt-2 text-sm text-muted-foreground">{tThws("benchmark_ladder_subtitle")}</p>
-          <div className="mt-6 space-y-4">
-            {competitorBenchmarks.map((item) => (
-              <div key={item.id} className="rounded-2xl border border-border p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="font-medium text-foreground">{tData(`competitors.${item.id}.name`)}</p>
-                    <p className="text-sm text-muted-foreground">{tData(`competitors.${item.id}.domain`)}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm text-muted-foreground">#{item.rank}</p>
-                    <p className="text-lg font-semibold text-foreground">%{item.score}</p>
-                  </div>
-                </div>
-                <div className="mt-3 h-2 rounded-full bg-muted">
-                  <div className="h-2 rounded-full bg-primary" style={{ width: `${item.score}%` }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="rounded-3xl border border-border bg-background p-6">
-          <h2 className="text-xl font-semibold text-foreground">{tThws("benchmark_title")}</h2>
-          <p className="mt-2 text-sm text-muted-foreground">{tThws("benchmark_subtitle")}</p>
-          <div className="mt-6 space-y-4">
-            {competitorBenchmarks.map((item) => (
-              <div key={`detail-${item.id}`} className="rounded-2xl border border-border p-4">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <p className="font-medium text-foreground">{tData(`competitors.${item.id}.name`)}</p>
-                    <p className="text-sm text-muted-foreground">{tData(`competitors.${item.id}.domain`)}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm text-muted-foreground">{tThws("benchmark_rank")} #{item.rank}</p>
-                    <p className="text-xl font-semibold text-foreground">%{item.score}</p>
-                  </div>
-                </div>
-                <div className="mt-4 grid gap-3 md:grid-cols-3">
-                  <div className="rounded-2xl bg-muted p-3">
-                    <p className="text-xs text-muted-foreground">{tThws("visibility_score")}</p>
-                    <p className="mt-1 text-sm font-semibold text-foreground">%{item.llmVisibility}</p>
-                  </div>
-                  <div className="rounded-2xl bg-muted p-3">
-                    <p className="text-xs text-muted-foreground">{tThws("citation_share")}</p>
-                    <p className="mt-1 text-sm font-semibold text-foreground">%{item.citationShare}</p>
-                  </div>
-                  <div className="rounded-2xl bg-muted p-3">
-                    <p className="text-xs text-muted-foreground">{tThws("structured_signals")}</p>
-                    <p className="mt-1 text-sm font-semibold text-foreground">%{item.structuredSignals}</p>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
+export default function ProjectOverviewPage() {
+  const { id } = useParams<{ id: string }>();
+  const analysis = useProjectAnalysis(id);
+  if (analysis.isLoading || analysis.error || !analysis.data) return <ResourceState loading={analysis.isLoading} error={analysis.error} onRetry={analysis.reload} />;
+  const { project, urls, pdfs, evaluations, latest_run: run } = analysis.data;
+  return <div className="space-y-6">
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <Metric label="Discovered URLs" value={urls.total} detail={`${urls.done} done, ${urls.failed} failed`} />
+      <Metric label="PDF documents" value={pdfs.total} detail={`${pdfs.parsed} parsed, ${pdfs.failed} failed`} />
+      <Metric label="Evaluated pages" value={evaluations.evaluated_pages} detail="Persisted LLM evaluations" />
+      <Metric label="Pipeline status" value={run?.status ?? "Not started"} detail={run?.current_stage ?? "No active stage"} />
     </div>
-  );
+    <section className="border-t pt-6"><h2 className="text-lg font-semibold">Crawl configuration</h2><dl className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <Detail label="URL limit" value={project.max_urls} /><Detail label="Depth limit" value={project.max_depth} /><Detail label="PDF limit" value={project.max_pdfs} /><Detail label="Concurrency" value={project.concurrency_limit} /><Detail label="Request timeout" value={`${project.request_timeout}s`} /><Detail label="Retries" value={project.retry_count} /><Detail label="Robots.txt" value={project.respect_robots_txt ? "Respected" : "Disabled"} /><Detail label="Allowed hosts" value={project.allowed_hosts.join(", ")} />
+    </dl></section>
+    {run && <section className="border-t pt-6"><h2 className="text-lg font-semibold">Latest run metrics</h2><dl className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4"><Detail label="URLs processed" value={run.urls_processed} /><Detail label="PDFs parsed" value={run.pdfs_parsed} /><Detail label="Pages sent to LLM" value={run.pages_sent_to_llm} /><Detail label="Errors" value={run.error_count} /></dl></section>}
+  </div>;
 }
+
+function Metric({ label, value, detail }: { label: string; value: string | number; detail: string }) { return <div className="rounded-lg border p-5"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-2 text-2xl font-semibold">{value}</p><p className="mt-2 text-xs text-muted-foreground">{detail}</p></div>; }
+function Detail({ label, value }: { label: string; value: string | number }) { return <div><dt className="text-xs uppercase text-muted-foreground">{label}</dt><dd className="mt-1 break-words text-sm">{value}</dd></div>; }

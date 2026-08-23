@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Response, status
 
 from services.api.src.project.schemas import (
+    ProjectAnalysisSummaryDto,
     ProjectCreateDto,
     ProjectResponseDto,
     ProjectUpdateDto,
@@ -14,6 +15,7 @@ from services.api.src.project.services import (
     create_project,
     delete_project,
     get_all_projects,
+    get_project_analysis_summary,
     get_project_by_id,
     update_project,
     update_project_crawl_config,
@@ -41,6 +43,14 @@ def get_project(project_id: UUID) -> ProjectResponseDto:
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
     return project
+
+
+@router.get("/{project_id}/analysis-summary", response_model=ProjectAnalysisSummaryDto)
+def get_project_analysis(project_id: UUID) -> ProjectAnalysisSummaryDto:
+    summary = get_project_analysis_summary(project_id)
+    if summary is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return summary
 
 
 @router.patch("/{project_id}", response_model=ProjectResponseDto)

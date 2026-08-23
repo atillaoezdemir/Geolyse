@@ -5,10 +5,17 @@ from uuid import UUID
 from fastapi.testclient import TestClient
 
 from services.api.src.project.schemas import (
+    ProjectAnalysisSummaryDto,
+    ProjectEvaluationCountsDto,
+    ProjectLatestRunDto,
+    ProjectPdfCountsDto,
     ProjectCrawlConfigUpdateDto,
     ProjectResponseDto,
     ProjectStatus,
+    ProjectUrlCountsDto,
 )
+from packages.core.pipeline_runs import PipelineRunStatus
+from datetime import datetime, timezone
 
 
 PROJECT_ID = "12345678-1234-5678-1234-567812345678"
@@ -94,6 +101,53 @@ def test_get_project_by_id_not_found(client: TestClient, mocker) -> None:
     mocker.patch("services.api.src.project.router.get_project_by_id", return_value=None)
     response = client.get("/projects/99999999-9999-9999-9999-999999999999")
     assert response.status_code == 404
+
+
+def test_get_project_analysis_summary(client: TestClient, mocker) -> None:
+    created_at = datetime(2026, 8, 23, tzinfo=timezone.utc)
+    summary = ProjectAnalysisSummaryDto(
+        project=_project_response(),
+        urls=ProjectUrlCountsDto(total=2, pending=0, processing=0, done=2, failed=0),
+        pdfs=ProjectPdfCountsDto(total=1, parsed=1, failed=0),
+        evaluations=ProjectEvaluationCountsDto(evaluated_pages=0),
+        last_crawled_at=created_at,
+        last_pdf_fetched_at=created_at,
+        latest_run=ProjectLatestRunDto(
+            id=PROJECT_ID,
+            status=PipelineRunStatus.SUCCEEDED,
+            current_stage=None,
+            created_at=created_at,
+            started_at=created_at,
+            completed_at=created_at,
+            urls_discovered=2,
+            urls_processed=2,
+            pdfs_discovered=1,
+            pdfs_parsed=1,
+            pages_sent_to_llm=0,
+            error_count=0,
+            provider=None,
+            model=None,
+        ),
+    )
+    get_summary = mocker.patch(
+        "services.api.src.project.router.get_project_analysis_summary",
+        return_value=summary,
+    )
+
+    response = client.get(f"/projects/{PROJECT_ID}/analysis-summary")
+
+    assert response.status_code == 200
+    assert response.json()["pdfs"]["parsed"] == 1
+    get_summary.assert_called_once_with(UUID(PROJECT_ID))
+
+
+def test_get_project_analysis_summary_not_found(client: TestClient, mocker) -> None:
+    mocker.patch("services.api.src.project.router.get_project_analysis_summary", return_value=None)
+
+    response = client.get(f"/projects/{PROJECT_ID}/analysis-summary")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Project not found"}
 
 
 def test_put_project_crawl_config_success(client: TestClient, mocker) -> None:

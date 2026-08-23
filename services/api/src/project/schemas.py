@@ -16,6 +16,7 @@ from packages.core.crawl_config import (
     normalize_path_prefix,
 )
 from packages.core.db.models.Project import Project, ProjectStatus
+from packages.core.pipeline_runs import PipelineRunStatus
 
 
 class _ProjectWritableDto(BaseModel):
@@ -156,6 +157,51 @@ class ProjectResponseDto(BaseModel):
     @classmethod
     def to_dto_list(cls, projects: list[Project]) -> list[Self]:
         return [cls.to_dto(project) for project in projects]
+
+
+class ProjectUrlCountsDto(BaseModel):
+    total: int
+    pending: int
+    processing: int
+    done: int
+    failed: int
+
+
+class ProjectPdfCountsDto(BaseModel):
+    total: int
+    parsed: int
+    failed: int
+
+
+class ProjectEvaluationCountsDto(BaseModel):
+    evaluated_pages: int
+
+
+class ProjectLatestRunDto(BaseModel):
+    id: str
+    status: PipelineRunStatus
+    current_stage: str | None
+    created_at: datetime
+    started_at: datetime | None
+    completed_at: datetime | None
+    urls_discovered: int
+    urls_processed: int
+    pdfs_discovered: int
+    pdfs_parsed: int
+    pages_sent_to_llm: int
+    error_count: int
+    provider: str | None
+    model: str | None
+
+
+class ProjectAnalysisSummaryDto(BaseModel):
+    project: ProjectResponseDto
+    urls: ProjectUrlCountsDto
+    pdfs: ProjectPdfCountsDto
+    evaluations: ProjectEvaluationCountsDto
+    last_crawled_at: datetime | None
+    last_pdf_fetched_at: datetime | None
+    latest_run: ProjectLatestRunDto | None
 
 
 class ProjectCrawlConfigUpdateDto(BaseModel):
