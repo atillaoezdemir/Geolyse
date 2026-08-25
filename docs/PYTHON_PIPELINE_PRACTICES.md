@@ -132,9 +132,6 @@ External calls should be easy to mock in tests.
 - Avoid printing secrets, full tokens, or raw private payloads.
 - Use Prefect retries for transient provider failures.
 
-For Google Maps work, use `GoogleMapsClient` or an injected/mockable equivalent. Do not place API
-keys in source files, docs, or tests.
-
 ## Classification Pipeline
 
 Page classification is organized as:
@@ -196,7 +193,6 @@ Recommended coverage by change type:
 Avoid normal test dependence on:
 
 - Live web pages
-- Google Maps
 - Network timing
 - Existing local database rows
 - Prefect server availability
@@ -219,6 +215,5 @@ remaining risk.
 - Do not use Pydantic v2 APIs such as `model_validate` or `model_dump`.
 - Do not add SQLAlchemy models without migrations.
 - Do not add direct DB sessions inside low-level helpers that should receive a session.
-- Do not introduce live-network tests for crawler or Google Maps behavior.
-- Do not copy the inline API key pattern from `docker-compose.yml`.
+- Do not introduce live-network tests for crawler behavior.
 - Do not make pipeline defaults so large that local development becomes expensive or slow.

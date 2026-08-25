@@ -115,8 +115,8 @@ See `docs/PYTHON_PIPELINE_PRACTICES.md` for more detail.
 
 - Add or update pytest coverage for changed API behavior, repository behavior, URL
   normalization, classification heuristics, and pipeline control flow.
-- Mock network clients in unit tests. Do not depend on live Google Maps, web pages, or Prefect
-  cloud services for normal test runs.
+- Mock network clients in unit tests. Do not depend on live web pages or Prefect cloud services
+  for normal test runs.
 - If a change touches Alembic or DB model fields, test at least the model/repository behavior
   and run the migration path when Docker is available.
 - Keep tests deterministic; avoid relying on external dates, live sites, or request order.
@@ -125,8 +125,6 @@ See `docs/PYTHON_PIPELINE_PRACTICES.md` for more detail.
 
 - Do not add secrets to tracked files. Use `.env`, local shell environment, or Docker Compose
   variable interpolation.
-- The current compose file contains an inline Google Maps key. Treat that as legacy debt, not
-  a pattern to copy.
 - Redact tokens, API keys, and customer data in logs, docs, examples, and test fixtures.
 
 ## Before Finishing A Change

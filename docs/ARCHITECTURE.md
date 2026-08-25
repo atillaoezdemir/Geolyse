@@ -7,8 +7,8 @@ This document maps the codebase so agents can make changes in the right layer.
 GEOlyse has four main backend concerns:
 
 1. FastAPI exposes project-facing endpoints from `services/api/src/`.
-2. Prefect flows discover URLs, crawl pages, classify page samples, and collect Google Maps
-   snapshots from `services/pipeline/src/`.
+2. Prefect flows discover URLs, crawl pages, classify page samples, and run content analysis from
+   `services/pipeline/src/`.
 3. SQLAlchemy models and repositories in `packages/core/db/` own persistence.
 4. Alembic migrations in `migrations/` keep PostgreSQL schema in sync with models.
 
@@ -126,13 +126,11 @@ Supporting flows:
 - `sitemap_flow.py`: discovers URLs from sitemap or internal links and upserts them.
 - `worker_flow.py`: loads pending URL IDs and extracts page content.
 - `domain_sample_classification_flow.py`: fetches, parses, and classifies sampled pages.
-- `google_maps/google_maps_flow.py`: snapshots Google Maps business data for a project.
 
 Crawler services:
 
 - `crawler/http_client.py`
 - `crawler/page_content_extractor.py`
-- `crawler/google_maps_client.py`
 - `crawler/worker.py`
 
 Pipeline code should be restart-friendly. Prefer storing progress in the DB, keeping tasks small,
@@ -157,7 +155,5 @@ touching frontend code. The empty `website-frontend/` directory is not currently
 
 - `ProjectResponseDto` and the `Project` model should be checked together before API changes;
   stale DTO/test assumptions can drift from model fields.
-- `docker-compose.yml` currently contains an inline Google Maps API key. New work should move
-  secrets to environment variables instead of extending that pattern.
 - Generated caches such as `__pycache__`, `.pytest_cache`, `.mypy_cache`, and `.ruff_cache`
   should not be edited or documented as source.
