@@ -60,8 +60,6 @@ AUTH_JWT_SECRET=PASTE_OPENSSL_OUTPUT_HERE
 AUTH_REFRESH_COOKIE_SECURE=false
 CORS_ALLOWED_ORIGINS=http://localhost:3000
 API_DOCS_ENABLED=true
-
-GOOGLE_MAPS_API_KEY=
 ```
 
 Generate `AUTH_JWT_SECRET` once, then paste the output into `.env`:
