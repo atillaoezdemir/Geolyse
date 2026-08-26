@@ -145,11 +145,16 @@ tracking belongs in `packages/core`.
 The active frontend lives at:
 
 ```text
-frontend/blogWuerzburg/blog-wuerzburg/
+frontend/geoAnalysis/
 ```
 
 It is a Next.js 16 / React 19 app with its own `AGENTS.md`. Follow its local guidance when
-touching frontend code. The empty `website-frontend/` directory is not currently the active app.
+touching frontend code.
+
+Key conventions: pages live under `src/app/[locale]/`, with signed-in pages in the
+`(authenticated)` route group. Backend calls go through the typed `src/api/` layer, whose DTO
+types mirror the FastAPI schemas in `services/api/src/*/schemas.py`. `src/lib/auth.ts` keeps the
+access token in memory and refreshes it through an httpOnly cookie.
 
 ## Known Project Notes
 

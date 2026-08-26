@@ -14,9 +14,9 @@ frontend.
 - Database wiring: `infra/db/session.py`
 - Migrations: Alembic in `migrations/`
 - Tests: pytest in `tests/`
-- Frontend: `frontend/blogWuerzburg/blog-wuerzburg/`
+- Frontend: `frontend/geoAnalysis/`
 
-When editing the frontend, follow `frontend/blogWuerzburg/blog-wuerzburg/AGENTS.md`
+When editing the frontend, follow `frontend/geoAnalysis/AGENTS.md`
 first. The root Python/backend guidance still applies for cross-cutting changes.
 
 ## Local Commands
@@ -49,7 +49,7 @@ docker compose exec api alembic revision --autogenerate -m "describe_change"
 Frontend workflow:
 
 ```bash
-cd frontend/blogWuerzburg/blog-wuerzburg
+cd frontend/geoAnalysis
 npm install
 npm run dev
 npm run lint
@@ -147,7 +147,7 @@ docker compose build
 If frontend changed:
 
 ```bash
-cd frontend/blogWuerzburg/blog-wuerzburg
+cd frontend/geoAnalysis
 npm run lint
 npm run build
 ```

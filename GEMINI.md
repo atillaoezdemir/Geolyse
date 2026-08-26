@@ -7,5 +7,5 @@ For backend, pipeline, database, and testing work, also read:
 - `docs/ARCHITECTURE.md`
 - `docs/PYTHON_PIPELINE_PRACTICES.md`
 
-For frontend work under `frontend/blogWuerzburg/blog-wuerzburg/`, follow that directory's
+For frontend work under `frontend/geoAnalysis/`, follow that directory's
 `AGENTS.md` first.
