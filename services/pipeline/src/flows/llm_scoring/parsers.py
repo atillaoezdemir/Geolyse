@@ -19,6 +19,9 @@ class ParsedStepOutput:
 
 Parser = Callable[[str], ParsedStepOutput]
 
+_EMPHASIS_PATTERN = re.compile(r"\*\*|__")
+_LINE_PREFIX_PATTERN = re.compile(r"(?m)^[ \t]*(?:>[ \t]*)*(?:#{1,6}[ \t]*)?(?:[-*+•][ \t]+)?")
+
 
 def parse_step_output(parser_code: str, raw_response: str) -> ParsedStepOutput:
     parser = PARSERS.get(parser_code)
@@ -40,6 +43,7 @@ def parse_step_output(parser_code: str, raw_response: str) -> ParsedStepOutput:
 
 
 def parse_detect_content_type(raw: str) -> ParsedStepOutput:
+    raw = _normalize(raw)
     content_type = _field(raw, "CONTENT TYPE")
     reasoning = _field(raw, "REASONING")
     confidence = _field(raw, "CONFIDENCE")
@@ -57,6 +61,7 @@ def parse_detect_content_type(raw: str) -> ParsedStepOutput:
 
 
 def parse_generated_questions(raw: str) -> ParsedStepOutput:
+    raw = _normalize(raw)
     questions = [
         match.group(2).strip()
         for match in re.finditer(r"(?m)^\s*(\d+)[.)]\s+(.+?)\s*$", raw)
@@ -70,6 +75,7 @@ def parse_generated_questions(raw: str) -> ParsedStepOutput:
 
 
 def parse_candidate_claims(raw: str) -> ParsedStepOutput:
+    raw = _normalize(raw)
     if "NO CANDIDATES FOUND" in raw.upper():
         return ParsedStepOutput(
             parsed_output={"candidates": []},
@@ -80,15 +86,18 @@ def parse_candidate_claims(raw: str) -> ParsedStepOutput:
 
     candidates = []
     pattern = re.compile(
-        r"CANDIDATE\s+(\d+):\s*(?P<quote>.*?)\nREASONING:\s*(?P<reasoning>.*?)(?=\nCANDIDATE\s+\d+:|\Z)",
+        _block("CANDIDATE")
+        + r"(?P<quote>.*?)"
+        + _optional_field("REASONING", "reasoning")
+        + _block_end("CANDIDATE"),
         re.DOTALL | re.IGNORECASE,
     )
     for match in pattern.finditer(raw):
         candidates.append(
             {
-                "number": int(match.group(1)),
+                "number": int(match.group("index")),
                 "quote": _clean(match.group("quote")),
-                "reasoning": _clean(match.group("reasoning")),
+                "reasoning": _clean(match.group("reasoning") or ""),
             }
         )
     return ParsedStepOutput(
@@ -100,6 +109,7 @@ def parse_candidate_claims(raw: str) -> ParsedStepOutput:
 
 
 def parse_relationships(raw: str) -> ParsedStepOutput:
+    raw = _normalize(raw)
     if "NO RELATIONSHIPS FOUND" in raw.upper():
         return ParsedStepOutput(
             parsed_output={
@@ -113,17 +123,18 @@ def parse_relationships(raw: str) -> ParsedStepOutput:
 
     relationships = []
     pattern = re.compile(
-        r"RELATIONSHIP\s+(\d+):\s*"
-        r"(?:\nTYPE:\s*(?P<type>.*?))?"
-        r"\nENTITIES:\s*(?P<entities>.*?)"
-        r"\nQUOTE:\s*(?P<quote>.*?)"
-        r"\nEXPLICITNESS:\s*(?P<explicitness>.*?)(?=\nRELATIONSHIP\s+\d+:|\nRELATIONSHIP COUNT:|\Z)",
+        _block("RELATIONSHIP")
+        + _optional_field("TYPE", "type")
+        + _required_field("ENTITIES", "entities")
+        + _required_field("QUOTE", "quote")
+        + _required_field("EXPLICITNESS", "explicitness")
+        + _block_end("RELATIONSHIP", "RELATIONSHIP COUNT"),
         re.DOTALL | re.IGNORECASE,
     )
     for match in pattern.finditer(raw):
         relationships.append(
             {
-                "number": int(match.group(1)),
+                "number": int(match.group("index")),
                 "type": _clean(match.group("type") or ""),
                 "entities": _clean(match.group("entities")),
                 "quote": _clean(match.group("quote")),
@@ -143,6 +154,7 @@ def parse_relationships(raw: str) -> ParsedStepOutput:
 
 
 def parse_authority_signals(raw: str) -> ParsedStepOutput:
+    raw = _normalize(raw)
     dimensions = _parse_dimension_blocks(raw, fields=["EVIDENCE FOUND", "COUNTER-EVIDENCE"])
     strongest = _field(raw, "STRONGEST SIGNAL")
     weakest = _field(raw, "WEAKEST SIGNAL")
@@ -159,27 +171,34 @@ def parse_authority_signals(raw: str) -> ParsedStepOutput:
 
 
 def parse_coverage_score(raw: str) -> ParsedStepOutput:
+    raw = _normalize(raw)
     questions = []
     pattern = re.compile(
-        r"QUESTION\s+(\d+):\s*(?P<question>.*?)"
-        r"\nCOVERAGE:\s*(?P<coverage>.*?)"
-        r"\nREASONING:\s*(?P<reasoning>.*?)"
-        r"\nSCORE:\s*(?P<score>\d+)",
+        _block("QUESTION")
+        + r"(?P<question>.*?)"
+        + _required_field("COVERAGE", "coverage")
+        + _required_field("REASONING", "reasoning")
+        + _score_field(),
         re.DOTALL | re.IGNORECASE,
     )
     for match in pattern.finditer(raw):
         questions.append(
             {
-                "number": int(match.group(1)),
+                "number": int(match.group("index")),
                 "question": _clean(match.group("question")),
                 "coverage": _clean(match.group("coverage")),
                 "reasoning": _clean(match.group("reasoning")),
                 "score": int(match.group("score")),
             }
         )
+    referred_count = _int_field(raw, "REFERRED COUNT")
+    if referred_count is None:
+        referred_count = sum(
+            1 for question in questions if str(question["coverage"]).lower().startswith("referred")
+        )
     return _score_result(
         raw=raw,
-        parsed={"questions": questions},
+        parsed={"questions": questions, "referred_count": referred_count},
         summary=_field(raw, "STRONGEST AREA"),
         gap=_field(raw, "CRITICAL GAP"),
         recommendation=_field(raw, "RECOMMENDATION"),
@@ -188,18 +207,20 @@ def parse_coverage_score(raw: str) -> ParsedStepOutput:
 
 
 def parse_uniqueness_score(raw: str) -> ParsedStepOutput:
+    raw = _normalize(raw)
     candidates = []
     pattern = re.compile(
-        r"CANDIDATE\s+(\d+):\s*(?P<quote>.*?)"
-        r"\nVERDICT:\s*(?P<verdict>.*?)"
-        r"\nREASONING:\s*(?P<reasoning>.*?)"
-        r"\nSCORE:\s*(?P<score>\d+)",
+        _block("CANDIDATE")
+        + r"(?P<quote>.*?)"
+        + _required_field("VERDICT", "verdict")
+        + _required_field("REASONING", "reasoning")
+        + _score_field(),
         re.DOTALL | re.IGNORECASE,
     )
     for match in pattern.finditer(raw):
         candidates.append(
             {
-                "number": int(match.group(1)),
+                "number": int(match.group("index")),
                 "quote": _clean(match.group("quote")),
                 "verdict": _clean(match.group("verdict")),
                 "reasoning": _clean(match.group("reasoning")),
@@ -221,6 +242,7 @@ def parse_uniqueness_score(raw: str) -> ParsedStepOutput:
 
 
 def parse_logical_correctness(raw: str) -> ParsedStepOutput:
+    raw = _normalize(raw)
     return _score_result(
         raw=raw,
         parsed={
@@ -236,18 +258,20 @@ def parse_logical_correctness(raw: str) -> ParsedStepOutput:
 
 
 def parse_relationship_depth(raw: str) -> ParsedStepOutput:
+    raw = _normalize(raw)
     relationships = []
     pattern = re.compile(
-        r"RELATIONSHIP\s+(\d+):\s*(?P<entities>.*?)"
-        r"\nSTRENGTH:\s*(?P<strength>.*?)"
-        r"\nREASONING:\s*(?P<reasoning>.*?)"
-        r"\nSCORE:\s*(?P<score>\d+)",
+        _block("RELATIONSHIP")
+        + r"(?P<entities>.*?)"
+        + _required_field("STRENGTH", "strength")
+        + _required_field("REASONING", "reasoning")
+        + _score_field(),
         re.DOTALL | re.IGNORECASE,
     )
     for match in pattern.finditer(raw):
         relationships.append(
             {
-                "number": int(match.group(1)),
+                "number": int(match.group("index")),
                 "entities": _clean(match.group("entities")),
                 "strength": _clean(match.group("strength")),
                 "reasoning": _clean(match.group("reasoning")),
@@ -272,6 +296,7 @@ def parse_relationship_depth(raw: str) -> ParsedStepOutput:
 
 
 def parse_authority_score(raw: str) -> ParsedStepOutput:
+    raw = _normalize(raw)
     return _score_result(
         raw=raw,
         parsed={
@@ -287,21 +312,23 @@ def parse_authority_score(raw: str) -> ParsedStepOutput:
 
 
 def parse_citability(raw: str) -> ParsedStepOutput:
+    raw = _normalize(raw)
     sentences = []
     pattern = re.compile(
-        r"SENTENCE\s+(\d+):\s*(?P<sentence>.*?)"
-        r"\nSELF-CONTAINED:\s*(?P<self_contained>.*?)"
-        r"\nSEMANTICALLY COMPLETE:\s*(?P<complete>.*?)"
-        r"\nATTRIBUTABLE:\s*(?P<attributable>.*?)"
-        r"\nCITATION-READY:\s*(?P<citation_ready>.*?)"
-        r"\nVERDICT:\s*(?P<verdict>.*?)"
-        r"\nSCORE:\s*(?P<score>\d+)",
+        _block("SENTENCE")
+        + r"(?P<sentence>.*?)"
+        + _required_field("SELF-CONTAINED", "self_contained")
+        + _required_field("SEMANTICALLY COMPLETE", "complete")
+        + _required_field("ATTRIBUTABLE", "attributable")
+        + _required_field("CITATION-READY", "citation_ready")
+        + _required_field("VERDICT", "verdict")
+        + _score_field(),
         re.DOTALL | re.IGNORECASE,
     )
     for match in pattern.finditer(raw):
         sentences.append(
             {
-                "number": int(match.group(1)),
+                "number": int(match.group("index")),
                 "sentence": _clean(match.group("sentence")),
                 "self_contained": _clean(match.group("self_contained")),
                 "semantically_complete": _clean(match.group("complete")),
@@ -399,9 +426,58 @@ def _score_result(
     )
 
 
+def _normalize(raw: str) -> str:
+    """Strip the markdown decoration LLMs add around the requested plain-label format.
+
+    The step prompts ask for bare `LABEL: value` lines, but responses regularly arrive
+    with `**LABEL:**`, bullet or heading prefixes, or CRLF line endings. Removing that
+    decoration up front keeps every label pattern below matching the same shapes.
+    """
+    if not raw:
+        return ""
+    text = raw.replace("\r\n", "\n").replace("\r", "\n")
+    text = _EMPHASIS_PATTERN.sub("", text)
+    return _LINE_PREFIX_PATTERN.sub("", text)
+
+
+def _label(label: str) -> str:
+    """A field label, guarded so it cannot match the tail of a longer label.
+
+    Labels are upper case, so a label preceded by another upper-case word belongs to a
+    longer label. Without that guard `SCORE:` would also match inside `TOTAL SCORE:`, and
+    a block missing its own score line would swallow the aggregate one. The guard stays
+    case sensitive even though the surrounding patterns are compiled case insensitively.
+    """
+    return rf"(?<!\w)(?-i:(?<![A-Z] )){label}\s*:"
+
+
+def _block(label: str) -> str:
+    """Start of a numbered block, tolerating `LABEL 1:` and `LABEL [1]:`."""
+    return rf"(?<!\w){label}\s*\[?\s*(?P<index>\d+)\s*\]?\s*:\s*"
+
+
+def _required_field(label: str, group: str) -> str:
+    return rf"\s*{_label(label)}\s*(?P<{group}>.*?)"
+
+
+def _optional_field(label: str, group: str) -> str:
+    return rf"(?:\s*{_label(label)}\s*(?P<{group}>.*?))?"
+
+
+def _score_field() -> str:
+    return rf"\s*{_label('SCORE')}\s*\[?\s*(?P<score>\d+)"
+
+
+def _block_end(label: str, *extra_labels: str) -> str:
+    terminators = [rf"(?<!\w){label}\s*\[?\s*\d+\s*\]?\s*:"]
+    terminators.extend(rf"(?<!\w){extra}\s*:" for extra in extra_labels)
+    return r"(?=\s*(?:" + "|".join(terminators) + r")|\Z)"
+
+
 def _field(raw: str, label: str) -> str | None:
     pattern = re.compile(
-        rf"(?mi)^\s*{re.escape(label)}:\s*(?P<value>.*?)(?=\n[A-Z][A-Z \-/()0-9—]+:|\Z)",
+        rf"(?mi)^[ \t]*{re.escape(label)}\s*:\s*(?P<value>.*?)"
+        rf"(?=\n[ \t]*[A-Z][A-Z \-/()0-9—]+\s*:|\Z)",
         re.DOTALL,
     )
     match = pattern.search(raw)
@@ -419,7 +495,9 @@ def _int_field(raw: str, label: str) -> int | None:
 
 
 def _total_score(raw: str) -> tuple[float | None, float | None]:
-    match = re.search(r"(?mi)^\s*TOTAL SCORE:\s*(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)", raw)
+    match = re.search(
+        r"(?mi)^[ \t]*TOTAL SCORE\s*:\s*(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)", raw
+    )
     if not match:
         return None, None
     return float(match.group(1)), float(match.group(2))
@@ -428,7 +506,8 @@ def _total_score(raw: str) -> tuple[float | None, float | None]:
 def _parse_dimension_blocks(raw: str, fields: list[str]) -> list[dict[str, object]]:
     dimensions = []
     pattern = re.compile(
-        r"DIMENSION\s+(\d+)\s*[—-]\s*(?P<name>.*?)(?=\nDIMENSION\s+\d+\s*[—-]|\nAfter all dimensions:|\Z)",
+        r"DIMENSION\s*\[?\s*(\d+)\s*\]?\s*[—:-]\s*(?P<name>.*?)"
+        r"(?=\nDIMENSION\s*\[?\s*\d+\s*\]?\s*[—:-]|\nAfter all dimensions:|\Z)",
         re.DOTALL | re.IGNORECASE,
     )
     for match in pattern.finditer(raw):

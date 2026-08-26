@@ -50,7 +50,7 @@ class DeterministicLLMClient:
             return "CONTENT TYPE: Kontakt & Termine\nREASONING: Contact data.\nCONFIDENCE: High"
         if "generate the 7 most realistic questions" in prompt:
             return "1. Who can I contact?\n2. What are the office hours?"
-        if "evaluate how directly and completely" in prompt:
+        if "evaluate how completely" in prompt:
             return _coverage_response()
         if "identify every relationship" in prompt:
             return _relationship_response()

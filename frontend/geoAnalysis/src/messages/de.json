@@ -447,7 +447,17 @@
     "parsed_output_label": "Geparste Ausgabe",
     "raw_empty": "Keine Rohantwort verfügbar.",
     "steps_waiting": "Step-Ausgaben erscheinen nach Abschluss des AI-Runs.",
-    "status_label": "Status"
+    "status_label": "Status",
+    "step_score_label": "Score",
+    "step_no_score": "Extraktionsschritt — kein Score",
+    "step_state_parsed": "Ausgabe geparst",
+    "step_state_parse_failed": "Ausgabe nicht parsebar",
+    "step_state_failed": "Step fehlgeschlagen",
+    "step_state_unsupported_parser": "Nicht unterstützter Parser",
+    "step_state_not_configured": "Nicht konfiguriert",
+    "step_state_completed": "Abgeschlossen",
+    "step_state_running": "Läuft",
+    "step_state_pending": "Ausstehend"
   },
   "thws_data": {
     "sector": "Website einer Hochschule",

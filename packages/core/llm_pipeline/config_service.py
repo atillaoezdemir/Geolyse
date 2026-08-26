@@ -15,6 +15,7 @@ from packages.core.llm_pipeline.defaults import (
     CONTENT_TYPES,
     CRITERIA,
     STEPS,
+    SUPERSEDED_PROMPTS,
 )
 
 
@@ -100,6 +101,8 @@ def ensure_default_llm_config(session: Session) -> None:
             step_row.parser_code = step_seed.parser_code
             step_row.depends_on_step_code = step_seed.depends_on_step_code
             step_row.sort_order = step_seed.sort_order
+            if _is_shipped_prompt(step_seed.code, step_row.prompt_template):
+                step_row.prompt_template = step_seed.prompt_template
             step_row.updated_at = now
 
     session.flush()
@@ -129,6 +132,21 @@ def ensure_default_llm_config(session: Session) -> None:
             else:
                 mapping.sort_order = index * 10
                 mapping.updated_at = now
+
+
+def _is_shipped_prompt(step_code: str, stored_prompt: str) -> bool:
+    """Whether the stored prompt is one this repository shipped rather than an admin edit.
+
+    Prompt edits made through the AI pipeline screen must survive seeding, so only prompts
+    that match the current default or a superseded one are refreshed from `STEPS`.
+    """
+    for step_seed in STEPS:
+        if step_seed.code != step_code:
+            continue
+        if stored_prompt == step_seed.prompt_template:
+            return True
+        break
+    return stored_prompt in SUPERSEDED_PROMPTS.get(step_code, ())
 
 
 def _get_content_type(session: Session, code: str) -> LLMContentType | None:

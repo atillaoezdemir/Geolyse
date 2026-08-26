@@ -89,6 +89,10 @@ npm run lint
   state before leaving the session.
 - Network-facing tasks should have clear limits and retries where appropriate.
 - Do not hide broad exceptions unless the fallback is intentional and logged or documented.
+- LLM step prompts live in the database so admins can edit them, and `ensure_default_llm_config`
+  refreshes a stored prompt only when it still matches a prompt this repository shipped. When you
+  change a prompt in `packages/core/llm_pipeline/defaults.py`, append the exact previous text to
+  `SUPERSEDED_PROMPTS` in the same file, or running environments will keep the old prompt.
 
 ## Pipeline Execution Tracking
 

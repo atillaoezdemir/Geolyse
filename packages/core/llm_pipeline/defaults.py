@@ -84,7 +84,7 @@ CRITERIA = [
     CriterionSeed(
         code="direct_information_coverage",
         name="Estimated Information Coverage",
-        description="İçeriğin örnek kullanıcı sorularını ne kadar doğrudan yanıtladığına ilişkin bağımsız değerlendirme.",
+        description="İçeriğin örnek kullanıcı sorularını ne kadar kapsadığına ilişkin bağımsız değerlendirme; açıkça verilen bağlantılar da kapsama sayılır.",
         sort_order=10,
     ),
     CriterionSeed(
@@ -359,29 +359,37 @@ Rules:
     StepSeed(
         code="scoreCoverage",
         name="scoreCoverage",
-        description="Üretilen sorulara içeriğin ne kadar cevap verdiğini skorlar.",
+        description="Üretilen sorulara içeriğin ne kadar cevap verdiğini skorlar; açık bağlantılar kapsama sayılır.",
         criterion_code="direct_information_coverage",
         input_keys=["content", "generated_questions"],
         parser_code="coverage_score",
         sort_order=20,
         depends_on_step_code="generateQuestions",
         prompt_template="""You are evaluating content for GEO (Generative Engine Optimization) — how well content is likely to be retrieved and cited by AI search engines like ChatGPT or Perplexity.
-Your task: evaluate how directly and completely the content below answers each question in the list.
+Your task: evaluate how completely the content below answers each question in the list.
 User questions: {{generated_questions}}
 Content to evaluate:
 \"\"\"
 {{content}}
 \"\"\"
+Linked resources count as coverage. A page is allowed to answer a question by sending the reader to a dedicated destination instead of repeating it inline. Never assume the destination is empty or insufficient, and never deduct points because the answer lives one click away.
+Use these coverage levels:
+* Full — the content answers the question itself, inline.
+* Referred — the content does not answer the question inline, but explicitly points the reader to a specific destination (a named link, page, document, form, downloadable file, office, or contact) whose stated purpose covers that question. Referred is worth as much as Full.
+* Partial — the content answers the question only in part, and neither the rest of the content nor an explicit reference covers the remainder.
+* None — the content neither answers the question nor points anywhere that would.
+A reference only qualifies as Referred when the text makes the destination and its purpose identifiable. A bare unlabeled URL, a generic navigation entry, or a catch-all "contact us" line is not a reference — judge those questions on the inline content alone.
 For each question, respond with exactly this format:
 QUESTION [number]: [the question]
-COVERAGE: [Full / Partial / None]
-REASONING: [One sentence. If Full or Partial: quote the specific part of the content that answers it. If None: state what is missing.]
-SCORE: [Full = 2, Partial = 1, None = 0]
+COVERAGE: [Full / Referred / Partial / None]
+REASONING: [One sentence. If Full or Partial: quote the specific part of the content that answers it. If Referred: quote the reference and name the destination it points to. If None: state what is missing.]
+SCORE: [Full = 2, Referred = 2, Partial = 1, None = 0]
 After all questions, add:
 TOTAL SCORE: [sum] / 14
+REFERRED COUNT: [number of questions scored as Referred]
 STRONGEST AREA: [one sentence — which question(s) does the content cover most directly]
-CRITICAL GAP: [one sentence — the single most important question left unanswered, or "None" if fully covered]
-RECOMMENDATION: [one sentence — what to add to improve coverage]
+CRITICAL GAP: [one sentence — the single most important question that is neither answered nor referred, or "None" if everything is covered]
+RECOMMENDATION: [one sentence — what to add to improve coverage; do not recommend duplicating content that is already reachable through an explicit reference]
 Do not add any text outside the specified fields.""",
     ),
     StepSeed(
@@ -672,6 +680,35 @@ RECOMMENDATION: [one sentence. What single writing change would most increase th
 Do not add any text outside the specified fields.""",
     ),
 ]
+
+
+# Prompts live in the database because admins can edit them from the AI pipeline screen,
+# so the seeder must not blindly overwrite stored prompts. It does refresh a stored prompt
+# when the row still holds a prompt this repository once shipped, which is how a prompt
+# change in `STEPS` reaches every environment without a manual data migration.
+# When you change a prompt above, append the exact previous text here.
+SUPERSEDED_PROMPTS: dict[str, tuple[str, ...]] = {
+    "scoreCoverage": (
+        """You are evaluating content for GEO (Generative Engine Optimization) — how well content is likely to be retrieved and cited by AI search engines like ChatGPT or Perplexity.
+Your task: evaluate how directly and completely the content below answers each question in the list.
+User questions: {{generated_questions}}
+Content to evaluate:
+\"\"\"
+{{content}}
+\"\"\"
+For each question, respond with exactly this format:
+QUESTION [number]: [the question]
+COVERAGE: [Full / Partial / None]
+REASONING: [One sentence. If Full or Partial: quote the specific part of the content that answers it. If None: state what is missing.]
+SCORE: [Full = 2, Partial = 1, None = 0]
+After all questions, add:
+TOTAL SCORE: [sum] / 14
+STRONGEST AREA: [one sentence — which question(s) does the content cover most directly]
+CRITICAL GAP: [one sentence — the single most important question left unanswered, or "None" if fully covered]
+RECOMMENDATION: [one sentence — what to add to improve coverage]
+Do not add any text outside the specified fields.""",
+    ),
+}
 
 
 CONTENT_TYPE_CRITERIA = {

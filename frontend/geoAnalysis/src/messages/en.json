@@ -447,7 +447,17 @@
     "parsed_output_label": "Parsed output",
     "raw_empty": "No raw response available.",
     "steps_waiting": "Step outputs will appear after the AI run completes.",
-    "status_label": "Status"
+    "status_label": "Status",
+    "step_score_label": "Score",
+    "step_no_score": "Extraction step — no score",
+    "step_state_parsed": "Output parsed",
+    "step_state_parse_failed": "Output could not be parsed",
+    "step_state_failed": "Step failed",
+    "step_state_unsupported_parser": "Unsupported parser",
+    "step_state_not_configured": "Not configured",
+    "step_state_completed": "Completed",
+    "step_state_running": "Running",
+    "step_state_pending": "Pending"
   },
   "thws_data": {
     "sector": "University website",
