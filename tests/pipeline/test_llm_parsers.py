@@ -50,6 +50,115 @@ RECOMMENDATION: Add deadline details."""
     assert result.recommendations == ["Add deadline details."]
 
 
+def test_parse_coverage_score_counts_referrals_without_deduction() -> None:
+    result = parse_coverage_score(
+        """QUESTION 1: How do I apply?
+COVERAGE: Referred
+REASONING: Links to the application page.
+SCORE: 2
+QUESTION 2: What are the deadlines?
+COVERAGE: Full
+REASONING: The page lists both deadlines.
+SCORE: 2
+TOTAL SCORE: 14 / 14
+REFERRED COUNT: 1
+STRONGEST AREA: Deadlines are covered inline.
+CRITICAL GAP: None
+RECOMMENDATION: Keep the links labelled."""
+    )
+
+    questions = result.parsed_output["questions"]
+    assert result.score == 14
+    assert result.parsed_output["referred_count"] == 1
+    assert isinstance(questions, list)
+    assert questions[0]["coverage"] == "Referred"
+    assert questions[0]["score"] == 2
+    assert result.gaps == []
+
+
+def test_parse_coverage_score_derives_referred_count_when_missing() -> None:
+    result = parse_coverage_score(
+        """QUESTION 1: How do I apply?
+COVERAGE: Referred
+REASONING: Links to the application page.
+SCORE: 2
+TOTAL SCORE: 2 / 14
+STRONGEST AREA: Applications.
+CRITICAL GAP: Deadlines are missing.
+RECOMMENDATION: Add deadlines."""
+    )
+
+    assert result.parsed_output["referred_count"] == 1
+
+
+def test_parse_coverage_score_ignores_aggregate_score_for_a_question_without_one() -> None:
+    result = parse_coverage_score(
+        """QUESTION 1: How do I apply?
+COVERAGE: Full
+REASONING: It explains the steps.
+TOTAL SCORE: 12 / 14
+STRONGEST AREA: Applications.
+CRITICAL GAP: None
+RECOMMENDATION: Keep the links labelled."""
+    )
+
+    assert result.parsed_output["questions"] == []
+    assert result.score == 12
+
+
+def test_parse_candidate_claims() -> None:
+    result = parse_candidate_claims(
+        """CANDIDATE 1: "92% of our graduates are employed within six months."
+REASONING: Verifiable data.
+
+CANDIDATE 2: "We recommend starting the visa process in March."
+REASONING: Professional stance."""
+    )
+
+    candidates = result.parsed_output["candidates"]
+    assert result.parse_status == "parsed"
+    assert isinstance(candidates, list)
+    assert len(candidates) == 2
+    assert candidates[1]["reasoning"] == "Professional stance."
+
+
+def test_parse_candidate_claims_tolerates_markdown_and_bracketed_numbers() -> None:
+    result = parse_candidate_claims(
+        """**CANDIDATE [1]:** "92% of our graduates are employed within six months."\r
+**REASONING:** Verifiable data.\r
+\r
+- **CANDIDATE [2]:** "We recommend starting the visa process in March."\r
+- **REASONING:** Professional stance.\r
+"""
+    )
+
+    candidates = result.parsed_output["candidates"]
+    assert result.parse_status == "parsed"
+    assert isinstance(candidates, list)
+    assert [candidate["number"] for candidate in candidates] == [1, 2]
+    assert candidates[0]["quote"] == '"92% of our graduates are employed within six months."'
+
+
+def test_parse_uniqueness_score_tolerates_markdown() -> None:
+    result = parse_uniqueness_score(
+        """**CANDIDATE 1:** "92% of our graduates are employed."
+**VERDICT:** Genuinely original
+**REASONING:** Specific measured outcome.
+**SCORE:** 3
+**CANDIDATE COUNT:** 1
+**ORIGINAL COUNT:** 1
+**TOTAL SCORE:** 3 / 3
+**STRONGEST ENTRY:** The employment rate.
+**RECOMMENDATION:** Add more measured outcomes."""
+    )
+
+    candidates = result.parsed_output["candidates"]
+    assert result.parse_status == "parsed"
+    assert result.score == 3
+    assert isinstance(candidates, list)
+    assert candidates[0]["verdict"] == "Genuinely original"
+
+
 def test_parse_candidate_claims_empty() -> None:
     result = parse_candidate_claims("NO CANDIDATES FOUND")
 

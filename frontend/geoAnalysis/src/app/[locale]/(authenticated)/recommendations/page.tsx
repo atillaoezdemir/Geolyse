@@ -544,10 +544,18 @@ function PageDetail({
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      <Pill label={step.parse_status ?? step.status} tone="neutral" />
-                      {step.score !== null ? (
-                        <Pill label={formatStepScore(step.score, step.score_max)} tone="neutral" />
-                      ) : null}
+                      <Pill
+                        label={stepStateLabel(step.parse_status ?? step.status, tReports)}
+                        tone={isStepStateHealthy(step.parse_status ?? step.status) ? "neutral" : "danger"}
+                      />
+                      <Pill
+                        label={
+                          step.score !== null
+                            ? `${tReports("step_score_label")}: ${formatStepScore(step.score, step.score_max)}`
+                            : tReports("step_no_score")
+                        }
+                        tone="neutral"
+                      />
                     </div>
                   </div>
                   <div className="mt-4 grid gap-3 xl:grid-cols-2">
@@ -651,6 +659,29 @@ function formatStepName(stepCode: string) {
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .replace(/_/g, " ")
     .replace(/^./, (character) => character.toUpperCase());
+}
+
+const healthyStepStates = new Set(["parsed", "completed", "running", "pending"]);
+
+// `parse_status` only says whether the raw LLM answer could be read, never how the step
+// scored. Extraction steps legitimately have no score, so both facts get their own pill.
+function stepStateLabel(state: string, tReports: ReportsTranslator) {
+  const labels: Record<string, string> = {
+    parsed: tReports("step_state_parsed"),
+    parse_failed: tReports("step_state_parse_failed"),
+    failed: tReports("step_state_failed"),
+    unsupported_parser: tReports("step_state_unsupported_parser"),
+    not_configured: tReports("step_state_not_configured"),
+    completed: tReports("step_state_completed"),
+    running: tReports("step_state_running"),
+    pending: tReports("step_state_pending"),
+  };
+
+  return labels[state] ?? state;
+}
+
+function isStepStateHealthy(state: string) {
+  return healthyStepStates.has(state);
 }
 
 function formatStepScore(score: number, scoreMax: number | null) {

@@ -447,7 +447,17 @@
     "parsed_output_label": "Parse edilmiş çıktı",
     "raw_empty": "Ham cevap bulunmuyor.",
     "steps_waiting": "AI run tamamlandığında step çıktıları burada görünecek.",
-    "status_label": "Durum"
+    "status_label": "Durum",
+    "step_score_label": "Skor",
+    "step_no_score": "Çıkarım adımı — skor üretmez",
+    "step_state_parsed": "Çıktı ayrıştırıldı",
+    "step_state_parse_failed": "Çıktı ayrıştırılamadı",
+    "step_state_failed": "Adım başarısız",
+    "step_state_unsupported_parser": "Desteklenmeyen parser",
+    "step_state_not_configured": "Yapılandırılmamış",
+    "step_state_completed": "Tamamlandı",
+    "step_state_running": "Çalışıyor",
+    "step_state_pending": "Bekliyor"
   },
   "thws_data": {
     "sector": "Üniversite web sitesi",

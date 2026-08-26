@@ -168,7 +168,7 @@ weight page average as if that average were gold.
 | --- | --- |
 | `detectContentType` | Seven-class gold plus explicit unknown/disputed cases; macro F1 and calibration; compare separately with deterministic `PageClassifier` |
 | `generateQuestions` | Intent-set gold, required-intent recall, unsupported-intent precision, duplicate detection, bilingual naturalness review |
-| `scoreCoverage` | Frozen questions with Full/Partial/None labels and exact evidence spans; ordinal and span metrics |
+| `scoreCoverage` | Frozen questions with Full/Referred/Partial/None labels and exact evidence spans; ordinal and span metrics, plus referral precision (does the cited link really cover the question) |
 | `extractCandidateClaims` | Gold source spans and negative controls; extraction precision/recall independent of originality verdict |
 | `scoreUniqueness` | Adjudicated positive/borderline/negative labels; weighted agreement and dynamic-denominator diagnostics |
 | `scoreLogicalCorrectness` | Seeded deterministic contradictions plus human four-dimension labels; detection and ordinal metrics |
