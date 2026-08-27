@@ -7,8 +7,6 @@ from packages.core.db.models.LLMStepRun import LLMStepRunMode, LLMStepRunStatus
 from infra.db.session import get_session
 from packages.core.db.models.Project import Project
 from packages.core.db.repositories.LLMCriterionRepository import LLMCriterionRepository
-from packages.core.db.repositories.LLMCustomerInputRepository import LLMCustomerInputRepository
-from packages.core.db.repositories.LLMDerivedVariableRepository import LLMDerivedVariableRepository
 from packages.core.db.repositories.LLMStepResultRepository import LLMStepResultRepository
 from packages.core.db.repositories.LLMStepRunRepository import LLMStepRunRepository
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
@@ -16,8 +14,6 @@ from packages.core.db.repositories.URLRepository import _normalize_url_for_stora
 from services.api.src.llm.context_resolver import LLMContextResolver
 from services.api.src.llm.provider import GeminiAPIProvider, LLMProvider
 from services.api.src.llm.schemas import (
-    CustomerInputsResponseDto,
-    DerivedVariablesResponseDto,
     LLMContextPageDto,
     LLMPagePreviewDto,
     LLMPagePreviewExcludedDto,
@@ -28,52 +24,6 @@ from services.api.src.llm.schemas import (
     LLMStepHistoryItemDto,
     LLMStepPageResultDto,
 )
-
-
-def save_customer_inputs(
-    project_id: str,
-    inputs: dict[str, object],
-) -> CustomerInputsResponseDto | None:
-    project_uuid = UUID(project_id)
-
-    with get_session() as session:
-        if _find_project(session=session, project_id=project_uuid) is None:
-            return None
-
-        LLMCustomerInputRepository.upsert_many(
-            session=session,
-            project_id=project_uuid,
-            values=inputs,
-        )
-        stored_inputs = LLMCustomerInputRepository.find_map_by_project(
-            session=session,
-            project_id=project_uuid,
-        )
-
-    return CustomerInputsResponseDto(
-        project_id=project_id,
-        inputs=stored_inputs,
-    )
-
-
-def get_derived_variables(
-    project_id: str,
-) -> DerivedVariablesResponseDto | None:
-    project_uuid = UUID(project_id)
-
-    with get_session() as session:
-        if _find_project(session=session, project_id=project_uuid) is None:
-            return None
-
-        variables = LLMDerivedVariableRepository.find_map_by_project(
-            session=session,
-            project_id=project_uuid,
-        )
-
-    return DerivedVariablesResponseDto(
-        project_id=project_id,
-        variables=variables,
-    )
 
 
 def get_page_previews(
@@ -171,21 +121,12 @@ def execute_step(
                 structured_output=provider_result.structured_output,
             )
 
-        if provider_result.derived_variables:
-            LLMDerivedVariableRepository.upsert_many(
-                session=session,
-                project_id=project_uuid,
-                values=provider_result.derived_variables,
-                source_step_run_id=step_run.id,
-            )
-
         return LLMStepExecutionResponseDto(
             run_id=str(step_run.id),
             project_id=project_id,
             criteria_code=criterion.code,
             status=step_run.status,
             provider=step_run.provider,
-            missing_input_keys=context.missing_input_keys,
             context_pages=[
                 LLMContextPageDto(
                     url=row["url"],
@@ -289,7 +230,6 @@ def _execute_per_page_step(
     for page in selected_pages:
         page_url = str(page["url"])
         page_title = _page_title(page)
-        missing_input_keys = _missing_input_keys(context)
 
         child_context = {
             **context,
@@ -328,14 +268,6 @@ def _execute_per_page_step(
                 structured_output=provider_result.structured_output,
             )
 
-        if provider_result.derived_variables:
-            LLMDerivedVariableRepository.upsert_many(
-                session=session,
-                project_id=project_uuid,
-                values=provider_result.derived_variables,
-                source_step_run_id=child_run.id,
-            )
-
         child_statuses.append(child_run.status)
         page_results.append(
             LLMStepPageResultDto(
@@ -344,7 +276,6 @@ def _execute_per_page_step(
                 title=page_title,
                 status=child_run.status,
                 provider=child_run.provider,
-                missing_input_keys=missing_input_keys,
                 context_pages=[
                     LLMContextPageDto(
                         url=page_url,
@@ -458,18 +389,6 @@ def _build_parent_error_message(
         return None
 
     return f"Per-page execution failed for URLs: {failed_urls}"
-
-
-def _missing_input_keys(context: dict[str, object]) -> list[str]:
-    raw_missing_input_keys = context.get("missing_input_keys")
-    if not isinstance(raw_missing_input_keys, list):
-        return []
-
-    return [
-        item
-        for item in raw_missing_input_keys
-        if isinstance(item, str)
-    ]
 
 
 def _page_title(page: dict[str, object]) -> str | None:

@@ -37,43 +37,20 @@ services:
       API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
 
-  db:
-    image: postgres:16
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
-      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB must be set}
-    ports:
-      - "5433:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./docker/postgres/init:/docker-entrypoint-initdb.d
-
   prefect:
     image: prefecthq/prefect:2-latest
-    depends_on:
-      - db
     ports:
       - "4200:4200"
     environment:
-      PREFECT_API_DATABASE_CONNECTION_URL: ${PREFECT_API_DATABASE_CONNECTION_URL:?PREFECT_API_DATABASE_CONNECTION_URL must be set}
       PREFECT_UI_API_URL: http://localhost:4200/api
+    # Prefect keeps only its own run bookkeeping, so it uses its built-in SQLite database.
+    # The application database is AWS-hosted and reached through DATABASE_URL.
+    volumes:
+      - prefect_data:/root/.prefect
     command:
       - /bin/bash
       - -lc
       - |
-        echo "Waiting for DB..."
-        python - <<'PY'
-        import time, socket
-        while True:
-            try:
-                s = socket.create_connection(("db", 5432), timeout=2)
-                s.close()
-                break
-            except Exception:
-                time.sleep(2)
-        PY
-
         echo "Migrating Prefect DB..."
         prefect server database upgrade -y
 
@@ -123,5 +100,5 @@ services:
 
 volumes:
   frontend_node_modules:
-  postgres_data:
+  prefect_data:
   prefect_results:

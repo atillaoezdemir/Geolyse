@@ -7,7 +7,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.orm import Session
 
 from packages.core.db.models.LLMContentType import LLMContentType
@@ -234,6 +234,7 @@ def evaluate_page(
     evaluation.finished_at = datetime.now()
     session.flush()
     sync_evaluation_recommendations(session=session, evaluation=evaluation)
+    _discard_superseded_failed_evaluations(session=session, evaluation=evaluation)
 
     usage = _evaluation_usage(session=session, evaluation_id=evaluation.id)
     return EvaluationSummary(
@@ -249,6 +250,34 @@ def evaluate_page(
         total_tokens=usage.total_tokens,
         estimated_cost=usage.estimated_cost,
         provider_halted=provider_halted,
+    )
+
+
+def _discard_superseded_failed_evaluations(
+    session: Session,
+    evaluation: LLMPageEvaluationRun,
+) -> None:
+    """Drop a page's earlier failed evaluations once a newer run exists.
+
+    Provider outages leave behind runs that hold no scores, no summary and no usable steps, and
+    they pile up on every retry. The run that just finished is always kept, so the page keeps
+    reporting exactly what it reported before, including a failed newest attempt.
+    """
+    superseded = (
+        select(LLMPageEvaluationRun.id)
+        .where(LLMPageEvaluationRun.url_id == evaluation.url_id)
+        .where(LLMPageEvaluationRun.project_id == evaluation.project_id)
+        .where(LLMPageEvaluationRun.status == "failed")
+        .where(LLMPageEvaluationRun.id != evaluation.id)
+    )
+    ids = list(session.scalars(superseded).all())
+    if not ids:
+        return
+
+    session.execute(delete(LLMPageEvaluationRun).where(LLMPageEvaluationRun.id.in_(ids)))
+    logger.info(
+        "html_llm_failed_evaluations_discarded",
+        extra={"url_id": str(evaluation.url_id), "discarded_count": len(ids)},
     )
 
 

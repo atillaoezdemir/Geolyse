@@ -410,6 +410,61 @@ CRITICAL GAP: Claim → Evidence
 RECOMMENDATION: Add evidence."""
 
 
+def test_failed_evaluations_are_discarded_once_a_newer_run_exists() -> None:
+    session_factory = _build_session_factory()
+
+    with session_factory() as session:
+        project = _create_project(session)
+        page = _create_url(session, project=project)
+        stale_failure = LLMPageEvaluationRun(
+            project_id=project.id,
+            url_id=page.id,
+            page_url=page.url,
+            content_snapshot="",
+            status="failed",
+            provider="fake",
+            model="fake-model",
+            trigger_source="manual",
+            gaps=[],
+            recommendations=[],
+            started_at=datetime(2026, 6, 1, tzinfo=timezone.utc),
+        )
+        session.add(stale_failure)
+        session.flush()
+
+        summaries = evaluate_project_pages(
+            session=session,
+            project_id=project.id,
+            client=DeterministicLLMClient(),
+            limit=1,
+            force=True,
+        )
+
+        remaining = list(session.scalars(select(LLMPageEvaluationRun.id)).all())
+        assert remaining == [summaries[0].evaluation_run_id]
+
+
+def test_a_failed_run_stays_when_it_is_the_newest_one() -> None:
+    session_factory = _build_session_factory()
+
+    with session_factory() as session:
+        project = _create_project(session)
+        _create_url(session, project=project)
+
+        summaries = evaluate_project_pages(
+            session=session,
+            project_id=project.id,
+            client=FailingLLMClient(),
+            limit=1,
+            force=True,
+        )
+
+        assert summaries[0].status == "failed"
+        remaining = list(session.scalars(select(LLMPageEvaluationRun.id)).all())
+        assert remaining == [summaries[0].evaluation_run_id]
+
+
+
 def _build_session_factory():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)

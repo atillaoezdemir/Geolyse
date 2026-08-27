@@ -6,9 +6,6 @@ from fastapi import APIRouter, Body, HTTPException
 
 from packages.core.db.models.LLMStepRun import LLMStepRunMode
 from services.api.src.llm.schemas import (
-    CustomerInputsRequestDto,
-    CustomerInputsResponseDto,
-    DerivedVariablesResponseDto,
     LLMPagePreviewListResponseDto,
     LLMStepBatchExecutionResponseDto,
     LLMStepExecutionResponseDto,
@@ -17,45 +14,11 @@ from services.api.src.llm.schemas import (
 )
 from services.api.src.llm.services import (
     execute_step,
-    get_derived_variables,
     get_page_previews,
     get_step_history,
-    save_customer_inputs,
 )
 
 router = APIRouter(prefix="/projects", tags=["Project LLM"])
-
-
-@router.post(
-    "/{project_id}/llm/customer-inputs",
-    response_model=CustomerInputsResponseDto,
-)
-def upsert_customer_inputs(
-    project_id: str,
-    payload: CustomerInputsRequestDto,
-) -> CustomerInputsResponseDto:
-    response = save_customer_inputs(
-        project_id=project_id,
-        inputs=payload.inputs,
-    )
-
-    if response is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    return response
-
-
-@router.get(
-    "/{project_id}/llm/derived-variables",
-    response_model=DerivedVariablesResponseDto,
-)
-def list_derived_variables(project_id: str) -> DerivedVariablesResponseDto:
-    response = get_derived_variables(project_id=project_id)
-
-    if response is None:
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    return response
 
 
 @router.get(

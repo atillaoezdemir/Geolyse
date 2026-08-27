@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import DateTime, Enum as SqlEnum, ForeignKey, Integer, Text, UniqueConstraint
+from sqlalchemy import Index, DateTime, Enum as SqlEnum, ForeignKey, Integer, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -34,6 +34,13 @@ class PdfDocument(BaseModel):
             "project_id",
             "pdf_url",
             name="uq_pdf_documents_project_id_pdf_url",
+        ),
+        # Supports claiming the next document to process for a project.
+        Index(
+            "ix_pdf_documents_project_status_processing",
+            "project_id",
+            "status",
+            "processing_started_at",
         ),
     )
 

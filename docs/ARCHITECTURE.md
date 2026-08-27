@@ -15,9 +15,13 @@ GEOlyse has four main backend concerns:
 Docker Compose starts:
 
 - `api`: runs Alembic upgrade, then Uvicorn on port `8000`
-- `db`: PostgreSQL 16, exposed on host port `5433`
 - `prefect`: Prefect 2 server/UI on port `4200`
 - `worker`: Prefect worker for `default-pool`
+- `frontend`: Next.js dev server on port `3000`
+
+There is no database container. The application database is hosted, reached through
+`DATABASE_URL`, and shared by every environment. Prefect stores only its own run bookkeeping,
+in its built-in SQLite database on the `prefect_data` volume.
 
 ## Python Package Layout
 
@@ -133,6 +137,13 @@ Crawler services:
 - `crawler/http_client.py`
 - `crawler/page_content_extractor.py`
 - `crawler/worker.py`
+
+### Failed Evaluation Retention
+
+Provider outages leave behind evaluation runs with no scores, summary or usable steps. When a
+page is evaluated again, its earlier failed runs are deleted and only the run that just finished
+is kept. A page whose newest attempt failed therefore still reports as failed: reporting never
+falls back to an older score, so a stale number is never presented as current.
 
 ### Rule-Based Page Audit
 

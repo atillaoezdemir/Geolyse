@@ -1,5 +1,6 @@
 from sqlalchemy import engine_from_config
 from sqlalchemy import pool
+import sqlalchemy as sa
 from alembic import context
 
 import os
@@ -22,13 +23,36 @@ config.set_main_option("sqlalchemy.url", DATABASE_URL)
 target_metadata = Base.metadata
 
 
+def compare_non_native_enum_type(
+    context,
+    inspected_column,
+    metadata_column,
+    inspected_type,
+    metadata_type,
+) -> bool | None:
+    """Treat a non-native Enum and its VARCHAR column as the same type.
+
+    Models declare statuses as `Enum(..., native_enum=False)`, which PostgreSQL stores as a plain
+    VARCHAR. Reflection only ever sees that VARCHAR, so without this every status column would be
+    reported as drift forever. The column still has to be a string wide enough for the longest
+    member; anything else is real drift. Returning None leaves other comparisons to Alembic.
+    """
+    if isinstance(metadata_type, sa.Enum) and not metadata_type.native_enum:
+        if not isinstance(inspected_type, sa.String):
+            return True
+        if inspected_type.length is None or metadata_type.length is None:
+            return False
+        return inspected_type.length < metadata_type.length
+    return None
+
+
 def run_migrations_offline() -> None:
     url = config.get_main_option("sqlalchemy.url")
     context.configure(
         url=url,
         target_metadata=target_metadata,
         literal_binds=True,
-        compare_type=True,
+        compare_type=compare_non_native_enum_type,
         version_table="app_alembic_version",
     )
 
@@ -47,7 +71,7 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
-            compare_type=True,
+            compare_type=compare_non_native_enum_type,
             version_table="app_alembic_version",
         )
 

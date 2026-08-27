@@ -9,8 +9,6 @@ from sqlalchemy.orm import Session
 from packages.core.db.models.LLMCriterion import LLMCriterion
 from packages.core.db.models.URL import URL, URLStatus
 from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
-from packages.core.db.repositories.LLMCustomerInputRepository import LLMCustomerInputRepository
-from packages.core.db.repositories.LLMDerivedVariableRepository import LLMDerivedVariableRepository
 from packages.core.db.repositories.URLRepository import URLRepository
 from packages.core.db.repositories.URLContentSnapshotRepository import (
     URLContentSnapshotRepository,
@@ -20,17 +18,11 @@ from packages.core.db.repositories.URLContentSnapshotRepository import (
 
 @dataclass
 class LLMResolvedContext:
-    customer_inputs: dict[str, Any]
-    derived_variables: dict[str, Any]
-    missing_input_keys: list[str]
     page_previews: list[dict[str, Any]]
     excluded_urls: list[dict[str, str]]
 
     def to_payload(self) -> dict[str, Any]:
         return {
-            "customer_inputs": self.customer_inputs,
-            "derived_variables": self.derived_variables,
-            "missing_input_keys": self.missing_input_keys,
             "page_previews": self.page_previews,
             "excluded_urls": self.excluded_urls,
         }
@@ -43,31 +35,6 @@ class LLMContextResolver:
         project_id: UUID,
         criterion: LLMCriterion,
     ) -> LLMResolvedContext:
-        customer_input_map = LLMCustomerInputRepository.find_map_by_project(
-            session=session,
-            project_id=project_id,
-        )
-        derived_variable_map = LLMDerivedVariableRepository.find_map_by_project(
-            session=session,
-            project_id=project_id,
-        )
-        required_keys = criterion.required_input_keys or []
-
-        selected_customer_inputs: dict[str, Any] = {}
-        selected_derived_variables: dict[str, Any] = {}
-        missing_input_keys: list[str] = []
-
-        for key in required_keys:
-            if key in customer_input_map:
-                selected_customer_inputs[key] = customer_input_map[key]
-                continue
-
-            if key in derived_variable_map:
-                selected_derived_variables[key] = derived_variable_map[key]
-                continue
-
-            missing_input_keys.append(key)
-
         urls = URLRepository.find_by_project(
             session=session,
             project_id=project_id,
@@ -95,9 +62,6 @@ class LLMContextResolver:
             )
 
         return LLMResolvedContext(
-            customer_inputs=selected_customer_inputs,
-            derived_variables=selected_derived_variables,
-            missing_input_keys=missing_input_keys,
             page_previews=page_previews,
             excluded_urls=excluded_urls,
         )

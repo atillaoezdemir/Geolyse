@@ -9,7 +9,6 @@ from services.api.src.ai_pipeline.router import router as ai_pipeline_router
 from services.api.src.auth.dependencies import get_current_admin
 from services.api.src.auth.config import get_auth_settings
 from services.api.src.auth.router import router as auth_router
-from services.api.src.crawl.router import router as crawl_router
 from services.api.src.health.router import router as health_router
 from services.api.src.llm.router import router as llm_router
 from services.api.src.pipelines.router import router as pipelines_router
@@ -55,7 +54,6 @@ protected = [Depends(get_current_admin)]
 app.include_router(ai_pipeline_router, dependencies=protected)
 app.include_router(project_router, dependencies=protected)
 app.include_router(reports_router, dependencies=protected)
-app.include_router(crawl_router, dependencies=protected)
 app.include_router(llm_router, dependencies=protected)
 app.include_router(pipelines_router, dependencies=protected)
 app.include_router(tasks_router, dependencies=protected)
