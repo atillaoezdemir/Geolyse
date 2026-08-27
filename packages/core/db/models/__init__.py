@@ -19,6 +19,8 @@ from packages.core.db.models.LLMCustomerInput import LLMCustomerInput
 from packages.core.db.models.LLMDerivedVariable import LLMDerivedVariable
 from packages.core.db.models.LLMStepRun import LLMStepRun, LLMStepRunMode, LLMStepRunStatus
 from packages.core.db.models.Page import Page
+from packages.core.db.models.PageAuditRun import PageAuditRun, PageAuditRunStatus
+from packages.core.db.models.PageSignal import PageSignal, PageSignalStatus
 from packages.core.db.models.PageSnapshot import PageSnapshot
 from packages.core.db.models.PdfContentSnapshot import PdfContentSnapshot
 from packages.core.db.models.PdfContentSnapshotPage import PdfContentSnapshotPage
@@ -61,6 +63,10 @@ __all__ = [
     "LLMStepRunMode",
     "LLMStepRunStatus",
     "Page",
+    "PageAuditRun",
+    "PageAuditRunStatus",
+    "PageSignal",
+    "PageSignalStatus",
     "PageSnapshot",
     "PdfDocument",
     "PdfDocumentSource",

@@ -17,6 +17,7 @@ from flows.llm_scoring.content_aggregation_flow import (
     project_content_aggregation_flow,
 )
 from flows.llm_scoring.llm_scoring import page_level_geo_evaluation_flow
+from flows.page_audit.page_audit_flow import page_audit_flow
 from flows.llm_scoring.pdf_llm import project_pdf_geo_evaluation_flow
 from flows.sitemap_flow import pdf_processing_flow, sitemap_flow
 from flows.worker_flow import worker_flow
@@ -123,6 +124,14 @@ async def geolyse_pipeline_flow(
                 )
 
             await pipeline_run_tracker.run_stage(
+                PipelineStageName.PAGE_AUDIT,
+                lambda: page_audit_flow(
+                    project_id=resolved_project_id,
+                    pipeline_run_id=pipeline_run_tracker.pipeline_run_id,
+                ),
+            )
+
+            await pipeline_run_tracker.run_stage(
                 PipelineStageName.PAGE_CLASSIFICATION,
                 lambda: domain_sample_classification_flow(
                     domain=resolved_domain,
@@ -134,6 +143,7 @@ async def geolyse_pipeline_flow(
                 PipelineStageName.DISCOVERY,
                 PipelineStageName.HTML_CRAWL,
                 PipelineStageName.PDF_PROCESSING,
+                PipelineStageName.PAGE_AUDIT,
                 PipelineStageName.PAGE_CLASSIFICATION,
             ):
                 pipeline_run_tracker.mark_stage_skipped(

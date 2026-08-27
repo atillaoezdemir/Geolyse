@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 import re
@@ -16,7 +17,9 @@ from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
 from packages.core.db.models.LLMStepResult import LLMStepResult
 from packages.core.db.models.LLMStepRun import LLMStepRun
 from packages.core.db.models.Project import Project
+from packages.core.db.models.PageAuditRun import PageAuditRun
 from packages.core.db.models.PageContentEvaluationRun import PageContentEvaluationRun
+from packages.core.db.models.PageSignal import PageSignal, PageSignalStatus
 from packages.core.db.models.PdfContentSnapshot import PdfContentSnapshot
 from packages.core.db.models.PdfDocument import PdfDocument
 from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
@@ -31,6 +34,8 @@ from packages.core.db.repositories.URLContentSnapshotRepository import (
 )
 from packages.core.llm_pipeline.score_contract import AGGREGATION_METHOD, SCORE_CONTRACT_VERSION
 from services.api.src.reports.schemas import (
+    ReportPageAuditDto,
+    ReportPageSignalDto,
     HistoricalCategoryScoreDto,
     HistoricalScorePointDto,
     ProjectScoreHistoryDto,
@@ -290,7 +295,52 @@ def get_project_report_page_detail(
                 project_id=resolved_project_id,
                 url_id=page.id,
             ),
+            page_audit=_page_audit_dto(session=session, url_id=page.id),
         )
+
+
+def _page_audit_dto(session: Session, url_id: UUID) -> ReportPageAuditDto | None:
+    """Latest rule-based audit of a page, with its findings."""
+    audit_run = session.scalar(
+        select(PageAuditRun)
+        .where(PageAuditRun.url_id == url_id)
+        .order_by(PageAuditRun.created_at.desc())
+        .limit(1)
+    )
+    if audit_run is None:
+        return None
+
+    signals = list(
+        session.scalars(
+            select(PageSignal)
+            .where(PageSignal.audit_run_id == audit_run.id)
+            .order_by(PageSignal.signal_key, PageSignal.instance_key)
+        ).all()
+    )
+    status_counts = Counter(signal.status for signal in signals)
+    return ReportPageAuditDto(
+        audit_run_id=str(audit_run.id),
+        status=audit_run.status.value,
+        audit_version=audit_run.audit_version,
+        declared_language=audit_run.declared_language,
+        detected_language=audit_run.detected_language,
+        language_confidence=audit_run.language_confidence,
+        completed_at=audit_run.completed_at,
+        valid_count=status_counts[PageSignalStatus.VALID],
+        missing_count=status_counts[PageSignalStatus.MISSING],
+        not_applicable_count=status_counts[PageSignalStatus.NOT_APPLICABLE],
+        signals=[
+            ReportPageSignalDto(
+                signal_key=signal.signal_key,
+                instance_key=signal.instance_key,
+                status=signal.status.value,
+                detector=signal.detector,
+                evidence_excerpt=signal.evidence_excerpt,
+                details=signal.details or {},
+            )
+            for signal in signals
+        ],
+    )
 
 
 def _find_pages(
@@ -714,7 +764,9 @@ def _step_details(session: Session, evaluation_run_id: UUID) -> list[ReportStepD
             score_max=result.score_max if result else None,
             prompt_template=step_run.prompt_template,
             rendered_prompt=step_run.rendered_prompt,
-            raw_response=_redact_secret_text(result.raw_response) if result else None,
+            raw_response=_redact_secret_text(result.raw_response)
+            if result and result.raw_response
+            else None,
             parsed_output=result.parsed_output if result else None,
         )
         for step_run, result, criterion in rows

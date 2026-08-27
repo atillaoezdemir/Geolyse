@@ -126,12 +126,31 @@ Supporting flows:
 - `sitemap_flow.py`: discovers URLs from sitemap or internal links and upserts them.
 - `worker_flow.py`: loads pending URL IDs and extracts page content.
 - `domain_sample_classification_flow.py`: fetches, parses, and classifies sampled pages.
+- `page_audit/page_audit_flow.py`: runs the rule-based page audit over stored content snapshots.
 
 Crawler services:
 
 - `crawler/http_client.py`
 - `crawler/page_content_extractor.py`
 - `crawler/worker.py`
+
+### Rule-Based Page Audit
+
+`services/pipeline/src/flows/page_audit/` checks objective, machine-readable page properties
+(language declaration, hreflang reciprocity, English parity, structured data). It complements the
+LLM scoring pipeline, which judges content quality: the audit uses no provider, costs nothing, and
+returns the same answer for the same input.
+
+- Detectors in `page_audit/detectors/` are pure functions over one parsed `PageDocument` plus a
+  project-wide `ProjectAuditContext`; they never fetch and never write.
+- Each run is stored as a `PageAuditRun` with its `PageSignal` findings. A finding carries its
+  status (`valid` / `missing` / `not_applicable`), the evidence that produced it, and a
+  `fingerprint` so two runs of a page can be compared without diffing every column.
+- Runs are keyed by content snapshot, so an unchanged page is never re-audited and nothing is
+  parsed when the whole project is up to date. Use `force=True` to replace existing audits.
+- Adding a detector means adding a module under `detectors/` and registering it in `DETECTORS`.
+  Bump `AUDIT_VERSION` in `page_audit/signals.py` when existing signals change meaning, which
+  makes every snapshot eligible for a fresh audit.
 
 Pipeline code should be restart-friendly. Prefer storing progress in the DB, keeping tasks small,
 and making repeated runs converge instead of duplicating data.

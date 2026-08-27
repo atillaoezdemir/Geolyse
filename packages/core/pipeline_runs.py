@@ -25,6 +25,7 @@ class PipelineStageName(str, enum.Enum):
     HTML_CRAWL = "html_crawl"
     PDF_PROCESSING = "pdf_processing"
     PAGE_CLASSIFICATION = "page_classification"
+    PAGE_AUDIT = "page_audit"
     LLM_EVALUATION = "llm_evaluation"
     PDF_LLM_EVALUATION = "pdf_llm_evaluation"
     PAGE_CONTENT_AGGREGATION = "page_content_aggregation"
