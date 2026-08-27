@@ -49,6 +49,40 @@ class URLContentSnapshotRepository(BaseRepository[URLContentSnapshot]):
         return latest
 
     @staticmethod
+    def find_latest_ids_by_url_ids(
+        session: Session,
+        url_ids: list[UUID],
+    ) -> dict[UUID, UUID]:
+        """Latest snapshot id per URL, without loading the stored HTML."""
+        if not url_ids:
+            return {}
+        rows = session.execute(
+            select(URLContentSnapshot.url_id, URLContentSnapshot.id)
+            .where(URLContentSnapshot.url_id.in_(url_ids))
+            .order_by(
+                URLContentSnapshot.url_id,
+                URLContentSnapshot.fetched_at.desc().nullslast(),
+                URLContentSnapshot.created_at.desc(),
+            )
+        ).all()
+        latest: dict[UUID, UUID] = {}
+        for url_id, snapshot_id in rows:
+            latest.setdefault(url_id, snapshot_id)
+        return latest
+
+    @staticmethod
+    def find_by_ids(
+        session: Session,
+        snapshot_ids: list[UUID],
+    ) -> dict[UUID, URLContentSnapshot]:
+        if not snapshot_ids:
+            return {}
+        rows = session.scalars(
+            select(URLContentSnapshot).where(URLContentSnapshot.id.in_(snapshot_ids))
+        ).all()
+        return {snapshot.id: snapshot for snapshot in rows}
+
+    @staticmethod
     def create_if_changed(
         session: Session,
         *,

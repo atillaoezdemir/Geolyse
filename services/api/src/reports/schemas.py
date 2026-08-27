@@ -181,6 +181,29 @@ class ReportStepDetailDto(BaseModel):
     parsed_output: dict[str, object] | None
 
 
+class ReportPageSignalDto(BaseModel):
+    signal_key: str
+    instance_key: str
+    status: str
+    detector: str
+    evidence_excerpt: str | None
+    details: dict[str, object]
+
+
+class ReportPageAuditDto(BaseModel):
+    audit_run_id: str
+    status: str
+    audit_version: str
+    declared_language: str | None
+    detected_language: str | None
+    language_confidence: float | None
+    completed_at: datetime | None
+    valid_count: int
+    missing_count: int
+    not_applicable_count: int
+    signals: list[ReportPageSignalDto]
+
+
 class ReportPageDetailDto(ReportPageRowDto):
     content_preview: str | None
     error: str | None
@@ -193,3 +216,4 @@ class ReportPageDetailDto(ReportPageRowDto):
     steps: list[ReportStepDetailDto]
     html_evaluation: ReportHtmlEvaluationDto | None = None
     linked_pdf_evaluations: list[ReportPdfEvaluationDto] = Field(default_factory=list)
+    page_audit: ReportPageAuditDto | None = None

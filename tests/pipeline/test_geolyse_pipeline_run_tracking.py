@@ -87,6 +87,7 @@ class TestGeolysePipelineRunTracking:
             "flows.geolyse_pipeline_flow.pdf_processing_flow",
             return_value={"discovered_pdf_count": 0, "parsed_pdf_count": 0},
         )
+        mocker.patch("flows.geolyse_pipeline_flow.page_audit_flow", return_value=[])
         mocker.patch(
             "flows.geolyse_pipeline_flow.domain_sample_classification_flow",
             return_value={"successfully_fetched": 0, "failed_fetches": 0},
@@ -115,6 +116,7 @@ class TestGeolysePipelineRunTracking:
             "discovery",
             "html_crawl",
             "pdf_processing",
+            "page_audit",
             "page_classification",
             "llm_evaluation",
             "pdf_llm_evaluation",

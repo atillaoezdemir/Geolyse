@@ -16,6 +16,8 @@ from packages.core.db.models.LLMCriterionStep import LLMCriterionStep
 from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
 from packages.core.db.models.PageContentEvaluationRun import PageContentEvaluationRun
 from packages.core.db.models.PdfContentSnapshot import PdfContentSnapshot
+from packages.core.db.models.PageAuditRun import PageAuditRun, PageAuditRunStatus
+from packages.core.db.models.PageSignal import PageSignal, PageSignalStatus
 from packages.core.db.models.PdfDocument import PdfDocument, PdfDocumentStatus
 from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
 from packages.core.db.models.PdfLlmEvaluationRun import PdfLlmEvaluationRun
@@ -429,6 +431,135 @@ def test_report_api_exposes_html_pdf_group_page_and_project_layers(mocker) -> No
     ]
 
 
+def test_report_page_detail_survives_a_step_result_without_a_raw_response(mocker) -> None:
+    session_factory = _build_session_factory()
+
+    with session_factory() as session:
+        project = _create_project(session)
+        page = _create_url(session, project=project)
+        content_type = _create_content_type(session)
+        criterion = _create_criterion(session)
+        step = _create_step(session, criterion=criterion)
+        evaluation = _create_evaluation(
+            session=session,
+            project=project,
+            page=page,
+            content_type=content_type,
+            final_score=50,
+        )
+        _create_step_result(
+            session=session,
+            project=project,
+            page=page,
+            evaluation=evaluation,
+            content_type=content_type,
+            criterion=criterion,
+            step=step,
+            score=4,
+            score_max=8,
+            raw_response=None,
+        )
+        session.commit()
+
+    _patch_get_session(mocker=mocker, session_factory=session_factory)
+
+    detail = services.get_project_report_page_detail(
+        project_id=str(project.id),
+        page_id=str(page.id),
+    )
+
+    assert detail is not None
+    assert detail.steps[0].raw_response is None
+
+
+def test_report_page_detail_returns_the_latest_page_audit(mocker) -> None:
+    session_factory = _build_session_factory()
+
+    with session_factory() as session:
+        project = _create_project(session)
+        page = _create_url(session, project=project, text_content="Study program")
+        snapshot = session.scalar(
+            select(URLContentSnapshot).where(URLContentSnapshot.url_id == page.id)
+        )
+        assert snapshot is not None
+        audit_run = PageAuditRun(
+            url_id=page.id,
+            url_content_snapshot_id=snapshot.id,
+            status=PageAuditRunStatus.COMPLETED,
+            audit_version="page-audit-v1",
+            declared_language="de",
+            detected_language="de",
+            language_confidence=0.9,
+            completed_at=datetime(2026, 8, 27, tzinfo=timezone.utc),
+        )
+        session.add(audit_run)
+        session.flush()
+        session.add(
+            PageSignal(
+                audit_run_id=audit_run.id,
+                signal_key="language.hreflang",
+                instance_key="default",
+                status=PageSignalStatus.MISSING,
+                detector="hreflang_reciprocity",
+                detector_version="1.0.0",
+                confidence=1.0,
+                details={"reason": "no_hreflang_alternates"},
+                fingerprint="a" * 64,
+            )
+        )
+        session.add(
+            PageSignal(
+                audit_run_id=audit_run.id,
+                signal_key="language.metadata",
+                instance_key="default",
+                status=PageSignalStatus.VALID,
+                detector="language_metadata",
+                detector_version="1.0.0",
+                confidence=1.0,
+                evidence_excerpt="de",
+                details={},
+                fingerprint="b" * 64,
+            )
+        )
+        session.commit()
+
+    _patch_get_session(mocker=mocker, session_factory=session_factory)
+
+    detail = services.get_project_report_page_detail(
+        project_id=str(project.id),
+        page_id=str(page.id),
+    )
+
+    assert detail is not None
+    assert detail.page_audit is not None
+    assert detail.page_audit.declared_language == "de"
+    assert detail.page_audit.valid_count == 1
+    assert detail.page_audit.missing_count == 1
+    assert [signal.signal_key for signal in detail.page_audit.signals] == [
+        "language.hreflang",
+        "language.metadata",
+    ]
+
+
+def test_report_page_detail_has_no_audit_before_the_audit_stage_runs(mocker) -> None:
+    session_factory = _build_session_factory()
+
+    with session_factory() as session:
+        project = _create_project(session)
+        page = _create_url(session, project=project)
+        session.commit()
+
+    _patch_get_session(mocker=mocker, session_factory=session_factory)
+
+    detail = services.get_project_report_page_detail(
+        project_id=str(project.id),
+        page_id=str(page.id),
+    )
+
+    assert detail is not None
+    assert detail.page_audit is None
+
+
 def test_report_page_detail_returns_none_for_unknown_project(mocker) -> None:
     session_factory = _build_session_factory()
     _patch_get_session(mocker=mocker, session_factory=session_factory)
@@ -603,6 +734,7 @@ def _create_step_result(
     step: LLMCriterionStep,
     score: float,
     score_max: float,
+    raw_response: str | None = "TOTAL SCORE: 6 / 8",
 ) -> LLMStepResult:
     run = LLMStepRun(
         id=uuid4(),
@@ -627,7 +759,7 @@ def _create_step_result(
     result = LLMStepResult(
         id=uuid4(),
         step_run_id=run.id,
-        raw_response="TOTAL SCORE: 6 / 8",
+        raw_response=raw_response,
         parsed_output={"total_score": score, "score_max": score_max},
         parse_status="parsed",
         score=score,

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
@@ -11,6 +11,7 @@ import {
   FileText,
   Globe,
   Search,
+  ShieldCheck,
   Sparkles,
   Star,
 } from "lucide-react";
@@ -90,6 +91,28 @@ type ReportDetail = ReportPage & {
     raw_response: string | null;
     parsed_output: Record<string, unknown> | null;
   }>;
+  page_audit: PageAudit | null;
+};
+
+type PageAudit = {
+  audit_run_id: string;
+  status: string;
+  audit_version: string;
+  declared_language: string | null;
+  detected_language: string | null;
+  language_confidence: number | null;
+  completed_at: string | null;
+  valid_count: number;
+  missing_count: number;
+  not_applicable_count: number;
+  signals: Array<{
+    signal_key: string;
+    instance_key: string;
+    status: string;
+    detector: string;
+    evidence_excerpt: string | null;
+    details: Record<string, unknown>;
+  }>;
 };
 
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -111,11 +134,16 @@ function ReportCenterContent() {
   const [report, setReport] = useState<ReportList | null>(null);
   const [detail, setDetail] = useState<ReportDetail | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isDetailLoading, setIsDetailLoading] = useState(false);
+  const [detailFailed, setDetailFailed] = useState(false);
+  const detailRef = useRef<HTMLDivElement | null>(null);
   const search = query.get("search") ?? "";
   const status = query.get("status") ?? "";
   const requestedProjectId = query.get("projectId");
   const requestedPageId = query.get("page");
 
+  // The page list only depends on the project and the filters. Selecting a page must not
+  // reload it, otherwise every click blanks the whole screen and looks like nothing happened.
   useEffect(() => {
     let active = true;
     async function loadReport() {
@@ -125,15 +153,10 @@ function ReportCenterContent() {
       const loadedReport = selectedProjectId
         ? await fetchReport({ projectId: selectedProjectId, search, status })
         : null;
-      const selectedPageId = requestedPageId ?? loadedReport?.pages[0]?.page_id;
-      const loadedDetail = loadedReport && selectedPageId
-        ? await fetchReportDetail(loadedReport.project.id, selectedPageId)
-        : null;
 
       if (active) {
         setProjects(loadedProjects);
         setReport(loadedReport);
-        setDetail(loadedDetail);
         setIsLoading(false);
       }
     }
@@ -141,7 +164,42 @@ function ReportCenterContent() {
     return () => {
       active = false;
     };
-  }, [requestedPageId, requestedProjectId, search, status]);
+  }, [requestedProjectId, search, status]);
+
+  const projectId = report?.project.id;
+  const selectedPageId = requestedPageId ?? report?.pages[0]?.page_id;
+
+  useEffect(() => {
+    if (!projectId || !selectedPageId) {
+      setDetail(null);
+      setDetailFailed(false);
+      return;
+    }
+
+    let active = true;
+    setIsDetailLoading(true);
+    setDetailFailed(false);
+    void fetchReportDetail(projectId, selectedPageId).then((loadedDetail) => {
+      if (!active) {
+        return;
+      }
+      setDetail(loadedDetail);
+      setDetailFailed(loadedDetail === null);
+      setIsDetailLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [projectId, selectedPageId]);
+
+  // The detail card sits below a long list, so a selection made further down the page would
+  // otherwise change nothing the reader can see.
+  useEffect(() => {
+    if (!requestedPageId || !detail) {
+      return;
+    }
+    detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [requestedPageId, detail]);
 
   if (isLoading) {
     return (
@@ -294,11 +352,23 @@ function ReportCenterContent() {
           </div>
         </section>
 
-        {detail ? (
-          <PageDetail detail={detail} tReports={tReports} />
-        ) : (
-          <EmptyState title={tReports("detail_empty_title")} note={tReports("detail_empty_note")} />
-        )}
+        <div ref={detailRef} className="scroll-mt-6">
+          {isDetailLoading ? (
+            <EmptyState title={tReports("title")} note={tReports("detail_loading")} />
+          ) : detail ? (
+            <PageDetail detail={detail} tReports={tReports} />
+          ) : detailFailed ? (
+            <EmptyState
+              title={tReports("detail_failed_title")}
+              note={tReports("detail_failed_note")}
+            />
+          ) : (
+            <EmptyState
+              title={tReports("detail_empty_title")}
+              note={tReports("detail_empty_note")}
+            />
+          )}
+        </div>
       </div>
     </div>
   );
@@ -516,6 +586,8 @@ function PageDetail({
         </div>
       </section>
 
+      <PageAuditSection audit={detail.page_audit} tReports={tReports} />
+
       <section className="mt-8">
         <h3 className="flex items-center gap-2 text-lg font-semibold text-foreground">
           <FileText size={18} />
@@ -636,14 +708,127 @@ function PageDetail({
   );
 }
 
-function Pill({ label, tone }: { label: string; tone: "neutral" | "danger" }) {
+// The rule-based audit answers a different question than the LLM scoring above: it reports
+// machine-readable page properties, so every finding is a plain present / missing statement.
+function PageAuditSection({
+  audit,
+  tReports,
+}: {
+  audit: PageAudit | null;
+  tReports: ReportsTranslator;
+}) {
+  return (
+    <section className="mt-8">
+      <h3 className="flex items-center gap-2 text-lg font-semibold text-foreground">
+        <ShieldCheck size={18} />
+        {tReports("audit_title")}
+      </h3>
+      <p className="mt-1 text-sm text-muted-foreground">{tReports("audit_subtitle")}</p>
+
+      {audit ? (
+        <div className="mt-3 rounded-2xl border border-border p-4">
+          <div className="flex flex-wrap gap-2">
+            <Pill label={`${tReports("audit_valid")}: ${audit.valid_count}`} tone="success" />
+            <Pill
+              label={`${tReports("audit_missing")}: ${audit.missing_count}`}
+              tone={audit.missing_count ? "danger" : "neutral"}
+            />
+            <Pill
+              label={`${tReports("audit_not_applicable")}: ${audit.not_applicable_count}`}
+              tone="neutral"
+            />
+            <Pill
+              label={`${tReports("audit_language")}: ${formatAuditLanguage(audit)}`}
+              tone="neutral"
+            />
+          </div>
+
+          <ul className="mt-4 space-y-2">
+            {audit.signals.map((signal) => (
+              <li
+                key={`${signal.signal_key}-${signal.instance_key}`}
+                className="flex flex-col gap-2 rounded-xl bg-muted/40 p-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground">
+                    {signalLabel(signal.signal_key, tReports)}
+                    {signal.instance_key !== "default" ? ` (${signal.instance_key})` : ""}
+                  </p>
+                  {signalNote(signal) ? (
+                    <p className="mt-1 break-all text-xs text-muted-foreground">
+                      {signalNote(signal)}
+                    </p>
+                  ) : null}
+                </div>
+                <Pill
+                  label={signalStatusLabel(signal.status, tReports)}
+                  tone={signalStatusTone(signal.status)}
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p className="mt-3 rounded-2xl bg-muted p-4 text-sm text-muted-foreground">
+          {tReports("audit_waiting")}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function signalLabel(signalKey: string, tReports: ReportsTranslator) {
+  const labels: Record<string, string> = {
+    "language.metadata": tReports("audit_signal_language_metadata"),
+    "language.hreflang": tReports("audit_signal_hreflang"),
+    "language.en_parity": tReports("audit_signal_en_parity"),
+    "structured_data.formats": tReports("audit_signal_structured_data"),
+    "structured_data.json_ld_parse": tReports("audit_signal_json_ld"),
+    "schema.course": tReports("audit_signal_schema_course"),
+    "schema.faq_page": tReports("audit_signal_schema_faq"),
+    "schema.educational_occupational_program": tReports("audit_signal_schema_program"),
+  };
+
+  return labels[signalKey] ?? signalKey;
+}
+
+function signalStatusLabel(status: string, tReports: ReportsTranslator) {
+  const labels: Record<string, string> = {
+    valid: tReports("audit_status_valid"),
+    missing: tReports("audit_status_missing"),
+    not_applicable: tReports("audit_status_not_applicable"),
+  };
+
+  return labels[status] ?? status;
+}
+
+function signalStatusTone(status: string): "neutral" | "danger" | "success" {
+  if (status === "valid") return "success";
+  if (status === "missing") return "danger";
+  return "neutral";
+}
+
+function signalNote(signal: PageAudit["signals"][number]) {
+  const reason = typeof signal.details?.reason === "string" ? signal.details.reason : null;
+  return signal.evidence_excerpt ?? reason;
+}
+
+function formatAuditLanguage(audit: PageAudit) {
+  const declared = audit.declared_language ?? "-";
+  const detected = audit.detected_language ?? "?";
+  return declared === detected ? declared : `${declared} / ${detected}`;
+}
+
+function Pill({ label, tone }: { label: string; tone: "neutral" | "danger" | "success" }) {
+  const toneClasses = {
+    danger: "bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-200",
+    success: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200",
+    neutral: "bg-muted text-foreground",
+  };
+
   return (
     <span
-      className={`inline-flex h-8 items-center rounded-full px-3 text-xs font-semibold ${
-        tone === "danger"
-          ? "bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-200"
-          : "bg-muted text-foreground"
-      }`}
+      className={`inline-flex h-8 items-center rounded-full px-3 text-xs font-semibold ${toneClasses[tone]}`}
     >
       {label}
     </span>
