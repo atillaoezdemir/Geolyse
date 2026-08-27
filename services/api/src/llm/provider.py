@@ -19,7 +19,6 @@ class LLMProviderResult:
     score: float | None = None
     summary: str | None = None
     structured_output: dict[str, Any] | None = None
-    derived_variables: dict[str, Any] | None = None
     error_message: str | None = None
 
 
@@ -64,19 +63,15 @@ class GeminiPlaceholderProvider:
         criterion: LLMCriterion,
         context: dict[str, Any],
     ) -> LLMProviderResult:
-        missing_input_keys = context.get("missing_input_keys", [])
-
         return LLMProviderResult(
             status=LLMStepRunStatus.NOT_CONFIGURED,
             payload={
                 "status": "not_configured",
                 "criteria_code": criterion.code,
-                "missing_input_keys": missing_input_keys,
                 "reason": "Gemini provider is not configured in this slice.",
             },
             summary="Gemini provider is not configured yet.",
             structured_output=None,
-            derived_variables={},
         )
 
 
@@ -133,8 +128,7 @@ class GeminiAPIProvider:
                     "error": error_details,
                 },
                 summary="Gemini request failed.",
-                derived_variables={},
-                error_message=error_details,
+                    error_message=error_details,
             )
 
         try:
@@ -151,8 +145,7 @@ class GeminiAPIProvider:
                     "raw_response": safe_json_body(response),
                 },
                 summary="Gemini returned an unexpected response shape.",
-                derived_variables={},
-                error_message=f"Unexpected Gemini response shape: {exc}",
+                    error_message=f"Unexpected Gemini response shape: {exc}",
             )
 
         summary = extract_result_summary(parsed_payload)
@@ -171,7 +164,6 @@ class GeminiAPIProvider:
             score=score,
             summary=summary,
             structured_output=structured_output,
-            derived_variables=extract_derived_variables(parsed_payload),
         )
 
 
@@ -179,37 +171,17 @@ def build_llm_prompt(
     criterion: LLMCriterion,
     context: dict[str, Any],
 ) -> str:
-    customer_inputs = json.dumps(
-        context.get("customer_inputs", {}),
-        ensure_ascii=True,
-        indent=2,
-        sort_keys=True,
-    )
-    derived_variables = json.dumps(
-        context.get("derived_variables", {}),
-        ensure_ascii=True,
-        indent=2,
-        sort_keys=True,
-    )
     page_previews = json.dumps(
         context.get("page_previews", []),
         ensure_ascii=True,
         indent=2,
     )
-    missing_input_keys = json.dumps(
-        context.get("missing_input_keys", []),
-        ensure_ascii=True,
-    )
-
     return (
         "You are evaluating a project's website content for a single LLM scoring criterion.\n"
         "Use only the provided context. Do not invent claims, URLs, or facts.\n"
         "If context is incomplete, reflect that in the result.\n\n"
         f"Criterion code: {criterion.code}\n"
         f"Criterion description: {criterion.description}\n\n"
-        f"Customer inputs:\n{customer_inputs}\n\n"
-        f"Derived variables:\n{derived_variables}\n\n"
-        f"Missing declared input keys: {missing_input_keys}\n\n"
         f"Fetched page previews:\n{page_previews}\n"
     )
 
@@ -280,18 +252,6 @@ def extract_result_summary(payload: dict[str, Any]) -> str | None:
         return summary.strip()
     return None
 
-
-def extract_derived_variables(payload: dict[str, Any]) -> dict[str, Any]:
-    structured_output = payload.get("structured_output")
-    if isinstance(structured_output, dict):
-        derived_variables = structured_output.get("derived_variables")
-        if isinstance(derived_variables, dict):
-            return derived_variables
-
-    derived_variables = payload.get("derived_variables")
-    if isinstance(derived_variables, dict):
-        return derived_variables
-    return {}
 
 
 def extract_result_score(payload: dict[str, Any]) -> float | None:

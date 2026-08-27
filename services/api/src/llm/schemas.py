@@ -8,20 +8,6 @@ from pydantic import BaseModel
 from packages.core.db.models.LLMStepRun import LLMStepRunMode, LLMStepRunStatus
 
 
-class CustomerInputsRequestDto(BaseModel):
-    inputs: dict[str, Any]
-
-
-class CustomerInputsResponseDto(BaseModel):
-    project_id: str
-    inputs: dict[str, Any]
-
-
-class DerivedVariablesResponseDto(BaseModel):
-    project_id: str
-    variables: dict[str, Any]
-
-
 class LLMStepExecutionRequestDto(BaseModel):
     urls: list[str] | None = None
 
@@ -54,7 +40,6 @@ class LLMStepExecutionResponseDto(BaseModel):
     criteria_code: str
     status: LLMStepRunStatus
     provider: str
-    missing_input_keys: list[str]
     context_pages: list[LLMContextPageDto]
     result_score: float | None = None
     result_summary: str | None = None
@@ -70,7 +55,6 @@ class LLMStepPageResultDto(BaseModel):
     title: str | None
     status: LLMStepRunStatus
     provider: str
-    missing_input_keys: list[str]
     context_pages: list[LLMContextPageDto]
     result_score: float | None = None
     result_summary: str | None = None
@@ -87,7 +71,6 @@ class LLMStepPageResultDto(BaseModel):
             title=_parse_page_title(row.resolved_context),
             status=row.status,
             provider=row.provider,
-            missing_input_keys=_parse_missing_input_keys(row.resolved_context),
             context_pages=_parse_context_pages(row.resolved_context),
             result_score=row.result_score,
             result_summary=row.result_summary,
@@ -182,20 +165,6 @@ def _parse_context_pages(resolved_context: Any) -> list[LLMContextPageDto]:
 
     return parsed_pages
 
-
-def _parse_missing_input_keys(resolved_context: Any) -> list[str]:
-    if not isinstance(resolved_context, dict):
-        return []
-
-    missing_input_keys = resolved_context.get("missing_input_keys")
-    if not isinstance(missing_input_keys, list):
-        return []
-
-    return [
-        item
-        for item in missing_input_keys
-        if isinstance(item, str)
-    ]
 
 
 def _parse_page_title(resolved_context: Any) -> str | None:

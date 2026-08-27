@@ -6,10 +6,7 @@ from uuid import uuid4
 
 from packages.core.db.models.LLMCriterion import LLMCriterion
 from packages.core.db.models.LLMStepRun import LLMStepRunMode, LLMStepRunStatus
-from packages.core.db.models.Page import Page
-from packages.core.db.models.PageSnapshot import PageSnapshot
 from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
-from packages.core.db.repositories.LLMCustomerInputRepository import LLMCustomerInputRepository
 from packages.core.db.repositories.LLMStepResultRepository import LLMStepResultRepository
 from packages.core.db.repositories.LLMStepRunRepository import LLMStepRunRepository
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
@@ -24,7 +21,6 @@ from services.api.src.llm.services import (
     execute_step,
     get_page_previews,
     get_step_history,
-    save_customer_inputs,
 )
 
 
@@ -75,11 +71,6 @@ class TestLLMServices:
         db_session.add(criterion)
         db_session.flush()
 
-        LLMCustomerInputRepository.upsert_many(
-            session=db_session,
-            project_id=project.id,
-            values={"target_location": "Wuerzburg"},
-        )
         URLRepository.upsert(
             session=db_session,
             project_id=project.id,
@@ -113,35 +104,12 @@ class TestLLMServices:
         assert empty_url is not None
         URLRepository.mark_done(db_session, empty_url)
 
-        legacy_page = Page(
-            id=uuid4(),
-            run_id=uuid4(),
-            url="https://resolver.example/legacy",
-            status_code=200,
-            content_type="text/html",
-        )
-        db_session.add(legacy_page)
-        db_session.flush()
-        db_session.add(
-            PageSnapshot(
-                id=uuid4(),
-                page_id=legacy_page.id,
-                h1="Legacy H1",
-                text_content="Legacy body",
-                first_500_words="Legacy preview",
-            )
-        )
-        db_session.flush()
-
         context = LLMContextResolver().resolve(
             session=db_session,
             project_id=project.id,
             criterion=criterion,
         )
 
-        assert context.customer_inputs == {"target_location": "Wuerzburg"}
-        assert context.derived_variables == {}
-        assert context.missing_input_keys == ["special_context"]
         assert context.page_previews == [
             {
                 "url": "https://resolver.example/complete/",
@@ -153,40 +121,6 @@ class TestLLMServices:
             {"url": "https://resolver.example/pending/", "reason": "not_fetched"},
             {"url": "https://resolver.example/empty/", "reason": "missing_content"},
         ]
-
-    def test_save_customer_inputs_upserts_values(
-        self,
-        db_session,
-        mocker,
-    ) -> None:
-        project = ProjectRepository.create(
-            session=db_session,
-            name="Input Project",
-            domain="inputs.example",
-            base_url="https://inputs.example",
-        )
-        db_session.flush()
-
-        mocker.patch(
-            "services.api.src.llm.services.get_session",
-            side_effect=lambda: _session_context(db_session),
-        )
-
-        first_response = save_customer_inputs(
-            project_id=str(project.id),
-            inputs={"target_customer": "Students"},
-        )
-        second_response = save_customer_inputs(
-            project_id=str(project.id),
-            inputs={"target_customer": "Families", "special_context": "Summer school"},
-        )
-
-        assert first_response is not None
-        assert second_response is not None
-        assert second_response.inputs == {
-            "special_context": "Summer school",
-            "target_customer": "Families",
-        }
 
     def test_get_page_previews_returns_included_and_excluded_urls(
         self,
@@ -296,7 +230,6 @@ class TestLLMServices:
         assert response.result_payload == {
             "status": "not_configured",
             "criteria_code": "authority",
-            "missing_input_keys": ["target_customer"],
             "reason": "Gemini provider is not configured in this slice.",
         }
 
@@ -344,11 +277,6 @@ class TestLLMServices:
         db_session.add(criterion)
         db_session.flush()
 
-        LLMCustomerInputRepository.upsert_many(
-            session=db_session,
-            project_id=project.id,
-            values={"target_customer": "Families"},
-        )
         URLRepository.upsert(
             session=db_session,
             project_id=project.id,
@@ -491,11 +419,6 @@ class TestLLMServices:
         db_session.add(criterion)
         db_session.flush()
 
-        LLMCustomerInputRepository.upsert_many(
-            session=db_session,
-            project_id=project.id,
-            values={"target_customer": "Families"},
-        )
         for path, title in [
             ("https://per-page.example/about", "About"),
             ("https://per-page.example/apply", "Apply"),

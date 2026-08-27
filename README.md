@@ -42,19 +42,14 @@ Start with `AGENTS.md` for repository-wide coding instructions.
 
 Create a local `.env` file before starting Docker. Keep real values out of git.
 
-For the standard Docker setup, use the existing application database name `app`, the Prefect
-database name `prefect`, and one PostgreSQL role. Choose a URL-safe password (letters, numbers,
-`_`, and `-`) so it does not need percent encoding inside connection URLs.
+The project has no local database. `DATABASE_URL` points at the hosted PostgreSQL instance and
+is the single source every environment reads. Ask the team for the connection string; choose a
+URL-safe password (letters, numbers, `_`, and `-`) so it does not need percent encoding.
 
 Example `.env`:
 
 ```dotenv
-POSTGRES_USER=user
-POSTGRES_PASSWORD=CHANGE_ME
-POSTGRES_DB=app
-
-DATABASE_URL=postgresql+psycopg://user:CHANGE_ME@db:5432/app
-PREFECT_API_DATABASE_CONNECTION_URL=postgresql+asyncpg://user:CHANGE_ME@db:5432/prefect
+DATABASE_URL=postgresql+psycopg://user:CHANGE_ME@database.example.com:5432/app?sslmode=require
 
 AUTH_JWT_SECRET=PASTE_OPENSSL_OUTPUT_HERE
 AUTH_REFRESH_COOKIE_SECURE=false
@@ -79,11 +74,36 @@ cd project-geolyse
 docker compose up --build
 ```
 
-On the first startup, PostgreSQL creates the `app` database from `POSTGRES_DB`, and
-`docker/postgres/init/01-create-databases.sql` creates the separate `prefect` database. The API
-container runs `alembic upgrade head` automatically before starting Uvicorn.
+The API container runs `alembic upgrade head` against `DATABASE_URL` automatically before
+starting Uvicorn, so a new checkout needs no database setup step.
 
 ---
+
+## Before You Start: The Database Is Shared
+
+There is no local database. `DATABASE_URL` points at one hosted PostgreSQL instance that the
+whole team uses, so everything you run lands in the same place as everyone else's work.
+
+- Crawls, LLM evaluations, page audits and recommendation changes are written for everyone.
+  Deleting a project deletes it for the team.
+- Migrations run automatically when the `api` container starts. Merging a migration means the
+  next person who starts the stack applies it to the shared database. Review migrations with
+  that in mind, and do not run `alembic downgrade` unless the team agreed to it.
+- Never create or alter tables outside Alembic. Tables added by hand have already cost this
+  project a broken Alembic history once.
+- There is a single admin account. Get the password from the team's password manager; resetting
+  it signs everyone out.
+- The Gemini quota is shared as well, so parallel evaluation runs will hit rate limits.
+
+Only these stay on your machine, and all of them are disposable:
+
+| Volume | Contents |
+|--------|----------|
+| `prefect_data` | Prefect run history and work pools (SQLite) |
+| `prefect_results` | Persisted Prefect task results |
+| `frontend_node_modules` | Frontend packages, when using the `frontend` container |
+
+Your `.env` holds shared credentials. Never commit it.
 
 ## Services
 
@@ -92,16 +112,7 @@ container runs `alembic upgrade head` automatically before starting Uvicorn.
 | API         | http://localhost:8000      |
 | API Docs    | http://localhost:8000/docs |
 | Prefect UI  | http://localhost:4200      |
-| PostgreSQL  | localhost:5433             |
-
----
-
-## Internal Container Connections
-
-| Service → DB |
-|--------------|
-| host: db     |
-| port: 5432   |
+| Frontend    | http://localhost:3000      |
 
 ---
 
@@ -116,15 +127,15 @@ docker compose up --build
 
 ---
 
-## Full Reset (including DB)
+## Full Reset
 
 ```bash
 docker compose down -v
 docker compose up --build
 ```
 
-Warning: `docker compose down -v` permanently removes the local PostgreSQL volume and all project
-and Prefect data. It is intended only for disposable local environments.
+`docker compose down -v` removes the local volumes: Prefect run history and the frontend's
+installed packages. The application database is hosted and is not affected.
 
 ---
 
@@ -140,14 +151,27 @@ docker compose exec api alembic heads
 docker compose exec api alembic check
 ```
 
-The current revision should match the revision marked `(head)`.
+The current revision should match the revision marked `(head)`, and `alembic check` should
+report no new operations.
+
+`alembic check` compares the models with the connected database, so run it against a throwaway
+database built from the migration history rather than the shared one:
+
+```bash
+docker run -d --rm --name schema-check -e POSTGRES_USER=check -e POSTGRES_PASSWORD=check \
+  -e POSTGRES_DB=check -p 55432:5432 postgres:16
+DATABASE_URL=postgresql+psycopg://check:check@localhost:55432/check poetry run alembic upgrade head
+DATABASE_URL=postgresql+psycopg://check:check@localhost:55432/check poetry run alembic check
+docker rm -f schema-check
+```
+
+A model change that has no migration fails the second command.
 
 ## Apply migrations
 
-`DATABASE_URL` is the single application database source for the API, Alembic, pipeline flows, and
-workers. It may point to local PostgreSQL or a remote SSL-enabled PostgreSQL service. The Prefect
-server metadata database remains independently configured through
-`PREFECT_API_DATABASE_CONNECTION_URL`.
+`DATABASE_URL` is the single application database source for the API, Alembic, pipeline flows,
+and workers. It points at the hosted PostgreSQL instance, which every environment shares, so a
+migration applied from one machine is applied for everyone. Prefect does not use it.
 
 The API image applies migrations automatically at startup. To apply them explicitly while the API
 container is running:
@@ -209,34 +233,23 @@ poetry run alembic upgrade head
 poetry run python -m services.api.src.auth.create_admin create --username admin
 ```
 
-## Existing PostgreSQL volumes
+## Database Access
 
-`POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` only initialize a new PostgreSQL volume.
-Changing them in `.env` does not rename roles, change passwords, or create databases inside an
-existing volume.
-
-Inspect an existing volume without deleting data:
+There is no database container. Connect with any PostgreSQL client using `DATABASE_URL`, or from
+inside the API container:
 
 ```bash
-docker compose exec db psql -U user -d template1 -c '\du'
-docker compose exec db psql -U user -d template1 -c '\l'
-docker compose exec db psql -U user -d app -c '\dt'
+docker compose exec api python -c "
+from sqlalchemy import text
+from infra.db.session import get_session
+with get_session() as session:
+    print(session.execute(text('select current_database()')).scalar())
+"
 ```
 
-For the current project layout, connection URLs should point the API to `app` and Prefect to
-`prefect`. If PostgreSQL reports `role "postgres" does not exist` or
-`database "geolyse" does not exist`, do not create arbitrary replacement databases first. Use the
-role and database returned by the commands above, then make all `.env` URLs consistent with them.
-
-To change the existing `user` role password while preserving data:
-
-```bash
-docker compose exec db psql -U user -d template1
-```
-
-Then run `\password user`, exit with `\q`, update `POSTGRES_PASSWORD`, `DATABASE_URL`,
-`LOCAL_DATABASE_URL`, and `PREFECT_API_DATABASE_CONNECTION_URL` with the same password, and recreate
-the affected services with `docker compose up -d --build`.
+Prefect keeps only its own run bookkeeping, in its built-in SQLite database on the `prefect_data`
+volume. Removing that volume clears flow-run history and nothing else; the worker re-registers
+its deployments on the next start.
 
 ---
 
@@ -423,14 +436,6 @@ project-geolyse/
 ```
 
 ---
-
-## Database Port
-
-- Host: 5433
-- Container: 5432
-
----
-
 
 ## Run Tests
 

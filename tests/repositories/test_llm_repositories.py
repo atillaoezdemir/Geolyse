@@ -5,117 +5,12 @@ from uuid import uuid4
 from packages.core.db.models.LLMCriterion import LLMCriterion
 from packages.core.db.models.LLMStepRun import LLMStepRunMode, LLMStepRunStatus
 from packages.core.db.repositories.LLMCriterionRepository import LLMCriterionRepository
-from packages.core.db.repositories.LLMCustomerInputRepository import LLMCustomerInputRepository
-from packages.core.db.repositories.LLMDerivedVariableRepository import LLMDerivedVariableRepository
 from packages.core.db.repositories.LLMStepResultRepository import LLMStepResultRepository
 from packages.core.db.repositories.LLMStepRunRepository import LLMStepRunRepository
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
 
 
 class TestLLMRepositories:
-    def test_customer_input_upsert_is_project_scoped(
-        self,
-        db_session,
-    ) -> None:
-        project_one = ProjectRepository.create(
-            session=db_session,
-            name="Project One",
-            domain="one.example",
-            base_url="https://one.example",
-        )
-        project_two = ProjectRepository.create(
-            session=db_session,
-            name="Project Two",
-            domain="two.example",
-            base_url="https://two.example",
-        )
-        db_session.flush()
-
-        LLMCustomerInputRepository.upsert_many(
-            session=db_session,
-            project_id=project_one.id,
-            values={"target_location": "Wuerzburg"},
-        )
-        LLMCustomerInputRepository.upsert_many(
-            session=db_session,
-            project_id=project_two.id,
-            values={"target_location": "Berlin"},
-        )
-        LLMCustomerInputRepository.upsert_many(
-            session=db_session,
-            project_id=project_one.id,
-            values={"target_location": "Munich"},
-        )
-        db_session.flush()
-
-        assert LLMCustomerInputRepository.find_map_by_project(db_session, project_one.id) == {
-            "target_location": "Munich",
-        }
-        assert LLMCustomerInputRepository.find_map_by_project(db_session, project_two.id) == {
-            "target_location": "Berlin",
-        }
-
-    def test_derived_variable_upsert_tracks_latest_source_run(
-        self,
-        db_session,
-    ) -> None:
-        project = ProjectRepository.create(
-            session=db_session,
-            name="Project",
-            domain="project.example",
-            base_url="https://project.example",
-        )
-        criterion = LLMCriterion(
-            id=uuid4(),
-            code="coverage",
-            description="Coverage",
-            required_input_keys=["target_customer"],
-            expected_output_schema={"score": "number"},
-            is_active=True,
-        )
-        db_session.add(criterion)
-        db_session.flush()
-
-        first_run = LLMStepRunRepository.create(
-            session=db_session,
-            project_id=project.id,
-            criterion_id=criterion.id,
-            resolved_context={},
-            provider="gemini",
-        )
-        db_session.flush()
-
-        LLMDerivedVariableRepository.upsert_many(
-            session=db_session,
-            project_id=project.id,
-            values={"audience_summary": "Families"},
-            source_step_run_id=first_run.id,
-        )
-        db_session.flush()
-
-        second_run = LLMStepRunRepository.create(
-            session=db_session,
-            project_id=project.id,
-            criterion_id=criterion.id,
-            resolved_context={},
-            provider="gemini",
-        )
-        db_session.flush()
-
-        LLMDerivedVariableRepository.upsert_many(
-            session=db_session,
-            project_id=project.id,
-            values={"audience_summary": "Students"},
-            source_step_run_id=second_run.id,
-        )
-        db_session.flush()
-
-        variables = LLMDerivedVariableRepository.find_by_project(db_session, project.id)
-
-        assert len(variables) == 1
-        assert variables[0].value == "Students"
-        assert variables[0].source_step_run_id == second_run.id
-
     def test_step_history_returns_latest_runs_with_result_summary(
         self,
         db_session,

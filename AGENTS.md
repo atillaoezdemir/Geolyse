@@ -110,10 +110,15 @@ See `docs/PYTHON_PIPELINE_PRACTICES.md` for more detail.
 ## Database And Migrations
 
 - Import new models in `packages/core/db/models/__init__.py` so Alembic sees metadata.
+- Models and migrations must agree. Run `alembic check` against a database built from the
+  migration history before opening a merge request; see the README for the one-off command.
+- Never create or alter tables and columns outside Alembic, not even on a shared database. This
+  has already produced untracked tables and columns that no migration can reproduce.
 - Generate migrations with Alembic and review the diff before committing.
 - Migration files should be deterministic, minimal, and reversible when practical.
 - Do not edit old applied migrations unless explicitly asked; add a new migration.
-- Local PostgreSQL runs through Docker on host port `5433`; containers use `db:5432`.
+- There is no local database. `DATABASE_URL` points at the hosted PostgreSQL instance, and
+  every environment shares it. Prefect keeps its own run bookkeeping in its container.
 
 ## Testing Expectations
 

@@ -4,7 +4,16 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -19,6 +28,7 @@ class URLContentSnapshot(BaseModel):
 
     __table_args__ = (
         UniqueConstraint("url_id", "source_hash", name="uq_url_content_snapshots_url_id_hash"),
+        Index("ix_url_content_snapshots_fetched_at", "fetched_at"),
     )
 
     url_id: Mapped[UUID] = mapped_column(

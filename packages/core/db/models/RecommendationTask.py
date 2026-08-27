@@ -4,7 +4,7 @@ import enum
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, Enum as SqlEnum, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import Index, Boolean, DateTime, Enum as SqlEnum, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -29,6 +29,14 @@ class RecommendationTask(BaseModel):
         UniqueConstraint(
             "project_id", "url_id", "source_fingerprint",
             name="uq_recommendation_tasks_source",
+        ),
+        # Supports the open-work queue listing.
+        Index(
+            "ix_recommendation_tasks_work_queue",
+            "project_id",
+            "status",
+            "priority",
+            "is_current",
         ),
     )
 

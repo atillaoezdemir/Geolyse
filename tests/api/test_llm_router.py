@@ -5,8 +5,6 @@ from fastapi.testclient import TestClient
 
 from packages.core.db.models.LLMStepRun import LLMStepRunMode, LLMStepRunStatus
 from services.api.src.llm.schemas import (
-    CustomerInputsResponseDto,
-    DerivedVariablesResponseDto,
     LLMContextPageDto,
     LLMPagePreviewExcludedDto,
     LLMPagePreviewDto,
@@ -22,58 +20,6 @@ LLM_TEST_FINISHED_AT = datetime(2026, 6, 23, 10, 0, 1, tzinfo=timezone.utc)
 
 
 class TestLLMRouter:
-    def test_upsert_customer_inputs_success(
-        self,
-        client: TestClient,
-        mocker,
-    ) -> None:
-        mock_response = CustomerInputsResponseDto(
-            project_id="12345678-1234-5678-1234-567812345678",
-            inputs={"target_location": "Wuerzburg"},
-        )
-        mock_service = mocker.patch(
-            "services.api.src.llm.router.save_customer_inputs",
-            return_value=mock_response,
-        )
-
-        response = client.post(
-            "/projects/12345678-1234-5678-1234-567812345678/llm/customer-inputs",
-            json={"inputs": {"target_location": "Wuerzburg"}},
-        )
-
-        assert response.status_code == 200
-        assert response.json() == {
-            "project_id": "12345678-1234-5678-1234-567812345678",
-            "inputs": {"target_location": "Wuerzburg"},
-        }
-        mock_service.assert_called_once_with(
-            project_id="12345678-1234-5678-1234-567812345678",
-            inputs={"target_location": "Wuerzburg"},
-        )
-
-    def test_get_derived_variables_success(
-        self,
-        client: TestClient,
-        mocker,
-    ) -> None:
-        mock_response = DerivedVariablesResponseDto(
-            project_id="12345678-1234-5678-1234-567812345678",
-            variables={"audience_summary": "Families"},
-        )
-        mock_service = mocker.patch(
-            "services.api.src.llm.router.get_derived_variables",
-            return_value=mock_response,
-        )
-
-        response = client.get("/projects/12345678-1234-5678-1234-567812345678/llm/derived-variables")
-
-        assert response.status_code == 200
-        assert response.json() == {
-            "project_id": "12345678-1234-5678-1234-567812345678",
-            "variables": {"audience_summary": "Families"},
-        }
-        mock_service.assert_called_once_with(project_id="12345678-1234-5678-1234-567812345678")
-
     def test_get_page_previews_success(
         self,
         client: TestClient,
@@ -130,7 +76,6 @@ class TestLLMRouter:
             criteria_code="coverage",
             status=LLMStepRunStatus.NOT_CONFIGURED,
             provider="gemini",
-            missing_input_keys=["target_customer"],
             context_pages=[
                 LLMContextPageDto(
                     url="https://example.com/page-1",
@@ -239,7 +184,6 @@ class TestLLMRouter:
                     title="Headline",
                     status=LLMStepRunStatus.COMPLETED,
                     provider="gemini",
-                    missing_input_keys=[],
                     context_pages=[
                         LLMContextPageDto(
                             url="https://example.com/page-1",

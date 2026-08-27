@@ -7,7 +7,6 @@ from uuid import UUID
 from sqlalchemy import distinct, func, select
 
 from infra.db.session import get_session
-from packages.core.db.models.CrawlRun import CrawlRun
 from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
 from packages.core.db.models.PdfContentSnapshot import PdfContentSnapshot
 from packages.core.db.models.PdfDocument import PdfDocument, PdfDocumentStatus
@@ -238,7 +237,7 @@ def _normalize_optional_url(value: str | None) -> str:
 
 
 def _has_dependent_data(session: Any, project_id: UUID) -> bool:
-    models = (URL, PdfDocument, CrawlRun, PipelineRun, LLMPageEvaluationRun)
+    models = (URL, PdfDocument, PipelineRun, LLMPageEvaluationRun)
     return any(
         session.scalar(select(model.id).where(model.project_id == project_id).limit(1)) is not None
         for model in models
