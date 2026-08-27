@@ -1,0 +1,42 @@
+# The schema job is the reason this pipeline exists: models, migrations and the deployed database
+# have drifted apart twice, once through tables and once through columns created outside Alembic.
+default:
+  image: python:3.12-slim
+  before_script:
+    - pip install --quiet poetry
+    - poetry config virtualenvs.create false
+    - poetry install --no-interaction --no-root
+
+stages:
+  - check
+
+lint:
+  stage: check
+  script:
+    - ruff check .
+
+types:
+  stage: check
+  script:
+    - mypy .
+
+tests:
+  stage: check
+  script:
+    - pytest
+
+schema:
+  stage: check
+  services:
+    - name: postgres:16
+      alias: postgres
+  variables:
+    POSTGRES_DB: schema_check
+    POSTGRES_USER: schema_check
+    POSTGRES_PASSWORD: schema_check
+    DATABASE_URL: postgresql+psycopg://schema_check:schema_check@postgres:5432/schema_check
+  script:
+    # Build the schema from the migration history alone, then fail if the models expect anything
+    # the migrations did not create.
+    - alembic upgrade head
+    - alembic check
