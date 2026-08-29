@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -38,6 +39,7 @@ def test_evaluates_normalized_pdf_in_page_aware_chunks_and_caches_result() -> No
     session_factory = _build_session_factory()
     with session_factory() as session:
         project, document, snapshot = _create_pdf(session, page_count=11)
+        session.commit()
         client = FakePdfLLMClient(
             responses=[
                 _chunk_response(1),
@@ -47,9 +49,12 @@ def test_evaluates_normalized_pdf_in_page_aware_chunks_and_caches_result() -> No
             ]
         )
 
-        evaluator = PdfLlmEvaluator(sleep=lambda _: None, request_delay_seconds=0)
+        evaluator = PdfLlmEvaluator(
+            sleep=lambda _: None,
+            request_delay_seconds=0,
+            session_factory=_committing_session_scope(session_factory),
+        )
         summary = evaluator.evaluate_document(
-            session=session,
             project_id=project.id,
             pdf_document_id=document.id,
             client=client,
@@ -72,7 +77,6 @@ def test_evaluates_normalized_pdf_in_page_aware_chunks_and_caches_result() -> No
         assert evaluation.result_payload["overall_geo_score"] == 82
 
         cached = evaluator.evaluate_document(
-            session=session,
             project_id=project.id,
             pdf_document_id=document.id,
             client=client,
@@ -84,7 +88,6 @@ def test_evaluates_normalized_pdf_in_page_aware_chunks_and_caches_result() -> No
 
         client.responses = [_chunk_response(1), _chunk_response(6), _chunk_response(11), _aggregate_response()]
         forced = evaluator.evaluate_document(
-            session=session,
             project_id=project.id,
             pdf_document_id=document.id,
             client=client,
@@ -98,6 +101,7 @@ def test_failed_chunk_creates_partial_evaluation_and_keeps_other_chunks() -> Non
     session_factory = _build_session_factory()
     with session_factory() as session:
         project, document, _ = _create_pdf(session, page_count=6)
+        session.commit()
         client = FakePdfLLMClient(
             responses=[
                 _chunk_response(1),
@@ -108,8 +112,11 @@ def test_failed_chunk_creates_partial_evaluation_and_keeps_other_chunks() -> Non
             ]
         )
 
-        summary = PdfLlmEvaluator(sleep=lambda _: None, request_delay_seconds=0).evaluate_document(
-            session=session,
+        summary = PdfLlmEvaluator(
+            sleep=lambda _: None,
+            request_delay_seconds=0,
+            session_factory=_committing_session_scope(session_factory),
+        ).evaluate_document(
             project_id=project.id,
             pdf_document_id=document.id,
             client=client,
@@ -126,6 +133,7 @@ def test_resumes_failed_chunks_after_backoff_without_resending_completed_chunks(
     sleeps: list[float] = []
     with session_factory() as session:
         project, document, _ = _create_pdf(session, page_count=6)
+        session.commit()
         client = FakePdfLLMClient(
             responses=[
                 _chunk_response(1),
@@ -134,10 +142,13 @@ def test_resumes_failed_chunks_after_backoff_without_resending_completed_chunks(
                 RuntimeError("Gemini request failed with 429: Too Many Requests"),
             ]
         )
-        evaluator = PdfLlmEvaluator(sleep=sleeps.append, request_delay_seconds=2)
+        evaluator = PdfLlmEvaluator(
+            sleep=sleeps.append,
+            request_delay_seconds=2,
+            session_factory=_committing_session_scope(session_factory),
+        )
 
         first = evaluator.evaluate_document(
-            session=session,
             project_id=project.id,
             pdf_document_id=document.id,
             client=client,
@@ -148,7 +159,6 @@ def test_resumes_failed_chunks_after_backoff_without_resending_completed_chunks(
 
         client.responses = [_chunk_response(6), _aggregate_response()]
         resumed = evaluator.evaluate_document(
-            session=session,
             project_id=project.id,
             pdf_document_id=document.id,
             client=client,
@@ -166,6 +176,7 @@ def test_aggregate_resumes_without_resending_completed_chunks() -> None:
     session_factory = _build_session_factory()
     with session_factory() as session:
         project, document, _ = _create_pdf(session, page_count=1)
+        session.commit()
         client = FakePdfLLMClient(
             responses=[
                 _chunk_response(1),
@@ -174,9 +185,12 @@ def test_aggregate_resumes_without_resending_completed_chunks() -> None:
                 RuntimeError("Gemini request failed with 429: Too Many Requests"),
             ]
         )
-        evaluator = PdfLlmEvaluator(sleep=lambda _: None, request_delay_seconds=0)
+        evaluator = PdfLlmEvaluator(
+            sleep=lambda _: None,
+            request_delay_seconds=0,
+            session_factory=_committing_session_scope(session_factory),
+        )
         first = evaluator.evaluate_document(
-            session=session,
             project_id=project.id,
             pdf_document_id=document.id,
             client=client,
@@ -186,7 +200,6 @@ def test_aggregate_resumes_without_resending_completed_chunks() -> None:
 
         client.responses = [_aggregate_response()]
         resumed = evaluator.evaluate_document(
-            session=session,
             project_id=project.id,
             pdf_document_id=document.id,
             client=client,
@@ -201,10 +214,14 @@ def test_permanent_http_error_is_not_retried() -> None:
     session_factory = _build_session_factory()
     with session_factory() as session:
         project, document, _ = _create_pdf(session, page_count=1)
+        session.commit()
         client = FakePdfLLMClient([RuntimeError("Gemini request failed with 400: Bad Request")])
 
-        result = PdfLlmEvaluator(sleep=lambda _: None, request_delay_seconds=0).evaluate_document(
-            session=session,
+        result = PdfLlmEvaluator(
+            sleep=lambda _: None,
+            request_delay_seconds=0,
+            session_factory=_committing_session_scope(session_factory),
+        ).evaluate_document(
             project_id=project.id,
             pdf_document_id=document.id,
             client=client,
@@ -221,6 +238,7 @@ def test_daily_quota_error_is_not_retried_and_halts_remaining_chunks() -> None:
     sleeps: list[float] = []
     with session_factory() as session:
         project, document, _ = _create_pdf(session, page_count=6)
+        session.commit()
         quota_error = GeminiRequestError(
             429,
             "Too Many Requests",
@@ -231,8 +249,8 @@ def test_daily_quota_error_is_not_retried_and_halts_remaining_chunks() -> None:
         result = PdfLlmEvaluator(
             sleep=sleeps.append,
             request_delay_seconds=0,
+            session_factory=_committing_session_scope(session_factory),
         ).evaluate_document(
-            session=session,
             project_id=project.id,
             pdf_document_id=document.id,
             client=client,
@@ -248,10 +266,61 @@ def test_daily_quota_error_is_not_retried_and_halts_remaining_chunks() -> None:
         assert sleeps == []
 
 
+def test_provider_requests_run_without_an_open_evaluator_session() -> None:
+    session_factory = _build_session_factory()
+    with session_factory() as session:
+        project, document, _ = _create_pdf(session, page_count=1)
+        session.commit()
+        active_evaluator_sessions: list[object] = []
+
+        @dataclass
+        class TransactionCheckingClient:
+            responses: list[str]
+            provider: str = "fake"
+            model: str = "fake-model"
+
+            def generate(self, prompt: str) -> str:
+                assert active_evaluator_sessions == []
+                return self.responses.pop(0)
+
+        client = TransactionCheckingClient([_chunk_response(1), _aggregate_response()])
+        summary = PdfLlmEvaluator(
+            sleep=lambda _: None,
+            request_delay_seconds=0,
+            session_factory=_committing_session_scope(session_factory, active_evaluator_sessions),
+        ).evaluate_document(
+            project_id=project.id,
+            pdf_document_id=document.id,
+            client=client,
+        )
+
+        assert summary.status == "completed"
+
+
 def _build_session_factory():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+def _committing_session_scope(session_factory, active_sessions: list[object] | None = None):
+    @contextmanager
+    def scope():
+        session = session_factory()
+        if active_sessions is not None:
+            active_sessions.append(session)
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            if active_sessions is not None:
+                active_sessions.remove(session)
+            session.close()
+
+    return scope
 
 
 def _create_pdf(session, *, page_count: int):

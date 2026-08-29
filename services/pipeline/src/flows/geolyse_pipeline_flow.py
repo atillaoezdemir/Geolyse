@@ -198,6 +198,7 @@ async def geolyse_pipeline_flow(
                         url_ids=scoped_url_ids,
                         force=force_ai,
                         pipeline_run_id=pipeline_run_tracker.pipeline_run_id,
+                        pdf_batch_size=pdf_batch_size,
                     ),
                 )
                 page_aggregation = await pipeline_run_tracker.run_stage(
@@ -608,7 +609,7 @@ def _stage_error_count(stage_name: PipelineStageName, metrics: dict[str, Any]) -
     if stage_name == PipelineStageName.HTML_CRAWL:
         return int(metrics.get("failed_url_count") or 0)
     if stage_name == PipelineStageName.PDF_PROCESSING:
-        return int(metrics.get("failed_pdf_count") or 0)
+        return int(metrics.get("terminal_failed_pdf_count") or 0)
     if stage_name == PipelineStageName.LLM_EVALUATION:
         return int(metrics.get("failed_page_count") or 0) + int(
             metrics.get("partial_page_count") or 0

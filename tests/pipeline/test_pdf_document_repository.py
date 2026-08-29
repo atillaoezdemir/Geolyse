@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from uuid import uuid4
+from datetime import datetime, timedelta, timezone
+from uuid import UUID, uuid4
 
 from sqlalchemy import create_engine, select
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 import packages.core.db.models  # noqa: F401
 from packages.core.db.models.Base import Base
-from packages.core.db.models.PdfDocument import PdfDocument
+from packages.core.db.models.PdfDocument import PdfDocument, PdfDocumentStatus
 from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
 from packages.core.db.models.Project import Project, ProjectStatus
 from packages.core.db.models.URL import URL, URLStatus
@@ -119,3 +120,95 @@ def test_pdf_document_upsert_normalizes_fragments_before_deduplication() -> None
         "http://www.thws.de/docs/module.pdf",
         "https://www.thws.de/docs/module.pdf",
     }
+
+
+def test_pending_pdf_retry_is_claimed_only_after_its_cooldown() -> None:
+    session, project_id, document = _create_pending_document()
+    now = datetime.now(timezone.utc)
+    PdfDocumentRepository.mark_download_retry_pending(
+        document,
+        error="Temporary upstream error",
+        next_retry_at=now + timedelta(minutes=5),
+    )
+    session.flush()
+
+    assert PdfDocumentRepository.claim_next_pending_batch(
+        session,
+        project_id=project_id,
+        batch_size=1,
+        now=now,
+    ) == []
+
+    claimed = PdfDocumentRepository.claim_next_pending_batch(
+        session,
+        project_id=project_id,
+        batch_size=1,
+        now=now + timedelta(minutes=5, seconds=1),
+    )
+
+    assert claimed == [document]
+    assert document.status == PdfDocumentStatus.PROCESSING
+    assert document.next_retry_at is None
+
+
+def test_ocr_retry_is_claimed_only_after_its_cooldown() -> None:
+    session, project_id, document = _create_pending_document()
+    now = datetime.now(timezone.utc)
+    document.status = PdfDocumentStatus.OCR_PROCESSING
+    PdfDocumentRepository.mark_ocr_retry_pending(
+        document,
+        error="Temporary OCR service error",
+        next_retry_at=now + timedelta(minutes=5),
+    )
+    session.flush()
+
+    assert PdfDocumentRepository.claim_next_ocr_batch(
+        session,
+        project_id=project_id,
+        batch_size=1,
+        now=now,
+    ) == []
+
+    claimed = PdfDocumentRepository.claim_next_ocr_batch(
+        session,
+        project_id=project_id,
+        batch_size=1,
+        now=now + timedelta(minutes=5, seconds=1),
+    )
+
+    assert claimed == [document]
+    assert document.status == PdfDocumentStatus.OCR_PROCESSING
+    assert document.next_retry_at is None
+
+
+def _create_pending_document() -> tuple[Session, UUID, PdfDocument]:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)()
+    project = Project(
+        id=uuid4(),
+        name="THWS",
+        domain="www.thws.de",
+        base_url="https://www.thws.de",
+        website_url="https://www.thws.de",
+        sitemap_url="",
+        status=ProjectStatus.ACTIVE,
+        keywords=[],
+        data_sources=[],
+    )
+    source_page = URL(
+        id=uuid4(),
+        project_id=project.id,
+        url="https://www.thws.de/studium/",
+        status=URLStatus.DONE,
+    )
+    session.add_all([project, source_page])
+    session.flush()
+    document = PdfDocumentRepository.upsert_discovered(
+        session=session,
+        project_id=project.id,
+        source_page_id=source_page.id,
+        pdf_url="https://www.thws.de/docs/retry.pdf",
+        anchor_text="Retry test",
+    )
+    return session, project.id, document

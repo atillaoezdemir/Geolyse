@@ -10,6 +10,15 @@ from pydantic import BaseModel, Field
 ScoreStatus = Literal["completed", "partial", "pending", "failed", "not_available"]
 
 
+class ReportUnavailableInputDto(BaseModel):
+    status: str
+    reason: str
+    pdf_document_id: str | None = None
+    evaluation_run_id: str | None = None
+    url_id: str | None = None
+    url: str | None = None
+
+
 class ReportHtmlEvaluationDto(BaseModel):
     evaluation_run_id: str
     status: str
@@ -37,6 +46,7 @@ class ReportPdfEvaluationDto(BaseModel):
     total_tokens: int
     estimated_cost: Decimal | None
     cost_currency: str | None
+    error_message: str | None = None
 
 
 class ReportPdfOverviewDto(BaseModel):
@@ -67,6 +77,10 @@ class ReportPageContentEvaluationDto(BaseModel):
     total_tokens: int
     estimated_cost: Decimal | None
     cost_currency: str | None
+    linked_pdf_count: int = 0
+    included_pdf_count: int = 0
+    unavailable_pdf_count: int = 0
+    unavailable_pdfs: list[ReportUnavailableInputDto] = Field(default_factory=list)
 
 
 class ReportProjectContentEvaluationDto(BaseModel):
@@ -85,6 +99,11 @@ class ReportProjectContentEvaluationDto(BaseModel):
     total_tokens: int
     estimated_cost: Decimal | None
     cost_currency: str | None
+    requested_page_count: int = 0
+    included_page_count: int = 0
+    unavailable_page_count: int = 0
+    unavailable_pages: list[ReportUnavailableInputDto] = Field(default_factory=list)
+    summary_status: str | None = None
 
 
 class HistoricalCategoryScoreDto(BaseModel):

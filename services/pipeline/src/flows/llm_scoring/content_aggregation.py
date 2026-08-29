@@ -48,6 +48,7 @@ class PageAggregationSummary:
     status: str
     reused: bool
     linked_pdf_count: int
+    unavailable_pdf_count: int
     input_tokens: int
     output_tokens: int
     total_tokens: int
@@ -64,6 +65,7 @@ class ProjectAggregationSummary:
     status: str
     reused: bool
     page_count: int
+    unavailable_page_count: int
     input_tokens: int
     output_tokens: int
     total_tokens: int
@@ -169,6 +171,14 @@ class ContentAggregationEvaluator:
     ) -> PageAggregationSummary:
         html_evaluation = _latest_current_html_evaluation(session, project_id, url_id)
         pdf_inputs = _linked_pdf_inputs(session, project_id, url_id)
+        completed_pdf_inputs = [
+            item
+            for item in pdf_inputs
+            if item.snapshot is not None
+            and item.evaluation is not None
+            and item.evaluation.status == "completed"
+        ]
+        unavailable_pdfs = _unavailable_pdf_inputs(pdf_inputs)
         input_hash = _input_hash(
             {
                 "html_evaluation_id": str(html_evaluation.id) if html_evaluation else None,
@@ -230,18 +240,33 @@ class ContentAggregationEvaluator:
             str(item.evaluation.id) for item in pdf_inputs if item.evaluation is not None
         ]
 
-        waiting_reasons = _page_waiting_reasons(html_evaluation, pdf_inputs)
-        if waiting_reasons:
+        html_waiting_reason = _html_waiting_reason(html_evaluation)
+        if html_waiting_reason is not None:
             evaluation.status = "waiting_for_inputs"
-            evaluation.result_payload = {"waiting_reasons": waiting_reasons}
-            evaluation.error_message = "; ".join(waiting_reasons)
+            evaluation.result_payload = {
+                "waiting_reasons": [html_waiting_reason],
+                "input_completeness": _page_input_completeness(
+                    pdf_inputs=pdf_inputs,
+                    unavailable_pdfs=unavailable_pdfs,
+                ),
+            }
+            evaluation.error_message = html_waiting_reason
             session.flush()
-            return _page_summary(evaluation, reused=False, linked_pdf_count=len(pdf_inputs))
+            return _page_summary(
+                evaluation,
+                reused=False,
+                linked_pdf_count=len(pdf_inputs),
+                unavailable_pdf_count=len(unavailable_pdfs),
+            )
 
         if provider_unavailable:
             evaluation.status = "waiting_for_inputs"
             evaluation.result_payload = {
-                "waiting_reasons": ["LLM provider unavailable; aggregation was not attempted"]
+                "waiting_reasons": ["LLM provider unavailable; aggregation was not attempted"],
+                "input_completeness": _page_input_completeness(
+                    pdf_inputs=pdf_inputs,
+                    unavailable_pdfs=unavailable_pdfs,
+                ),
             }
             evaluation.error_message = "LLM provider unavailable; aggregation was not attempted"
             session.flush()
@@ -249,6 +274,7 @@ class ContentAggregationEvaluator:
                 evaluation,
                 reused=False,
                 linked_pdf_count=len(pdf_inputs),
+                unavailable_pdf_count=len(unavailable_pdfs),
                 provider_halted=True,
             )
 
@@ -256,7 +282,7 @@ class ContentAggregationEvaluator:
         payload = {
             "html_evaluation": json.dumps(_html_payload(html_evaluation), ensure_ascii=False),
             "pdf_evaluations": json.dumps(
-                [_pdf_payload(item) for item in pdf_inputs], ensure_ascii=False
+                [_pdf_payload(item) for item in completed_pdf_inputs], ensure_ascii=False
             ),
         }
         rendered = _render_prompt(step.prompt_template, payload)
@@ -278,10 +304,17 @@ class ContentAggregationEvaluator:
         provider_halted = False
         try:
             generation, retry_count = self._generate(client, rendered)
-            parsed = _parse_page_aggregate(generation.text, expects_pdfs=bool(pdf_inputs))
+            parsed = _parse_page_aggregate(
+                generation.text,
+                expects_pdfs=bool(completed_pdf_inputs),
+            )
             combined = parsed["combined_page_evaluation"]
             assert isinstance(combined, dict)
             evaluation.raw_response = generation.text
+            parsed["input_completeness"] = _page_input_completeness(
+                pdf_inputs=pdf_inputs,
+                unavailable_pdfs=unavailable_pdfs,
+            )
             evaluation.result_payload = parsed
             evaluation.final_score = _score(combined.get("overall_score"))
             evaluation.summary = _optional_string(combined.get("summary"))
@@ -303,6 +336,7 @@ class ContentAggregationEvaluator:
             evaluation,
             reused=False,
             linked_pdf_count=len(pdf_inputs),
+            unavailable_pdf_count=len(unavailable_pdfs),
             retry_count=retry_count if generation is not None else 0,
             provider_halted=provider_halted,
         )
@@ -320,11 +354,17 @@ class ContentAggregationEvaluator:
         ensure_default_llm_config(session)
         step = _get_step(session, PROJECT_AGGREGATION_STEP_CODE)
         page_runs = _page_runs_by_ids(session, project_id, page_evaluation_run_ids)
+        completed_page_runs = [run for run in page_runs if run.status == "completed"]
+        unavailable_pages = _unavailable_page_inputs(
+            requested_evaluation_ids=page_evaluation_run_ids,
+            page_runs=page_runs,
+        )
         input_hash = _input_hash(
             {
                 "page_evaluations": [
-                    {"id": str(run.id), "status": run.status} for run in page_runs
+                    {"id": str(run.id), "status": run.status} for run in completed_page_runs
                 ],
+                "unavailable_page_evaluations": unavailable_pages,
                 "provider": client.provider,
                 "model": client.model,
                 "prompt": step.prompt_template,
@@ -342,7 +382,7 @@ class ContentAggregationEvaluator:
         evaluation = existing or ProjectContentEvaluationRun(
             project_id=project_id,
             pipeline_run_id=pipeline_run_id,
-            page_evaluation_run_ids=[str(run.id) for run in page_runs],
+            page_evaluation_run_ids=[str(run.id) for run in completed_page_runs],
             input_hash=input_hash,
             status="pending",
             provider=client.provider,
@@ -362,19 +402,24 @@ class ContentAggregationEvaluator:
         if existing is None:
             session.add(evaluation)
         evaluation.pipeline_run_id = pipeline_run_id
-        evaluation.page_evaluation_run_ids = [str(run.id) for run in page_runs]
+        evaluation.page_evaluation_run_ids = [str(run.id) for run in completed_page_runs]
         evaluation.started_at = _now()
         evaluation.finished_at = None
         evaluation.error_message = None
 
-        if len(page_runs) != len(page_evaluation_run_ids) or any(
-            run.status != "completed" for run in page_runs
-        ):
-            evaluation.status = "waiting_for_inputs"
-            evaluation.result_payload = {"waiting_page_count": len(page_evaluation_run_ids) - sum(
-                run.status == "completed" for run in page_runs
-            )}
-            evaluation.error_message = "One or more page-content evaluations are not completed"
+        if not completed_page_runs:
+            evaluation.status = "completed"
+            evaluation.final_score = None
+            evaluation.summary = None
+            evaluation.gaps = []
+            evaluation.recommendations = []
+            evaluation.result_payload = {
+                "input_completeness": _project_input_completeness(
+                    requested_page_count=len(page_evaluation_run_ids),
+                    unavailable_pages=unavailable_pages,
+                ),
+                "summary_status": "no_completed_page_evaluations",
+            }
             session.flush()
             return _project_summary(evaluation, reused=False)
 
@@ -385,12 +430,12 @@ class ContentAggregationEvaluator:
                     "project_id": str(project_id),
                     "name": project.name if project else None,
                     "domain": project.domain if project else None,
-                    "page_count": len(page_runs),
+                    "page_count": len(completed_page_runs),
                 },
                 ensure_ascii=False,
             ),
             "page_evaluations": json.dumps(
-                [_page_payload(run) for run in page_runs], ensure_ascii=False
+                [_page_payload(run) for run in completed_page_runs], ensure_ascii=False
             ),
         }
         rendered = _render_prompt(step.prompt_template, payload)
@@ -413,6 +458,10 @@ class ContentAggregationEvaluator:
             generation, retry_count = self._generate(client, rendered)
             parsed = _parse_project_aggregate(generation.text)
             evaluation.raw_response = generation.text
+            parsed["input_completeness"] = _project_input_completeness(
+                requested_page_count=len(page_evaluation_run_ids),
+                unavailable_pages=unavailable_pages,
+            )
             evaluation.result_payload = parsed
             evaluation.final_score = _score(parsed.get("overall_score"))
             evaluation.summary = _optional_string(parsed.get("summary"))
@@ -515,24 +564,93 @@ def _latest_current_html_evaluation(
     )
 
 
-def _page_waiting_reasons(
-    html_evaluation: LLMPageEvaluationRun | None, pdf_inputs: list[_PdfInput]
-) -> list[str]:
-    reasons: list[str] = []
+def _html_waiting_reason(html_evaluation: LLMPageEvaluationRun | None) -> str | None:
     if html_evaluation is None:
-        reasons.append("Current HTML evaluation is missing")
-    elif html_evaluation.status != "completed":
-        reasons.append(f"Current HTML evaluation is {html_evaluation.status}")
+        return "Current HTML evaluation is missing"
+    if html_evaluation.status != "completed":
+        return f"Current HTML evaluation is {html_evaluation.status}"
+    return None
+
+
+def _unavailable_pdf_inputs(pdf_inputs: list[_PdfInput]) -> list[dict[str, object]]:
+    unavailable: list[dict[str, object]] = []
     for item in pdf_inputs:
         if item.snapshot is None:
-            reasons.append(f"Normalized PDF snapshot is missing: {item.document.pdf_url}")
+            reason = "Normalized PDF snapshot is missing"
+            status = getattr(item.document.status, "value", str(item.document.status))
         elif item.evaluation is None:
-            reasons.append(f"PDF evaluation is missing: {item.document.pdf_url}")
+            reason = "PDF evaluation is missing"
+            status = "pending"
         elif item.evaluation.status != "completed":
-            reasons.append(
-                f"PDF evaluation is {item.evaluation.status}: {item.document.pdf_url}"
+            reason = f"PDF evaluation is {item.evaluation.status}"
+            status = item.evaluation.status
+        else:
+            continue
+        unavailable.append(
+            {
+                "pdf_document_id": str(item.document.id),
+                "url": item.document.pdf_url,
+                "status": status,
+                "reason": reason,
+            }
+        )
+    return unavailable
+
+
+def _page_input_completeness(
+    *,
+    pdf_inputs: list[_PdfInput],
+    unavailable_pdfs: list[dict[str, object]],
+) -> dict[str, object]:
+    return {
+        "linked_pdf_count": len(pdf_inputs),
+        "included_pdf_count": len(pdf_inputs) - len(unavailable_pdfs),
+        "unavailable_pdf_count": len(unavailable_pdfs),
+        "unavailable_pdfs": unavailable_pdfs,
+    }
+
+
+def _unavailable_page_inputs(
+    *,
+    requested_evaluation_ids: list[UUID],
+    page_runs: list[PageContentEvaluationRun],
+) -> list[dict[str, object]]:
+    page_runs_by_id = {page_run.id: page_run for page_run in page_runs}
+    unavailable: list[dict[str, object]] = []
+    for evaluation_id in requested_evaluation_ids:
+        page_run = page_runs_by_id.get(evaluation_id)
+        if page_run is None:
+            unavailable.append(
+                {
+                    "evaluation_run_id": str(evaluation_id),
+                    "status": "missing",
+                    "reason": "Page-content evaluation record is missing",
+                }
             )
-    return reasons
+        elif page_run.status != "completed":
+            unavailable.append(
+                {
+                    "evaluation_run_id": str(page_run.id),
+                    "url_id": str(page_run.url_id),
+                    "status": page_run.status,
+                    "reason": page_run.error_message
+                    or f"Page-content evaluation is {page_run.status}",
+                }
+            )
+    return unavailable
+
+
+def _project_input_completeness(
+    *,
+    requested_page_count: int,
+    unavailable_pages: list[dict[str, object]],
+) -> dict[str, object]:
+    return {
+        "requested_page_count": requested_page_count,
+        "included_page_count": requested_page_count - len(unavailable_pages),
+        "unavailable_page_count": len(unavailable_pages),
+        "unavailable_pages": unavailable_pages,
+    }
 
 
 def _html_payload(evaluation: LLMPageEvaluationRun) -> dict[str, object]:
@@ -704,15 +822,23 @@ def _page_summary(
     *,
     reused: bool,
     linked_pdf_count: int,
+    unavailable_pdf_count: int | None = None,
     retry_count: int = 0,
     provider_halted: bool = False,
 ) -> PageAggregationSummary:
+    if unavailable_pdf_count is None:
+        unavailable_pdf_count = _safe_count(
+            evaluation.result_payload,
+            "input_completeness",
+            "unavailable_pdf_count",
+        )
     return PageAggregationSummary(
         evaluation_run_id=evaluation.id,
         url_id=evaluation.url_id,
         status=evaluation.status,
         reused=reused,
         linked_pdf_count=linked_pdf_count,
+        unavailable_pdf_count=unavailable_pdf_count,
         input_tokens=0 if reused else evaluation.input_tokens,
         output_tokens=0 if reused else evaluation.output_tokens,
         total_tokens=0 if reused else evaluation.total_tokens,
@@ -727,11 +853,17 @@ def _page_summary(
 def _project_summary(
     evaluation: ProjectContentEvaluationRun, *, reused: bool, retry_count: int = 0
 ) -> ProjectAggregationSummary:
+    unavailable_page_count = _safe_count(
+        evaluation.result_payload,
+        "input_completeness",
+        "unavailable_page_count",
+    )
     return ProjectAggregationSummary(
         evaluation_run_id=evaluation.id,
         status=evaluation.status,
         reused=reused,
         page_count=len(evaluation.page_evaluation_run_ids),
+        unavailable_page_count=unavailable_page_count,
         input_tokens=0 if reused else evaluation.input_tokens,
         output_tokens=0 if reused else evaluation.output_tokens,
         total_tokens=0 if reused else evaluation.total_tokens,
@@ -740,6 +872,14 @@ def _project_summary(
         model=evaluation.model,
         retry_count=retry_count,
     )
+
+
+def _safe_count(payload: dict[str, object], nested_key: str, key: str) -> int:
+    nested = payload.get(nested_key)
+    if not isinstance(nested, dict):
+        return 0
+    value = nested.get(key)
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def _optional_string(value: object) -> str | None:

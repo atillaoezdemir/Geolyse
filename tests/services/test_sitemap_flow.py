@@ -17,7 +17,7 @@ def _session_context(fake_session):
 
 
 class TestSitemapFlow:
-    def test_sitemap_flow_limits_sitemap_entries_before_upsert(
+    def test_sitemap_flow_defers_pdf_discovery_until_pdf_processing(
         self,
         mocker,
     ) -> None:
@@ -49,19 +49,60 @@ class TestSitemapFlow:
             return_value={},
         )
 
-        sitemap_flow.fn(
+        metrics = sitemap_flow.fn(
             project_id=project_id,
             sitemap_url="https://example.com/sitemap.xml",
             seed_url="https://example.com",
+            process_pdfs=False,
         )
 
         assert mock_upsert.call_count == 2
         assert mock_upsert.call_args_list[0].kwargs["url"] == "https://example.com/page-0/"
         assert mock_upsert.call_args_list[1].kwargs["url"] == "https://example.com/page-1/"
-        assert discover_pdfs.call_args.kwargs["timeout_seconds"] == 10
-        assert discover_pdfs.call_args.kwargs["retry_count"] == 2
-        assert discover_pdfs.call_args.kwargs["respect_robots_txt"] is False
-        assert discover_pdfs.call_args.kwargs["max_pdfs_per_page"] == 3
+        discover_pdfs.assert_not_called()
+        assert "discovered_pdf_count" not in metrics
+
+    def test_sitemap_fallback_disables_pdf_discovery(
+        self,
+        mocker,
+    ) -> None:
+        fake_session = mocker.Mock()
+        project_id = uuid4()
+        mocker.patch(
+            "flows.sitemap_flow.get_session",
+            return_value=_session_context(fake_session),
+        )
+        mocker.patch(
+            "flows.sitemap_flow.ProjectRepository.find_by_id",
+            return_value=_project(project_id=project_id),
+        )
+        mocker.patch(
+            "flows.sitemap_flow._fetch_sitemap_entries",
+            return_value=[],
+        )
+        mocker.patch(
+            "flows.sitemap_flow.URLRepository.upsert",
+            side_effect=lambda **kwargs: SimpleNamespace(url=kwargs["url"]),
+        )
+        discovery_service_type = mocker.patch("flows.sitemap_flow.UrlDiscoveryService")
+        discovery_service_type.return_value.discover_without_sitemap.return_value = [
+            SimpleNamespace(url="https://example.com/", lastmod=None)
+        ]
+
+        metrics = sitemap_flow.fn(
+            project_id=project_id,
+            sitemap_url="",
+            seed_url="https://example.com",
+            process_pdfs=False,
+        )
+
+        assert (
+            discovery_service_type.return_value.discover_without_sitemap.call_args.kwargs[
+                "discover_pdf_links"
+            ]
+            is False
+        )
+        assert "discovered_pdf_count" not in metrics
 
     def test_sitemap_flow_filters_entries_before_limit(
         self,

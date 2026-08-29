@@ -373,6 +373,19 @@ def test_report_api_exposes_html_pdf_group_page_and_project_layers(mocker) -> No
                     "cross_content_issues": ["Details require opening a PDF"],
                     "recommendations": [],
                 },
+                "input_completeness": {
+                    "linked_pdf_count": 2,
+                    "included_pdf_count": 1,
+                    "unavailable_pdf_count": 1,
+                    "unavailable_pdfs": [
+                        {
+                            "pdf_document_id": "missing-pdf",
+                            "url": "https://www.thws.de/missing.pdf",
+                            "status": "failed",
+                            "reason": "PDF parsing failed",
+                        }
+                    ],
+                },
             },
             final_score=78,
             summary="HTML and PDF complement each other.",
@@ -398,6 +411,18 @@ def test_report_api_exposes_html_pdf_group_page_and_project_layers(mocker) -> No
                     "strongest_topics": ["Admissions"],
                     "recurring_gaps": ["PDF-only details"],
                     "prioritized_recommendations": [],
+                    "input_completeness": {
+                        "requested_page_count": 2,
+                        "included_page_count": 1,
+                        "unavailable_page_count": 1,
+                        "unavailable_pages": [
+                            {
+                                "evaluation_run_id": "missing-page",
+                                "status": "failed",
+                                "reason": "HTML evaluation failed",
+                            }
+                        ],
+                    },
                 },
                 final_score=76,
                 summary="Project summary",
@@ -420,6 +445,8 @@ def test_report_api_exposes_html_pdf_group_page_and_project_layers(mocker) -> No
     assert report is not None
     assert report.project_content_evaluation is not None
     assert report.project_content_evaluation.score == 76
+    assert report.project_content_evaluation.unavailable_page_count == 1
+    assert report.project_content_evaluation.unavailable_pages[0].reason == "HTML evaluation failed"
     assert report.pages[0].pdf_overview is not None
     assert report.pages[0].pdf_overview.overall_score == 80
     assert detail is not None
@@ -429,6 +456,8 @@ def test_report_api_exposes_html_pdf_group_page_and_project_layers(mocker) -> No
     assert detail.page_content_evaluation.pdf_contributions == [
         "The PDF lists required documents"
     ]
+    assert detail.page_content_evaluation.unavailable_pdf_count == 1
+    assert detail.page_content_evaluation.unavailable_pdfs[0].reason == "PDF parsing failed"
 
 
 def test_report_page_detail_survives_a_step_result_without_a_raw_response(mocker) -> None:

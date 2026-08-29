@@ -51,6 +51,7 @@ from services.api.src.reports.schemas import (
     ReportProjectContentEvaluationDto,
     ReportStatusCountsDto,
     ReportStepDetailDto,
+    ReportUnavailableInputDto,
     ScoreStatus,
 )
 
@@ -577,6 +578,7 @@ def _page_content_evaluation_dto(
         return None
     combined = evaluation.result_payload.get("combined_page_evaluation")
     combined_payload = combined if isinstance(combined, dict) else {}
+    completeness = _input_completeness(evaluation.result_payload)
     return ReportPageContentEvaluationDto(
         evaluation_run_id=str(evaluation.id),
         status=evaluation.status,
@@ -594,6 +596,10 @@ def _page_content_evaluation_dto(
         total_tokens=evaluation.total_tokens,
         estimated_cost=evaluation.estimated_cost,
         cost_currency=evaluation.cost_currency,
+        linked_pdf_count=_safe_int(completeness.get("linked_pdf_count")),
+        included_pdf_count=_safe_int(completeness.get("included_pdf_count")),
+        unavailable_pdf_count=_safe_int(completeness.get("unavailable_pdf_count")),
+        unavailable_pdfs=_unavailable_input_dtos(completeness.get("unavailable_pdfs")),
     )
 
 
@@ -602,6 +608,7 @@ def _project_content_evaluation_dto(
 ) -> ReportProjectContentEvaluationDto | None:
     if evaluation is None:
         return None
+    completeness = _input_completeness(evaluation.result_payload)
     return ReportProjectContentEvaluationDto(
         evaluation_run_id=str(evaluation.id),
         status=evaluation.status,
@@ -620,6 +627,11 @@ def _project_content_evaluation_dto(
         total_tokens=evaluation.total_tokens,
         estimated_cost=evaluation.estimated_cost,
         cost_currency=evaluation.cost_currency,
+        requested_page_count=_safe_int(completeness.get("requested_page_count")),
+        included_page_count=_safe_int(completeness.get("included_page_count")),
+        unavailable_page_count=_safe_int(completeness.get("unavailable_page_count")),
+        unavailable_pages=_unavailable_input_dtos(completeness.get("unavailable_pages")),
+        summary_status=_safe_string(evaluation.result_payload.get("summary_status")),
     )
 
 
@@ -682,6 +694,36 @@ def _linked_pdf_evaluation_dtos(
                 total_tokens=evaluation.total_tokens if evaluation else 0,
                 estimated_cost=evaluation.estimated_cost if evaluation else None,
                 cost_currency=evaluation.cost_currency if evaluation else None,
+                error_message=evaluation.error_message if evaluation else document.error,
+            )
+        )
+    return results
+
+
+def _input_completeness(payload: dict[str, object]) -> dict[str, object]:
+    value = payload.get("input_completeness")
+    return value if isinstance(value, dict) else {}
+
+
+def _unavailable_input_dtos(value: object) -> list[ReportUnavailableInputDto]:
+    if not isinstance(value, list):
+        return []
+    results: list[ReportUnavailableInputDto] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        status = _safe_string(item.get("status"))
+        reason = _safe_string(item.get("reason"))
+        if status is None or reason is None:
+            continue
+        results.append(
+            ReportUnavailableInputDto(
+                status=status,
+                reason=reason,
+                pdf_document_id=_safe_string(item.get("pdf_document_id")),
+                evaluation_run_id=_safe_string(item.get("evaluation_run_id")),
+                url_id=_safe_string(item.get("url_id")),
+                url=_safe_string(item.get("url")),
             )
         )
     return results

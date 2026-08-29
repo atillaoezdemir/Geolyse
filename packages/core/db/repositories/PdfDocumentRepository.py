@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, case, or_, select
+from sqlalchemy import Select, and_, case, or_, select
 from sqlalchemy.orm import Session
 
 from packages.core.crawl_priority import normalize_url_for_crawl
@@ -93,17 +93,25 @@ class PdfDocumentRepository(BaseRepository[PdfDocument]):
         project_id: UUID,
         batch_size: int,
         stale_after: timedelta = timedelta(minutes=30),
+        now: datetime | None = None,
     ) -> list[PdfDocument]:
         if batch_size <= 0:
             return []
+        claimed_at = now or _now()
         stmt: Select[tuple[PdfDocument]] = (
             select(PdfDocument)
             .where(PdfDocument.project_id == project_id)
             .where(
                 or_(
-                    PdfDocument.status == PdfDocumentStatus.PENDING,
+                    and_(
+                        PdfDocument.status == PdfDocumentStatus.PENDING,
+                        or_(
+                            PdfDocument.next_retry_at.is_(None),
+                            PdfDocument.next_retry_at <= claimed_at,
+                        ),
+                    ),
                     (PdfDocument.status == PdfDocumentStatus.PROCESSING)
-                    & (PdfDocument.processing_started_at < _now() - stale_after),
+                    & (PdfDocument.processing_started_at < claimed_at - stale_after),
                 )
             )
             .order_by(
@@ -117,7 +125,6 @@ class PdfDocumentRepository(BaseRepository[PdfDocument]):
             .with_for_update(skip_locked=True)
         )
         documents = list(session.scalars(stmt).all())
-        claimed_at = _now()
         for pdf_document in documents:
             PdfDocumentRepository.mark_processing(pdf_document, claimed_at=claimed_at)
         session.flush()
@@ -130,17 +137,25 @@ class PdfDocumentRepository(BaseRepository[PdfDocument]):
         project_id: UUID,
         batch_size: int,
         stale_after: timedelta = timedelta(minutes=30),
+        now: datetime | None = None,
     ) -> list[PdfDocument]:
         if batch_size <= 0:
             return []
+        claimed_at = now or _now()
         stmt: Select[tuple[PdfDocument]] = (
             select(PdfDocument)
             .where(PdfDocument.project_id == project_id)
             .where(
                 or_(
-                    PdfDocument.status == PdfDocumentStatus.OCR_PENDING,
+                    and_(
+                        PdfDocument.status == PdfDocumentStatus.OCR_PENDING,
+                        or_(
+                            PdfDocument.next_retry_at.is_(None),
+                            PdfDocument.next_retry_at <= claimed_at,
+                        ),
+                    ),
                     (PdfDocument.status == PdfDocumentStatus.OCR_PROCESSING)
-                    & (PdfDocument.processing_started_at < _now() - stale_after),
+                    & (PdfDocument.processing_started_at < claimed_at - stale_after),
                 )
             )
             .order_by(PdfDocument.created_at.asc())
@@ -148,7 +163,6 @@ class PdfDocumentRepository(BaseRepository[PdfDocument]):
             .with_for_update(skip_locked=True)
         )
         documents = list(session.scalars(stmt).all())
-        claimed_at = _now()
         for pdf_document in documents:
             PdfDocumentRepository.mark_ocr_processing(pdf_document, claimed_at=claimed_at)
         session.flush()
@@ -193,10 +207,29 @@ class PdfDocumentRepository(BaseRepository[PdfDocument]):
         pdf_document.updated_at = checked_at
 
     @staticmethod
-    def mark_retrying(pdf_document: PdfDocument, error: str, next_retry_at: datetime) -> None:
+    def mark_download_retry_pending(
+        pdf_document: PdfDocument,
+        error: str,
+        next_retry_at: datetime,
+    ) -> None:
+        pdf_document.status = PdfDocumentStatus.PENDING
         pdf_document.error = error
         pdf_document.retry_count = (pdf_document.retry_count or 0) + 1
         pdf_document.next_retry_at = next_retry_at
+        pdf_document.processing_started_at = None
+        pdf_document.updated_at = _now()
+
+    @staticmethod
+    def mark_ocr_retry_pending(
+        pdf_document: PdfDocument,
+        error: str,
+        next_retry_at: datetime,
+    ) -> None:
+        pdf_document.status = PdfDocumentStatus.OCR_PENDING
+        pdf_document.error = error
+        pdf_document.retry_count = (pdf_document.retry_count or 0) + 1
+        pdf_document.next_retry_at = next_retry_at
+        pdf_document.processing_started_at = None
         pdf_document.updated_at = _now()
 
     @staticmethod

@@ -7,7 +7,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import packages.core.db.models  # noqa: F401
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from packages.core.db.models.Base import Base
@@ -27,12 +27,16 @@ from flows.llm_scoring.content_aggregation import ContentAggregationEvaluator
 
 @dataclass
 class FakeClient:
-    responses: list[str]
+    responses: list[object]
     provider: str = "fake"
     model: str = "fake-model"
 
     def generate(self, prompt: str) -> str:
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        assert isinstance(response, str)
+        return response
 
     def generate_with_usage(self, prompt: str) -> LLMGeneration:
         return LLMGeneration(
@@ -80,12 +84,12 @@ def test_page_aggregation_returns_pdf_group_and_combined_result_and_reuses() -> 
         assert stored.result_payload["combined_page_evaluation"]["pdf_contributions"]
 
 
-def test_page_aggregation_waits_for_partial_pdf_without_calling_llm() -> None:
+def test_page_aggregation_completes_with_partial_pdf_excluded_from_llm_input() -> None:
     session_factory = _session_factory()
     with session_factory() as session:
         project, page, _ = _create_page(session)
         _create_pdf_evaluation(session, project, page, "partial.pdf", score=60, status="partial")
-        client = FakeClient([])
+        client = FakeClient([_page_response_without_pdfs()])
 
         summary = ContentAggregationEvaluator(sleep=lambda _: None).aggregate_pages(
             session,
@@ -94,11 +98,46 @@ def test_page_aggregation_waits_for_partial_pdf_without_calling_llm() -> None:
             client=client,
         )[0]
 
-        assert summary.status == "waiting_for_inputs"
+        assert summary.status == "completed"
+        assert summary.unavailable_pdf_count == 1
+        stored = session.get(PageContentEvaluationRun, summary.evaluation_run_id)
+        assert stored is not None
+        assert stored.result_payload["input_completeness"]["unavailable_pdfs"] == [
+            {
+                "pdf_document_id": str(
+                    session.scalar(select(PdfDocument.id).where(PdfDocument.pdf_url.endswith("partial.pdf")))
+                ),
+                "url": "https://example.edu/partial.pdf",
+                "status": "partial",
+                "reason": "PDF evaluation is partial",
+            }
+        ]
         assert client.responses == []
 
 
-def test_page_aggregation_waits_when_linked_pdf_snapshot_is_missing() -> None:
+def test_page_aggregation_retries_a_transient_llm_failure() -> None:
+    session_factory = _session_factory()
+    with session_factory() as session:
+        project, page, _ = _create_page(session)
+        sleeps: list[float] = []
+        summary = ContentAggregationEvaluator(sleep=sleeps.append).aggregate_pages(
+            session,
+            project_id=project.id,
+            url_ids=[page.id],
+            client=FakeClient(
+                [
+                    RuntimeError("Gemini request failed with 503: Unavailable"),
+                    _page_response_without_pdfs(),
+                ]
+            ),
+        )[0]
+
+        assert summary.status == "completed"
+        assert summary.retry_count == 1
+        assert sleeps == [2.0]
+
+
+def test_page_aggregation_completes_when_linked_pdf_snapshot_is_missing() -> None:
     session_factory = _session_factory()
     with session_factory() as session:
         project, page, _ = _create_page(session)
@@ -117,7 +156,7 @@ def test_page_aggregation_waits_when_linked_pdf_snapshot_is_missing() -> None:
                 last_seen_at=datetime.now(timezone.utc),
             )
         )
-        client = FakeClient([])
+        client = FakeClient([_page_response_without_pdfs()])
 
         summary = ContentAggregationEvaluator(sleep=lambda _: None).aggregate_pages(
             session,
@@ -126,12 +165,118 @@ def test_page_aggregation_waits_when_linked_pdf_snapshot_is_missing() -> None:
             client=client,
         )[0]
 
-        assert summary.status == "waiting_for_inputs"
+        assert summary.status == "completed"
         assert summary.linked_pdf_count == 1
+        assert summary.unavailable_pdf_count == 1
         stored = session.get(PageContentEvaluationRun, summary.evaluation_run_id)
         assert stored is not None
-        assert "Normalized PDF snapshot is missing" in (stored.error_message or "")
+        assert stored.result_payload["input_completeness"]["unavailable_pdfs"][0]["reason"] == (
+            "Normalized PDF snapshot is missing"
+        )
         assert client.responses == []
+
+
+def test_project_aggregation_excludes_incomplete_page_results() -> None:
+    session_factory = _session_factory()
+    with session_factory() as session:
+        project, page, html_evaluation = _create_page(session)
+        completed_page_run = PageContentEvaluationRun(
+            project_id=project.id,
+            url_id=page.id,
+            html_evaluation_run_id=html_evaluation.id,
+            pdf_evaluation_run_ids=[],
+            input_hash="c" * 64,
+            status="completed",
+            provider="fake",
+            model="fake-model",
+            prompt_template="prompt",
+            result_payload={"combined_page_evaluation": {"overall_score": 80}},
+            final_score=80,
+            summary="Completed page",
+            gaps=[],
+            recommendations=[],
+            started_at=datetime.now(timezone.utc),
+            finished_at=datetime.now(timezone.utc),
+        )
+        incomplete_page_run = PageContentEvaluationRun(
+            project_id=project.id,
+            url_id=page.id,
+            html_evaluation_run_id=html_evaluation.id,
+            pdf_evaluation_run_ids=[],
+            input_hash="d" * 64,
+            status="waiting_for_inputs",
+            provider="fake",
+            model="fake-model",
+            prompt_template="prompt",
+            result_payload={},
+            final_score=None,
+            summary=None,
+            gaps=[],
+            recommendations=[],
+            error_message="Current HTML evaluation is failed",
+            started_at=datetime.now(timezone.utc),
+            finished_at=datetime.now(timezone.utc),
+        )
+        session.add_all([completed_page_run, incomplete_page_run])
+        session.flush()
+
+        summary = ContentAggregationEvaluator(sleep=lambda _: None).aggregate_project(
+            session,
+            project_id=project.id,
+            page_evaluation_run_ids=[completed_page_run.id, incomplete_page_run.id],
+            client=FakeClient([_project_response()]),
+        )
+
+        assert summary.status == "completed"
+        assert summary.page_count == 1
+        assert summary.unavailable_page_count == 1
+        stored = session.get(ProjectContentEvaluationRun, summary.evaluation_run_id)
+        assert stored is not None
+        assert stored.result_payload["input_completeness"]["unavailable_pages"][0]["reason"] == (
+            "Current HTML evaluation is failed"
+        )
+
+
+def test_project_aggregation_finalizes_without_completed_page_results() -> None:
+    session_factory = _session_factory()
+    with session_factory() as session:
+        project, page, html_evaluation = _create_page(session)
+        incomplete_page_run = PageContentEvaluationRun(
+            project_id=project.id,
+            url_id=page.id,
+            html_evaluation_run_id=html_evaluation.id,
+            pdf_evaluation_run_ids=[],
+            input_hash="e" * 64,
+            status="failed",
+            provider="fake",
+            model="fake-model",
+            prompt_template="prompt",
+            result_payload={},
+            final_score=None,
+            summary=None,
+            gaps=[],
+            recommendations=[],
+            error_message="HTML provider retries were exhausted",
+            started_at=datetime.now(timezone.utc),
+            finished_at=datetime.now(timezone.utc),
+        )
+        session.add(incomplete_page_run)
+        session.flush()
+
+        summary = ContentAggregationEvaluator(sleep=lambda _: None).aggregate_project(
+            session,
+            project_id=project.id,
+            page_evaluation_run_ids=[incomplete_page_run.id],
+            client=FakeClient([]),
+        )
+
+        assert summary.status == "completed"
+        assert summary.page_count == 0
+        assert summary.unavailable_page_count == 1
+        stored = session.get(ProjectContentEvaluationRun, summary.evaluation_run_id)
+        assert stored is not None
+        assert stored.final_score is None
+        assert stored.result_payload["summary_status"] == "no_completed_page_evaluations"
 
 
 def test_project_aggregation_uses_completed_page_results_and_reuses() -> None:
@@ -309,6 +454,23 @@ def _page_response() -> str:
                 "html_gaps": ["Dates missing"],
                 "pdf_contributions": ["PDFs provide application dates"],
                 "cross_content_issues": ["Details are fragmented"],
+                "recommendations": [],
+            },
+        }
+    )
+
+
+def _page_response_without_pdfs() -> str:
+    return json.dumps(
+        {
+            "pdf_overview": None,
+            "combined_page_evaluation": {
+                "overall_score": 70,
+                "summary": "The HTML evaluation is available, while linked PDFs were unavailable.",
+                "html_strengths": ["Clear overview"],
+                "html_gaps": ["Dates missing"],
+                "pdf_contributions": [],
+                "cross_content_issues": [],
                 "recommendations": [],
             },
         }

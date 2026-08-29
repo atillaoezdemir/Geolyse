@@ -245,6 +245,25 @@ def test_respects_max_discovered_urls(mocker) -> None:
     head_check.assert_not_called()
 
 
+def test_internal_discovery_can_skip_pdf_link_discovery(mocker) -> None:
+    service = UrlDiscoveryService()
+    mocker.patch.object(
+        service,
+        "_fetch_html",
+        return_value='<a href="/docs/handbook.pdf">Handbook</a>',
+    )
+    discover_pdf_links = mocker.patch.object(service, "_pdf_links")
+
+    pages = service.discover_without_sitemap(
+        seed_url="https://www.thws.de/",
+        max_urls=1,
+        discover_pdf_links=False,
+    )
+
+    discover_pdf_links.assert_not_called()
+    assert pages[0].pdf_links == ()
+
+
 def test_internal_discovery_respects_queue_limit_with_multiple_allowed_hosts(mocker) -> None:
     service = UrlDiscoveryService(
         scope_config=ProjectCrawlConfig(
