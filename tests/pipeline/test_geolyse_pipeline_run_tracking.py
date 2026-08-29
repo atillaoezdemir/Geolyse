@@ -85,7 +85,24 @@ class TestGeolysePipelineRunTracking:
         mocker.patch("flows.geolyse_pipeline_flow.worker_flow", side_effect=_noop_worker_flow)
         pdf_processing = mocker.patch(
             "flows.geolyse_pipeline_flow.pdf_processing_flow",
-            return_value={"discovered_pdf_count": 0, "parsed_pdf_count": 0},
+            return_value={
+                "discovered_pdf_count": 1,
+                "parsed_pdf_count": 1,
+                "terminal_failed_pdf_count": 2,
+                "document_metrics": [
+                    {
+                        "pdf_document_id": str(uuid4()),
+                        "status": "normalized",
+                        "llm_ready": True,
+                        "retry_count": 0,
+                        "prefect_flow_run_id": "prefect-flow-1",
+                        "tasks": {
+                            "parse": {"prefect_task_run_id": "prefect-task-1"},
+                            "normalize": {"prefect_task_run_id": "prefect-task-2"},
+                        },
+                    }
+                ],
+            },
         )
         mocker.patch("flows.geolyse_pipeline_flow.page_audit_flow", return_value=[])
         mocker.patch(
@@ -124,6 +141,13 @@ class TestGeolysePipelineRunTracking:
             "project_content_aggregation",
             "comparison_report",
         ]
+        pdf_stage = next(stage for stage in stages if stage.stage_name == "pdf_processing")
+        assert pdf_stage.metrics["document_metrics"][0]["status"] == "normalized"
+        assert pdf_stage.metrics["document_metrics"][0]["tasks"]["parse"]["prefect_task_run_id"] == (
+            "prefect-task-1"
+        )
+        assert pdf_stage.error_count == 2
+        assert pipeline_run.error_count == 2
 
     def test_geolyse_pipeline_flow_marks_run_failed_and_reraises(
         self,
@@ -233,9 +257,25 @@ class TestGeolysePipelineRunTracking:
             "flows.geolyse_pipeline_flow.page_level_geo_evaluation_flow",
             return_value=[{"status": "failed", "provider": "gemini", "model": "test"}],
         )
-        mocker.patch(
+        pdf_llm = mocker.patch(
             "flows.geolyse_pipeline_flow.project_pdf_geo_evaluation_flow",
-            return_value=[],
+            return_value={
+                "selected_pdf_count": 1,
+                "completed_pdf_count": 0,
+                "partial_pdf_count": 0,
+                "failed_pdf_count": 1,
+                "waiting_pdf_count": 0,
+                "retry_count": 2,
+                "document_metrics": [
+                    {
+                        "pdf_document_id": str(uuid4()),
+                        "status": "failed",
+                        "retry_count": 2,
+                        "prefect_flow_run_id": "prefect-flow-1",
+                        "prefect_task_run_id": "prefect-task-1",
+                    }
+                ],
+            },
         )
         mocker.patch(
             "flows.geolyse_pipeline_flow.page_content_aggregation_flow",
@@ -273,5 +313,9 @@ class TestGeolysePipelineRunTracking:
         page_stage = next(
             stage for stage in stages if stage.stage_name == "page_content_aggregation"
         )
+        pdf_llm_stage = next(stage for stage in stages if stage.stage_name == "pdf_llm_evaluation")
         assert llm_stage.error_count == 1
         assert page_stage.error_count == 1
+        assert pdf_llm.call_args.kwargs["pdf_batch_size"] == 5
+        assert pdf_llm_stage.error_count == 1
+        assert pdf_llm_stage.metrics["document_metrics"][0]["prefect_task_run_id"] == "prefect-task-1"

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import time
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -12,6 +13,8 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from infra.db.session import get_session
 
 from packages.core.db.models.LLMCriterionStep import LLMCriterionStep
 from packages.core.db.models.PdfContentSnapshot import PdfContentSnapshot
@@ -60,6 +63,20 @@ class PdfEvaluationSummary:
     provider_halted: bool
 
 
+@dataclass(frozen=True)
+class _PreparedEvaluation:
+    """Detached PDF inputs collected before provider calls begin."""
+
+    evaluation_id: UUID
+    document: PdfDocument
+    snapshot: PdfContentSnapshot
+    chunks: list[PdfLlmChunk]
+    chunk_prompt_template: str
+    aggregation_prompt_template: str
+    pending_chunks: list[tuple[PdfLlmChunk, bool]]
+    reused_chunk_count: int
+
+
 class PdfLlmEvaluator:
     """Persists and evaluates normalized PDF content without touching the HTML evaluator."""
 
@@ -68,6 +85,7 @@ class PdfLlmEvaluator:
         *,
         sleep: Callable[[float], None] = time.sleep,
         request_delay_seconds: float | None = None,
+        session_factory: Callable[[], AbstractContextManager[Session]] = get_session,
     ) -> None:
         self._sleep = sleep
         self._request_delay_seconds = (
@@ -75,11 +93,11 @@ class PdfLlmEvaluator:
             if request_delay_seconds is not None
             else float(os.getenv("PDF_LLM_REQUEST_DELAY_SECONDS", "2"))
         )
+        self._session_factory = session_factory
 
     def evaluate_document(
         self,
         *,
-        session: Session,
         project_id: UUID,
         pdf_document_id: UUID,
         client: LLMClient,
@@ -87,176 +105,183 @@ class PdfLlmEvaluator:
         force: bool = False,
         pages_per_chunk: int = DEFAULT_PAGES_PER_CHUNK,
     ) -> PdfEvaluationSummary:
-        ensure_default_llm_config(session)
-        document = session.scalar(
-            select(PdfDocument)
-            .where(PdfDocument.id == pdf_document_id)
-            .where(PdfDocument.project_id == project_id)
-            .limit(1)
+        prepared_or_summary = self._prepare_evaluation(
+            project_id=project_id,
+            pdf_document_id=pdf_document_id,
+            client=client,
+            pipeline_run_id=pipeline_run_id,
+            force=force,
+            pages_per_chunk=pages_per_chunk,
         )
-        if document is None:
-            raise ValueError(f"PDF document was not found for project: {pdf_document_id}")
-
-        snapshot = self._find_latest_normalized_snapshot(session, document.id)
-        if snapshot is None:
-            raise ValueError(f"PDF document has no normalized Markdown snapshot: {pdf_document_id}")
-        pages = PdfContentSnapshotPageRepository.find_by_snapshot_id(session, snapshot.id)
-        if not pages:
-            raise ValueError(f"PDF snapshot has no page-level content: {snapshot.id}")
-
-        chunk_step = self._get_step(session, PDF_CHUNK_STEP_CODE)
-        aggregation_step = self._get_step(session, PDF_AGGREGATION_STEP_CODE)
-        evaluation: PdfLlmEvaluationRun | None = None
-        if not force:
-            evaluation = self._find_matching_evaluation(
-                session=session,
-                snapshot_id=snapshot.id,
-                provider=client.provider,
-                model=client.model,
-                chunk_prompt_template=chunk_step.prompt_template,
-                aggregation_prompt_template=aggregation_step.prompt_template,
-            )
-            if evaluation is not None and evaluation.status == "completed":
-                return self._summary(session, evaluation, reused_evaluation=True)
-
-        chunks = self._create_chunks(
-            session=session,
-            snapshot=snapshot,
-            pages_per_chunk=max(1, pages_per_chunk),
-        )
-        if evaluation is None:
-            evaluation = PdfLlmEvaluationRun(
-                project_id=project_id,
-                pdf_document_id=document.id,
-                pdf_content_snapshot_id=snapshot.id,
-                pipeline_run_id=pipeline_run_id,
-                status="running",
-                provider=client.provider,
-                model=client.model,
-                chunk_prompt_template=chunk_step.prompt_template,
-                aggregation_prompt_template=aggregation_step.prompt_template,
-                aggregation_rendered_prompt=None,
-                aggregation_raw_response=None,
-                aggregation_status="pending",
-                aggregation_retry_count=0,
-                aggregation_error_message=None,
-                aggregation_input_tokens=0,
-                aggregation_output_tokens=0,
-                aggregation_total_tokens=0,
-                aggregation_estimated_cost=None,
-                final_score=None,
-                executive_summary=None,
-                gaps=[],
-                recommendations=[],
-                result_payload={},
-                error_message=None,
-                started_at=datetime.now(),
-                finished_at=None,
-            )
-            session.add(evaluation)
-            session.flush()
-        else:
-            evaluation.status = "running"
-            evaluation.error_message = None
-            evaluation.finished_at = None
-
-        existing_runs = {
-            run.pdf_llm_chunk_id: run
-            for run in session.scalars(
-                select(PdfLlmChunkRun).where(PdfLlmChunkRun.pdf_llm_evaluation_run_id == evaluation.id)
-            ).all()
-        }
-        completed_results: list[dict[str, object]] = []
-        pending_chunks: list[tuple[PdfLlmChunk, PdfLlmChunkRun | None]] = []
-        reused_chunk_count = 0
-        for chunk in chunks:
-            prior_run = existing_runs.get(chunk.id)
-            if prior_run is not None and prior_run.status == "completed":
-                completed_results.append({"page_range": _page_range(chunk), **prior_run.parsed_output})
-                reused_chunk_count += 1
-            else:
-                pending_chunks.append((chunk, prior_run))
+        if isinstance(prepared_or_summary, PdfEvaluationSummary):
+            return prepared_or_summary
+        prepared = prepared_or_summary
 
         retried_chunk_count = 0
         provider_halted = False
-        for index, (chunk, prior_run) in enumerate(pending_chunks):
-            payload = self._chunk_payload(document=document, snapshot=snapshot, chunk=chunk)
-            result, chunk_provider_halted = self._run_chunk(
-                session=session,
-                evaluation=evaluation,
+        for index, (chunk, had_prior_run) in enumerate(prepared.pending_chunks):
+            payload = self._chunk_payload(
+                document=prepared.document,
+                snapshot=prepared.snapshot,
                 chunk=chunk,
-                prompt_template=chunk_step.prompt_template,
+            )
+            result, chunk_provider_halted = self._run_chunk(
+                evaluation_id=prepared.evaluation_id,
+                chunk=chunk,
+                prompt_template=prepared.chunk_prompt_template,
                 payload=payload,
                 client=client,
-                existing_run=prior_run,
             )
             provider_halted = provider_halted or chunk_provider_halted
             if result is None:
                 retried_chunk_count += 1
-            else:
-                completed_results.append({"page_range": _page_range(chunk), **result})
-                if prior_run is not None:
-                    retried_chunk_count += 1
+            elif had_prior_run:
+                retried_chunk_count += 1
             if provider_halted:
                 break
-            if index < len(pending_chunks) - 1 and self._request_delay_seconds > 0:
+            if index < len(prepared.pending_chunks) - 1 and self._request_delay_seconds > 0:
                 self._sleep(self._request_delay_seconds)
 
-        current_runs = {
-            run.pdf_llm_chunk_id: run
-            for run in session.scalars(
-                select(PdfLlmChunkRun).where(PdfLlmChunkRun.pdf_llm_evaluation_run_id == evaluation.id)
-            ).all()
-        }
-        failed_page_ranges = [
-            _page_range(chunk)
-            for chunk in chunks
-            if chunk.id not in current_runs or current_runs[chunk.id].status != "completed"
-        ]
-
-        if not failed_page_ranges and completed_results and evaluation.aggregation_status != "completed":
+        completed_results, failed_page_ranges, aggregation_status = self._chunk_progress(
+            evaluation_id=prepared.evaluation_id,
+            chunks=prepared.chunks,
+        )
+        if not failed_page_ranges and completed_results and aggregation_status != "completed":
             aggregate_payload = self._aggregate_payload(
-                document=document,
-                snapshot=snapshot,
-                chunks=chunks,
+                document=prepared.document,
+                snapshot=prepared.snapshot,
+                chunks=prepared.chunks,
                 results=completed_results,
                 failed_page_ranges=[],
             )
-            aggregate, aggregate_provider_halted = self._run_aggregate(
-                session=session,
-                evaluation=evaluation,
-                prompt_template=aggregation_step.prompt_template,
+            _, aggregate_provider_halted = self._run_aggregate(
+                evaluation_id=prepared.evaluation_id,
+                prompt_template=prepared.aggregation_prompt_template,
                 payload=aggregate_payload,
                 client=client,
             )
             provider_halted = provider_halted or aggregate_provider_halted
-            if aggregate is not None:
-                evaluation.result_payload = aggregate
-                evaluation.final_score = _int_or_none(aggregate.get("overall_geo_score"))
-                evaluation.executive_summary = _string_or_none(aggregate.get("executive_summary"))
-                evaluation.gaps = _string_list(aggregate.get("critical_gaps"))
-                recommendations = aggregate.get("recommendations")
-                evaluation.recommendations = recommendations if isinstance(recommendations, list) else []
-                evaluation.status = "completed"
-            else:
-                evaluation.status = "partial"
-                evaluation.error_message = evaluation.aggregation_error_message or "PDF aggregation request failed"
-        elif failed_page_ranges:
-            evaluation.status = "partial" if completed_results else "failed"
-            evaluation.error_message = f"PDF chunks pending or failed: {', '.join(failed_page_ranges)}"
-        else:
-            evaluation.status = "completed"
 
-        evaluation.finished_at = datetime.now()
-        self._update_usage(session, evaluation)
-        session.flush()
-        return self._summary(
-            session,
-            evaluation,
-            reused_chunk_count=reused_chunk_count,
+        return self._finalize_evaluation(
+            evaluation_id=prepared.evaluation_id,
+            chunks=prepared.chunks,
+            reused_chunk_count=prepared.reused_chunk_count,
             retried_chunk_count=retried_chunk_count,
             provider_halted=provider_halted,
         )
+
+    def _prepare_evaluation(
+        self,
+        *,
+        project_id: UUID,
+        pdf_document_id: UUID,
+        client: LLMClient,
+        pipeline_run_id: UUID | None,
+        force: bool,
+        pages_per_chunk: int,
+    ) -> _PreparedEvaluation | PdfEvaluationSummary:
+        """Do all initial reads and writes in one short DB transaction."""
+        with self._session_factory() as session:
+            ensure_default_llm_config(session)
+            document = session.scalar(
+                select(PdfDocument)
+                .where(PdfDocument.id == pdf_document_id)
+                .where(PdfDocument.project_id == project_id)
+                .limit(1)
+            )
+            if document is None:
+                raise ValueError(f"PDF document was not found for project: {pdf_document_id}")
+
+            snapshot = self._find_latest_normalized_snapshot(session, document.id)
+            if snapshot is None:
+                raise ValueError(f"PDF document has no normalized Markdown snapshot: {pdf_document_id}")
+            pages = PdfContentSnapshotPageRepository.find_by_snapshot_id(session, snapshot.id)
+            if not pages:
+                raise ValueError(f"PDF snapshot has no page-level content: {snapshot.id}")
+
+            chunk_step = self._get_step(session, PDF_CHUNK_STEP_CODE)
+            aggregation_step = self._get_step(session, PDF_AGGREGATION_STEP_CODE)
+            evaluation: PdfLlmEvaluationRun | None = None
+            if not force:
+                evaluation = self._find_matching_evaluation(
+                    session=session,
+                    snapshot_id=snapshot.id,
+                    provider=client.provider,
+                    model=client.model,
+                    chunk_prompt_template=chunk_step.prompt_template,
+                    aggregation_prompt_template=aggregation_step.prompt_template,
+                )
+                if evaluation is not None and evaluation.status == "completed":
+                    return self._summary(session, evaluation, reused_evaluation=True)
+
+            chunks = self._create_chunks(
+                session=session,
+                snapshot=snapshot,
+                pages_per_chunk=max(1, pages_per_chunk),
+            )
+            if evaluation is None:
+                evaluation = PdfLlmEvaluationRun(
+                    project_id=project_id,
+                    pdf_document_id=document.id,
+                    pdf_content_snapshot_id=snapshot.id,
+                    pipeline_run_id=pipeline_run_id,
+                    status="running",
+                    provider=client.provider,
+                    model=client.model,
+                    chunk_prompt_template=chunk_step.prompt_template,
+                    aggregation_prompt_template=aggregation_step.prompt_template,
+                    aggregation_rendered_prompt=None,
+                    aggregation_raw_response=None,
+                    aggregation_status="pending",
+                    aggregation_retry_count=0,
+                    aggregation_error_message=None,
+                    aggregation_input_tokens=0,
+                    aggregation_output_tokens=0,
+                    aggregation_total_tokens=0,
+                    aggregation_estimated_cost=None,
+                    final_score=None,
+                    executive_summary=None,
+                    gaps=[],
+                    recommendations=[],
+                    result_payload={},
+                    error_message=None,
+                    started_at=datetime.now(),
+                    finished_at=None,
+                )
+                session.add(evaluation)
+                session.flush()
+            else:
+                evaluation.status = "running"
+                evaluation.error_message = None
+                evaluation.finished_at = None
+
+            existing_runs = {
+                run.pdf_llm_chunk_id: run
+                for run in session.scalars(
+                    select(PdfLlmChunkRun).where(
+                        PdfLlmChunkRun.pdf_llm_evaluation_run_id == evaluation.id
+                    )
+                ).all()
+            }
+            pending_chunks: list[tuple[PdfLlmChunk, bool]] = []
+            reused_chunk_count = 0
+            for chunk in chunks:
+                prior_run = existing_runs.get(chunk.id)
+                if prior_run is not None and prior_run.status == "completed":
+                    reused_chunk_count += 1
+                else:
+                    pending_chunks.append((chunk, prior_run is not None))
+
+            return _PreparedEvaluation(
+                evaluation_id=evaluation.id,
+                document=document,
+                snapshot=snapshot,
+                chunks=chunks,
+                chunk_prompt_template=chunk_step.prompt_template,
+                aggregation_prompt_template=aggregation_step.prompt_template,
+                pending_chunks=pending_chunks,
+                reused_chunk_count=reused_chunk_count,
+            )
 
     @staticmethod
     def _find_latest_normalized_snapshot(
@@ -375,88 +400,224 @@ class PdfLlmEvaluator:
     def _run_chunk(
         self,
         *,
-        session: Session,
-        evaluation: PdfLlmEvaluationRun,
+        evaluation_id: UUID,
         chunk: PdfLlmChunk,
         prompt_template: str,
         payload: dict[str, object],
         client: LLMClient,
-        existing_run: PdfLlmChunkRun | None,
     ) -> tuple[dict[str, object] | None, bool]:
         rendered = _render_prompt(prompt_template, payload)
-        run = existing_run or PdfLlmChunkRun(
-            pdf_llm_evaluation_run_id=evaluation.id,
-            pdf_llm_chunk_id=chunk.id,
-            status="pending",
-            prompt_template=prompt_template,
-            rendered_prompt=rendered,
-            raw_response=None,
-            parsed_output={},
-            error_message=None,
-            retry_count=0,
-            started_at=datetime.now(),
-            finished_at=None,
-        )
-        run.status = "running"
-        run.prompt_template = prompt_template
-        run.rendered_prompt = rendered
-        run.raw_response = None
-        run.parsed_output = {}
-        run.error_message = None
-        run.started_at = datetime.now()
-        run.finished_at = None
-        session.add(run)
-        session.flush()
+        with self._session_factory() as session:
+            run = session.scalar(
+                select(PdfLlmChunkRun)
+                .where(PdfLlmChunkRun.pdf_llm_evaluation_run_id == evaluation_id)
+                .where(PdfLlmChunkRun.pdf_llm_chunk_id == chunk.id)
+                .limit(1)
+            )
+            if run is None:
+                run = PdfLlmChunkRun(
+                    pdf_llm_evaluation_run_id=evaluation_id,
+                    pdf_llm_chunk_id=chunk.id,
+                    status="pending",
+                    prompt_template=prompt_template,
+                    rendered_prompt=rendered,
+                    raw_response=None,
+                    parsed_output={},
+                    error_message=None,
+                    retry_count=0,
+                    started_at=datetime.now(),
+                    finished_at=None,
+                )
+                session.add(run)
+            run.status = "running"
+            run.prompt_template = prompt_template
+            run.rendered_prompt = rendered
+            run.raw_response = None
+            run.parsed_output = {}
+            run.error_message = None
+            run.retry_count = 0
+            run.started_at = datetime.now()
+            run.finished_at = None
+
+        retry_count = [0]
         try:
-            generation = self._generate_with_retries(client, rendered, set_retry_count=lambda value: setattr(run, "retry_count", value))
+            generation = self._generate_with_retries(
+                client,
+                rendered,
+                set_retry_count=lambda value: retry_count.__setitem__(0, value),
+            )
             parsed = _parse_json_response(generation.text)
-            run.raw_response = generation.text
-            run.parsed_output = parsed
-            run.status = "completed"
-            self._set_usage(run, generation)
+            with self._session_factory() as session:
+                run = self._get_chunk_run(session, evaluation_id=evaluation_id, chunk_id=chunk.id)
+                run.raw_response = generation.text
+                run.parsed_output = parsed
+                run.status = "completed"
+                run.retry_count = retry_count[0]
+                run.finished_at = datetime.now()
+                self._set_usage(run, generation)
             return parsed, False
         except Exception as exc:
-            run.status = "failed"
-            run.error_message = str(exc)
+            with self._session_factory() as session:
+                run = self._get_chunk_run(session, evaluation_id=evaluation_id, chunk_id=chunk.id)
+                run.status = "failed"
+                run.error_message = str(exc)
+                run.retry_count = retry_count[0]
+                run.finished_at = datetime.now()
             return None, should_halt_provider(exc)
-        finally:
-            run.finished_at = datetime.now()
-            session.flush()
 
     def _run_aggregate(
         self,
         *,
-        session: Session,
-        evaluation: PdfLlmEvaluationRun,
+        evaluation_id: UUID,
         prompt_template: str,
         payload: dict[str, object],
         client: LLMClient,
     ) -> tuple[dict[str, object] | None, bool]:
         # Aggregation is represented by a synthetic zero-page chunk run only in the parent row;
         rendered = _render_prompt(prompt_template, payload)
-        evaluation.aggregation_rendered_prompt = rendered
-        evaluation.aggregation_status = "running"
-        evaluation.aggregation_error_message = None
+        with self._session_factory() as session:
+            evaluation = self._get_evaluation(session, evaluation_id)
+            evaluation.aggregation_rendered_prompt = rendered
+            evaluation.aggregation_status = "running"
+            evaluation.aggregation_error_message = None
+            evaluation.aggregation_retry_count = 0
+
+        retry_count = [0]
         try:
             generation = self._generate_with_retries(
                 client,
                 rendered,
-                set_retry_count=lambda value: setattr(evaluation, "aggregation_retry_count", value),
+                set_retry_count=lambda value: retry_count.__setitem__(0, value),
             )
             parsed = _parse_json_response(generation.text)
-            evaluation.aggregation_raw_response = generation.text
-            evaluation.result_payload = parsed
-            evaluation.aggregation_status = "completed"
-            evaluation.aggregation_input_tokens = generation.input_tokens
-            evaluation.aggregation_output_tokens = generation.output_tokens
-            evaluation.aggregation_total_tokens = generation.total_tokens
-            evaluation.aggregation_estimated_cost = generation.estimated_cost
-            evaluation.cost_currency = generation.cost_currency
+            with self._session_factory() as session:
+                evaluation = self._get_evaluation(session, evaluation_id)
+                evaluation.aggregation_raw_response = generation.text
+                evaluation.result_payload = parsed
+                evaluation.aggregation_status = "completed"
+                evaluation.aggregation_retry_count = retry_count[0]
+                evaluation.aggregation_input_tokens = generation.input_tokens
+                evaluation.aggregation_output_tokens = generation.output_tokens
+                evaluation.aggregation_total_tokens = generation.total_tokens
+                evaluation.aggregation_estimated_cost = generation.estimated_cost
+                evaluation.cost_currency = generation.cost_currency
             return parsed, False
         except Exception as exc:
-            evaluation.aggregation_status = "failed"
-            evaluation.aggregation_error_message = str(exc)
+            with self._session_factory() as session:
+                evaluation = self._get_evaluation(session, evaluation_id)
+                evaluation.aggregation_status = "failed"
+                evaluation.aggregation_error_message = str(exc)
+                evaluation.aggregation_retry_count = retry_count[0]
             return None, should_halt_provider(exc)
+
+    @staticmethod
+    def _get_evaluation(session: Session, evaluation_id: UUID) -> PdfLlmEvaluationRun:
+        evaluation = session.get(PdfLlmEvaluationRun, evaluation_id)
+        if evaluation is None:
+            raise ValueError(f"PDF LLM evaluation was not found: {evaluation_id}")
+        return evaluation
+
+    @staticmethod
+    def _get_chunk_run(
+        session: Session,
+        *,
+        evaluation_id: UUID,
+        chunk_id: UUID,
+    ) -> PdfLlmChunkRun:
+        run = session.scalar(
+            select(PdfLlmChunkRun)
+            .where(PdfLlmChunkRun.pdf_llm_evaluation_run_id == evaluation_id)
+            .where(PdfLlmChunkRun.pdf_llm_chunk_id == chunk_id)
+            .limit(1)
+        )
+        if run is None:
+            raise ValueError(f"PDF LLM chunk run was not found for chunk: {chunk_id}")
+        return run
+
+    def _chunk_progress(
+        self,
+        *,
+        evaluation_id: UUID,
+        chunks: list[PdfLlmChunk],
+    ) -> tuple[list[dict[str, object]], list[str], str]:
+        with self._session_factory() as session:
+            return self._chunk_progress_in_session(
+                session=session,
+                evaluation_id=evaluation_id,
+                chunks=chunks,
+            )
+
+    def _finalize_evaluation(
+        self,
+        *,
+        evaluation_id: UUID,
+        chunks: list[PdfLlmChunk],
+        reused_chunk_count: int,
+        retried_chunk_count: int,
+        provider_halted: bool,
+    ) -> PdfEvaluationSummary:
+        """Store the final status and return a summary in a final short transaction."""
+        with self._session_factory() as session:
+            evaluation = self._get_evaluation(session, evaluation_id)
+            completed_results, failed_page_ranges, _ = self._chunk_progress_in_session(
+                session=session,
+                evaluation_id=evaluation_id,
+                chunks=chunks,
+            )
+            if failed_page_ranges:
+                evaluation.status = "partial" if completed_results else "failed"
+                evaluation.error_message = f"PDF chunks pending or failed: {', '.join(failed_page_ranges)}"
+            elif evaluation.aggregation_status == "completed":
+                aggregate = evaluation.result_payload
+                evaluation.final_score = _int_or_none(aggregate.get("overall_geo_score"))
+                evaluation.executive_summary = _string_or_none(aggregate.get("executive_summary"))
+                evaluation.gaps = _string_list(aggregate.get("critical_gaps"))
+                recommendations = aggregate.get("recommendations")
+                evaluation.recommendations = recommendations if isinstance(recommendations, list) else []
+                evaluation.status = "completed"
+                evaluation.error_message = None
+            else:
+                evaluation.status = "partial"
+                evaluation.error_message = (
+                    evaluation.aggregation_error_message or "PDF aggregation request failed"
+                )
+            evaluation.finished_at = datetime.now()
+            self._update_usage(session, evaluation)
+            return self._summary(
+                session,
+                evaluation,
+                reused_chunk_count=reused_chunk_count,
+                retried_chunk_count=retried_chunk_count,
+                provider_halted=provider_halted,
+            )
+
+    @staticmethod
+    def _chunk_progress_in_session(
+        *,
+        session: Session,
+        evaluation_id: UUID,
+        chunks: list[PdfLlmChunk],
+    ) -> tuple[list[dict[str, object]], list[str], str]:
+        evaluation = PdfLlmEvaluator._get_evaluation(session, evaluation_id)
+        runs_by_chunk_id = {
+            run.pdf_llm_chunk_id: run
+            for run in session.scalars(
+                select(PdfLlmChunkRun).where(
+                    PdfLlmChunkRun.pdf_llm_evaluation_run_id == evaluation_id
+                )
+            ).all()
+        }
+        completed_results = [
+            {"page_range": _page_range(chunk), **runs_by_chunk_id[chunk.id].parsed_output}
+            for chunk in chunks
+            if chunk.id in runs_by_chunk_id and runs_by_chunk_id[chunk.id].status == "completed"
+        ]
+        failed_page_ranges = [
+            _page_range(chunk)
+            for chunk in chunks
+            if chunk.id not in runs_by_chunk_id or runs_by_chunk_id[chunk.id].status != "completed"
+        ]
+        return completed_results, failed_page_ranges, evaluation.aggregation_status
 
     def _generate_with_retries(
         self,

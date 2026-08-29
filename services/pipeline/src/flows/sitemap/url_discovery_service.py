@@ -160,6 +160,7 @@ class UrlDiscoveryService:
         respect_robots_txt: bool | None = None,
         max_pdfs: int | None = None,
         max_pdfs_per_page: int | None = None,
+        discover_pdf_links: bool = True,
         project_id: str | None = None,
     ) -> list[DiscoveredPage]:
         normalized_seed = self._normalize_seed_url(seed_url)
@@ -259,24 +260,23 @@ class UrlDiscoveryService:
                 },
             )
 
-            remaining_pdf_slots = max(resolved_max_pdfs - len(discovered_pdf_urls), 0)
-            page_pdf_limit = min(resolved_pdf_limit, remaining_pdf_slots)
-            pdf_links = (
-                self._pdf_links(
-                    source_page_url=current_url,
-                    anchors=parser.anchor_links,
-                    timeout_seconds=pdf_head_timeout_seconds,
-                    checked_pdf_urls=checked_pdf_urls,
-                    checked_pdf_url_results=checked_pdf_url_results,
-                    source_priority=queued_url.priority,
-                    source_priority_reason=queued_url.priority_reason,
-                    discovery_depth=queued_url.discovery_depth,
-                    max_links=page_pdf_limit,
-                )
-                if page_pdf_limit > 0
-                else []
-            )
-            discovered_pdf_urls.update(link.pdf_url for link in pdf_links)
+            pdf_links: list[DiscoveredPdfLink] = []
+            if discover_pdf_links:
+                remaining_pdf_slots = max(resolved_max_pdfs - len(discovered_pdf_urls), 0)
+                page_pdf_limit = min(resolved_pdf_limit, remaining_pdf_slots)
+                if page_pdf_limit > 0:
+                    pdf_links = self._pdf_links(
+                        source_page_url=current_url,
+                        anchors=parser.anchor_links,
+                        timeout_seconds=pdf_head_timeout_seconds,
+                        checked_pdf_urls=checked_pdf_urls,
+                        checked_pdf_url_results=checked_pdf_url_results,
+                        source_priority=queued_url.priority,
+                        source_priority_reason=queued_url.priority_reason,
+                        discovery_depth=queued_url.discovery_depth,
+                        max_links=page_pdf_limit,
+                    )
+                discovered_pdf_urls.update(link.pdf_url for link in pdf_links)
 
             queued_internal_links = 0
 
