@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -30,8 +32,11 @@ class FakeClient:
     responses: list[object]
     provider: str = "fake"
     model: str = "fake-model"
+    on_generate: Callable[[], None] | None = None
 
     def generate(self, prompt: str) -> str:
+        if self.on_generate is not None:
+            self.on_generate()
         response = self.responses.pop(0)
         if isinstance(response, Exception):
             raise response
@@ -55,17 +60,19 @@ def test_page_aggregation_returns_pdf_group_and_combined_result_and_reuses() -> 
         project, page, html_evaluation = _create_page(session)
         _create_pdf_evaluation(session, project, page, "b.pdf", score=90)
         _create_pdf_evaluation(session, project, page, "c.pdf", score=50)
+        session.commit()
         client = FakeClient([_page_response()])
 
-        evaluator = ContentAggregationEvaluator(sleep=lambda _: None)
+        evaluator = ContentAggregationEvaluator(
+            sleep=lambda _: None,
+            session_factory=_session_scope(session_factory),
+        )
         first = evaluator.aggregate_pages(
-            session,
             project_id=project.id,
             url_ids=[page.id],
             client=client,
         )[0]
         second = evaluator.aggregate_pages(
-            session,
             project_id=project.id,
             url_ids=[page.id],
             client=client,
@@ -89,10 +96,13 @@ def test_page_aggregation_completes_with_partial_pdf_excluded_from_llm_input() -
     with session_factory() as session:
         project, page, _ = _create_page(session)
         _create_pdf_evaluation(session, project, page, "partial.pdf", score=60, status="partial")
+        session.commit()
         client = FakeClient([_page_response_without_pdfs()])
 
-        summary = ContentAggregationEvaluator(sleep=lambda _: None).aggregate_pages(
-            session,
+        summary = ContentAggregationEvaluator(
+            sleep=lambda _: None,
+            session_factory=_session_scope(session_factory),
+        ).aggregate_pages(
             project_id=project.id,
             url_ids=[page.id],
             client=client,
@@ -119,9 +129,12 @@ def test_page_aggregation_retries_a_transient_llm_failure() -> None:
     session_factory = _session_factory()
     with session_factory() as session:
         project, page, _ = _create_page(session)
+        session.commit()
         sleeps: list[float] = []
-        summary = ContentAggregationEvaluator(sleep=sleeps.append).aggregate_pages(
-            session,
+        summary = ContentAggregationEvaluator(
+            sleep=sleeps.append,
+            session_factory=_session_scope(session_factory),
+        ).aggregate_pages(
             project_id=project.id,
             url_ids=[page.id],
             client=FakeClient(
@@ -156,10 +169,13 @@ def test_page_aggregation_completes_when_linked_pdf_snapshot_is_missing() -> Non
                 last_seen_at=datetime.now(timezone.utc),
             )
         )
+        session.commit()
         client = FakeClient([_page_response_without_pdfs()])
 
-        summary = ContentAggregationEvaluator(sleep=lambda _: None).aggregate_pages(
-            session,
+        summary = ContentAggregationEvaluator(
+            sleep=lambda _: None,
+            session_factory=_session_scope(session_factory),
+        ).aggregate_pages(
             project_id=project.id,
             url_ids=[page.id],
             client=client,
@@ -174,6 +190,67 @@ def test_page_aggregation_completes_when_linked_pdf_snapshot_is_missing() -> Non
             "Normalized PDF snapshot is missing"
         )
         assert client.responses == []
+
+
+def test_page_aggregation_closes_the_session_before_the_llm_call() -> None:
+    session_factory = _session_factory()
+    with session_factory() as session:
+        project, page, _ = _create_page(session)
+        session.commit()
+        active_session_count = [0]
+
+        def assert_running_state_is_committed_before_llm_call() -> None:
+            assert active_session_count == [0]
+            with session_factory() as reader:
+                running = reader.scalar(
+                    select(PageContentEvaluationRun)
+                    .where(PageContentEvaluationRun.url_id == page.id)
+                    .limit(1)
+                )
+                assert running is not None
+                assert running.status == "running"
+
+        summary = ContentAggregationEvaluator(
+            sleep=lambda _: None,
+            session_factory=_session_scope(session_factory, active_session_count),
+        ).aggregate_pages(
+            project_id=project.id,
+            url_ids=[page.id],
+            client=FakeClient(
+                [_page_response_without_pdfs()],
+                on_generate=assert_running_state_is_committed_before_llm_call,
+            ),
+        )[0]
+
+        assert summary.status == "completed"
+
+
+def test_page_aggregation_persists_each_page_when_another_page_fails() -> None:
+    session_factory = _session_factory()
+    with session_factory() as session:
+        project, first_page, _ = _create_page(session, path="first")
+        _, second_page, _ = _create_page(session, project=project, path="second")
+        session.commit()
+
+        summaries = ContentAggregationEvaluator(
+            sleep=lambda _: None,
+            session_factory=_session_scope(session_factory),
+        ).aggregate_pages(
+            project_id=project.id,
+            url_ids=[first_page.id, second_page.id],
+            client=FakeClient(
+                [RuntimeError("invalid page aggregation response"), _page_response_without_pdfs()]
+            ),
+        )
+
+        assert [summary.status for summary in summaries] == ["failed", "completed"]
+        session.expire_all()
+        failed = session.get(PageContentEvaluationRun, summaries[0].evaluation_run_id)
+        completed = session.get(PageContentEvaluationRun, summaries[1].evaluation_run_id)
+        assert failed is not None
+        assert failed.error_message == "invalid page aggregation response"
+        assert completed is not None
+        assert completed.final_score == 70
 
 
 def test_project_aggregation_excludes_incomplete_page_results() -> None:
@@ -218,10 +295,12 @@ def test_project_aggregation_excludes_incomplete_page_results() -> None:
             finished_at=datetime.now(timezone.utc),
         )
         session.add_all([completed_page_run, incomplete_page_run])
-        session.flush()
+        session.commit()
 
-        summary = ContentAggregationEvaluator(sleep=lambda _: None).aggregate_project(
-            session,
+        summary = ContentAggregationEvaluator(
+            sleep=lambda _: None,
+            session_factory=_session_scope(session_factory),
+        ).aggregate_project(
             project_id=project.id,
             page_evaluation_run_ids=[completed_page_run.id, incomplete_page_run.id],
             client=FakeClient([_project_response()]),
@@ -261,21 +340,24 @@ def test_project_aggregation_finalizes_without_completed_page_results() -> None:
             finished_at=datetime.now(timezone.utc),
         )
         session.add(incomplete_page_run)
-        session.flush()
+        session.commit()
 
-        summary = ContentAggregationEvaluator(sleep=lambda _: None).aggregate_project(
-            session,
+        summary = ContentAggregationEvaluator(
+            sleep=lambda _: None,
+            session_factory=_session_scope(session_factory),
+        ).aggregate_project(
             project_id=project.id,
             page_evaluation_run_ids=[incomplete_page_run.id],
             client=FakeClient([]),
         )
 
-        assert summary.status == "completed"
+        assert summary.status == "waiting_for_inputs"
         assert summary.page_count == 0
         assert summary.unavailable_page_count == 1
         stored = session.get(ProjectContentEvaluationRun, summary.evaluation_run_id)
         assert stored is not None
         assert stored.final_score is None
+        assert stored.error_message == "No completed page content evaluations are available"
         assert stored.result_payload["summary_status"] == "no_completed_page_evaluations"
 
 
@@ -302,18 +384,31 @@ def test_project_aggregation_uses_completed_page_results_and_reuses() -> None:
             finished_at=datetime.now(timezone.utc),
         )
         session.add(page_run)
-        session.flush()
-        client = FakeClient([_project_response()])
-        evaluator = ContentAggregationEvaluator(sleep=lambda _: None)
+        session.commit()
+        active_session_count = [0]
+
+        def assert_running_state_is_committed_before_llm_call() -> None:
+            assert active_session_count == [0]
+            with session_factory() as reader:
+                running = reader.scalar(select(ProjectContentEvaluationRun).limit(1))
+                assert running is not None
+                assert running.status == "running"
+
+        client = FakeClient(
+            [_project_response()],
+            on_generate=assert_running_state_is_committed_before_llm_call,
+        )
+        evaluator = ContentAggregationEvaluator(
+            sleep=lambda _: None,
+            session_factory=_session_scope(session_factory, active_session_count),
+        )
 
         first = evaluator.aggregate_project(
-            session,
             project_id=project.id,
             page_evaluation_run_ids=[page_run.id],
             client=client,
         )
         second = evaluator.aggregate_project(
-            session,
             project_id=project.id,
             page_evaluation_run_ids=[page_run.id],
             client=client,
@@ -333,18 +428,39 @@ def _session_factory():
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
-def _create_page(session):
-    project = Project(
-        name="Project",
-        domain=f"{uuid4()}.example.edu",
-        base_url="https://example.edu",
-        website_url="https://example.edu",
-    )
-    session.add(project)
-    session.flush()
+def _session_scope(session_factory, active_session_count: list[int] | None = None):
+    @contextmanager
+    def scope() -> Iterator:
+        session = session_factory()
+        if active_session_count is not None:
+            active_session_count[0] += 1
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+            if active_session_count is not None:
+                active_session_count[0] -= 1
+
+    return scope
+
+
+def _create_page(session, *, project=None, path="apply"):
+    if project is None:
+        project = Project(
+            name="Project",
+            domain=f"{uuid4()}.example.edu",
+            base_url="https://example.edu",
+            website_url="https://example.edu",
+        )
+        session.add(project)
+        session.flush()
     page = URL(
         project_id=project.id,
-        url="https://example.edu/apply",
+        url=f"https://example.edu/{path}",
         status=URLStatus.DONE,
         last_crawled=datetime.now(timezone.utc),
     )

@@ -55,6 +55,8 @@ async def geolyse_pipeline_flow(
     process_pdfs: bool = True,
     max_pdf_documents: int | None = None,
     pdf_batch_size: int = 5,
+    html_llm_page_batch_size: int | None = None,
+    page_aggregation_batch_size: int | None = None,
     llm_only: bool = False,
     url_ids: list[UUID | str] | None = None,
 ) -> None:
@@ -168,6 +170,7 @@ async def geolyse_pipeline_flow(
                     force=force_ai,
                     url_ids=scoped_url_ids,
                     pipeline_run_id=pipeline_run_tracker.pipeline_run_id,
+                    html_llm_page_batch_size=html_llm_page_batch_size,
                 ),
             )
             if isinstance(html_result, dict) and html_result.get("skipped") is True:
@@ -208,6 +211,7 @@ async def geolyse_pipeline_flow(
                         url_ids=scoped_url_ids,
                         force=force_ai,
                         pipeline_run_id=pipeline_run_tracker.pipeline_run_id,
+                        page_aggregation_batch_size=page_aggregation_batch_size,
                     ),
                 )
                 page_evaluation_ids = _evaluation_ids(page_aggregation)
@@ -561,6 +565,26 @@ def _coerce_metrics(
                 failed_pdf_count=failed,
                 waiting_pdf_count=waiting,
             )
+        elif stage_name == PipelineStageName.PAGE_CONTENT_AGGREGATION:
+            metrics.update(
+                page_count=len(result),
+                completed_page_count=completed,
+                partial_page_count=partial,
+                failed_page_count=failed,
+                waiting_page_count=waiting,
+                page_metrics=result,
+            )
+        elif stage_name == PipelineStageName.LLM_EVALUATION:
+            metrics.update(
+                page_count=len(result),
+                completed_page_count=completed,
+                partial_page_count=partial,
+                failed_page_count=failed,
+                waiting_page_count=waiting,
+                selected_page_count=len(result),
+                attempted_page_count=completed + partial + failed,
+                page_metrics=result,
+            )
         else:
             metrics.update(
                 page_count=len(result),
@@ -655,7 +679,9 @@ def _apply_run_metrics(
         values["pdfs_parsed"] = int(metrics.get("parsed_pdf_count") or 0)
     elif stage_name == PipelineStageName.LLM_EVALUATION:
         values.update(
-            pages_sent_to_llm=int(metrics.get("page_count") or 0),
+            pages_sent_to_llm=int(
+                metrics.get("attempted_page_count", metrics.get("page_count")) or 0
+            ),
             provider=metrics.get("provider"),
             model=metrics.get("model"),
             input_tokens=int(metrics.get("input_tokens") or 0),
