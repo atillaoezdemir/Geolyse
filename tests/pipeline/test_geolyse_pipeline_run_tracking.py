@@ -253,7 +253,7 @@ class TestGeolysePipelineRunTracking:
             "flows.geolyse_pipeline_flow._resolve_analysis_scope",
             return_value=[url_id],
         )
-        mocker.patch(
+        html_llm = mocker.patch(
             "flows.geolyse_pipeline_flow.page_level_geo_evaluation_flow",
             return_value=[{"status": "failed", "provider": "gemini", "model": "test"}],
         )
@@ -277,7 +277,7 @@ class TestGeolysePipelineRunTracking:
                 ],
             },
         )
-        mocker.patch(
+        page_aggregation = mocker.patch(
             "flows.geolyse_pipeline_flow.page_content_aggregation_flow",
             return_value=[
                 {
@@ -303,6 +303,8 @@ class TestGeolysePipelineRunTracking:
                 pipeline_run_id=pipeline_run.id,
                 project_id=project.id,
                 llm_only=True,
+                html_llm_page_batch_size=4,
+                page_aggregation_batch_size=3,
             )
         )
 
@@ -317,5 +319,7 @@ class TestGeolysePipelineRunTracking:
         assert llm_stage.error_count == 1
         assert page_stage.error_count == 1
         assert pdf_llm.call_args.kwargs["pdf_batch_size"] == 5
+        assert html_llm.call_args.kwargs["html_llm_page_batch_size"] == 4
+        assert page_aggregation.call_args.kwargs["page_aggregation_batch_size"] == 3
         assert pdf_llm_stage.error_count == 1
         assert pdf_llm_stage.metrics["document_metrics"][0]["prefect_task_run_id"] == "prefect-task-1"

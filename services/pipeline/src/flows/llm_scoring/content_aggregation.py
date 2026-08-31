@@ -3,15 +3,17 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from contextlib import AbstractContextManager
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
-from collections.abc import Mapping
-from typing import Callable
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from infra.db.session import get_session
 
 from packages.core.db.models.LLMCriterionStep import LLMCriterionStep
 from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
@@ -75,6 +77,27 @@ class ProjectAggregationSummary:
     retry_count: int
 
 
+@dataclass(frozen=True)
+class _PreparedPageAggregation:
+    """Detached page inputs collected before its provider call begins."""
+
+    evaluation_run_id: UUID
+    rendered_prompt: str
+    linked_pdf_count: int
+    unavailable_pdf_count: int
+    expects_pdfs: bool
+    input_completeness: dict[str, object]
+
+
+@dataclass(frozen=True)
+class _PreparedProjectAggregation:
+    """Detached project inputs collected before its provider call begins."""
+
+    evaluation_run_id: UUID
+    rendered_prompt: str
+    input_completeness: dict[str, object]
+
+
 def resolve_analysis_scope(
     session: Session,
     *,
@@ -125,12 +148,17 @@ def find_eligible_pdf_document_ids(
 
 
 class ContentAggregationEvaluator:
-    def __init__(self, *, sleep: Callable[[float], None] = time.sleep) -> None:
+    def __init__(
+        self,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        session_factory: Callable[[], AbstractContextManager[Session]] = get_session,
+    ) -> None:
         self._sleep = sleep
+        self._session_factory = session_factory
 
     def aggregate_pages(
         self,
-        session: Session,
         *,
         project_id: UUID,
         url_ids: list[UUID],
@@ -138,183 +166,218 @@ class ContentAggregationEvaluator:
         pipeline_run_id: UUID | None = None,
         force: bool = False,
     ) -> list[PageAggregationSummary]:
-        ensure_default_llm_config(session)
-        step = _get_step(session, PAGE_AGGREGATION_STEP_CODE)
         summaries: list[PageAggregationSummary] = []
         provider_unavailable = False
         for url_id in url_ids:
-            summary = self._aggregate_page(
-                session,
+            prepared_or_summary = self._prepare_page_aggregation(
                 project_id=project_id,
                 url_id=url_id,
                 client=client,
-                step=step,
                 pipeline_run_id=pipeline_run_id,
                 force=force,
                 provider_unavailable=provider_unavailable,
+            )
+            summary = (
+                prepared_or_summary
+                if isinstance(prepared_or_summary, PageAggregationSummary)
+                else self._evaluate_prepared_page(prepared_or_summary, client=client)
             )
             summaries.append(summary)
             provider_unavailable = provider_unavailable or summary.provider_halted
         return summaries
 
-    def _aggregate_page(
+    def _prepare_page_aggregation(
         self,
-        session: Session,
         *,
         project_id: UUID,
         url_id: UUID,
         client: LLMClient,
-        step: LLMCriterionStep,
         pipeline_run_id: UUID | None,
         force: bool,
         provider_unavailable: bool = False,
-    ) -> PageAggregationSummary:
-        html_evaluation = _latest_current_html_evaluation(session, project_id, url_id)
-        pdf_inputs = _linked_pdf_inputs(session, project_id, url_id)
-        completed_pdf_inputs = [
-            item
-            for item in pdf_inputs
-            if item.snapshot is not None
-            and item.evaluation is not None
-            and item.evaluation.status == "completed"
-        ]
-        unavailable_pdfs = _unavailable_pdf_inputs(pdf_inputs)
-        input_hash = _input_hash(
-            {
-                "html_evaluation_id": str(html_evaluation.id) if html_evaluation else None,
-                "html_status": html_evaluation.status if html_evaluation else "missing",
-                "pdf_evaluations": [
-                    {
-                        "snapshot_id": str(item.snapshot.id) if item.snapshot else None,
-                        "evaluation_id": str(item.evaluation.id) if item.evaluation else None,
-                        "status": item.evaluation.status if item.evaluation else "missing",
-                    }
-                    for item in pdf_inputs
-                ],
-                "provider": client.provider,
-                "model": client.model,
-                "prompt": step.prompt_template,
-                "force_nonce": (
-                    str(pipeline_run_id) if force and pipeline_run_id else _now().isoformat()
-                )
-                if force
-                else None,
-            }
-        )
-        existing = _find_page_aggregate(session, url_id, input_hash)
-        if existing is not None and existing.status == "completed" and not force:
-            return _page_summary(existing, reused=True, linked_pdf_count=len(pdf_inputs))
-
-        evaluation = existing or PageContentEvaluationRun(
-            project_id=project_id,
-            url_id=url_id,
-            pipeline_run_id=pipeline_run_id,
-            html_evaluation_run_id=html_evaluation.id if html_evaluation else None,
-            pdf_evaluation_run_ids=[
-                str(item.evaluation.id) for item in pdf_inputs if item.evaluation is not None
-            ],
-            input_hash=input_hash,
-            status="pending",
-            provider=client.provider,
-            model=client.model,
-            prompt_template=step.prompt_template,
-            rendered_prompt=None,
-            raw_response=None,
-            result_payload={},
-            final_score=None,
-            summary=None,
-            gaps=[],
-            recommendations=[],
-            error_message=None,
-            started_at=_now(),
-            finished_at=None,
-        )
-        if existing is None:
-            session.add(evaluation)
-        evaluation.pipeline_run_id = pipeline_run_id
-        evaluation.started_at = _now()
-        evaluation.finished_at = None
-        evaluation.error_message = None
-        evaluation.html_evaluation_run_id = html_evaluation.id if html_evaluation else None
-        evaluation.pdf_evaluation_run_ids = [
-            str(item.evaluation.id) for item in pdf_inputs if item.evaluation is not None
-        ]
-
-        html_waiting_reason = _html_waiting_reason(html_evaluation)
-        if html_waiting_reason is not None:
-            evaluation.status = "waiting_for_inputs"
-            evaluation.result_payload = {
-                "waiting_reasons": [html_waiting_reason],
-                "input_completeness": _page_input_completeness(
-                    pdf_inputs=pdf_inputs,
-                    unavailable_pdfs=unavailable_pdfs,
-                ),
-            }
-            evaluation.error_message = html_waiting_reason
-            session.flush()
-            return _page_summary(
-                evaluation,
-                reused=False,
-                linked_pdf_count=len(pdf_inputs),
-                unavailable_pdf_count=len(unavailable_pdfs),
-            )
-
-        if provider_unavailable:
-            evaluation.status = "waiting_for_inputs"
-            evaluation.result_payload = {
-                "waiting_reasons": ["LLM provider unavailable; aggregation was not attempted"],
-                "input_completeness": _page_input_completeness(
-                    pdf_inputs=pdf_inputs,
-                    unavailable_pdfs=unavailable_pdfs,
-                ),
-            }
-            evaluation.error_message = "LLM provider unavailable; aggregation was not attempted"
-            session.flush()
-            return _page_summary(
-                evaluation,
-                reused=False,
-                linked_pdf_count=len(pdf_inputs),
-                unavailable_pdf_count=len(unavailable_pdfs),
-                provider_halted=True,
-            )
-
-        assert html_evaluation is not None
-        payload = {
-            "html_evaluation": json.dumps(_html_payload(html_evaluation), ensure_ascii=False),
-            "pdf_evaluations": json.dumps(
-                [_pdf_payload(item) for item in completed_pdf_inputs], ensure_ascii=False
-            ),
-        }
-        rendered = _render_prompt(step.prompt_template, payload)
-        evaluation.status = "running"
-        evaluation.provider = client.provider
-        evaluation.model = client.model
-        evaluation.prompt_template = step.prompt_template
-        evaluation.rendered_prompt = rendered
-        evaluation.raw_response = None
-        evaluation.result_payload = {}
-        evaluation.input_tokens = 0
-        evaluation.output_tokens = 0
-        evaluation.total_tokens = 0
-        evaluation.estimated_cost = None
-        evaluation.cost_currency = None
-        session.flush()
-
-        generation: LLMGeneration | None = None
-        provider_halted = False
-        try:
-            generation, retry_count = self._generate(client, rendered)
-            parsed = _parse_page_aggregate(
-                generation.text,
-                expects_pdfs=bool(completed_pdf_inputs),
-            )
-            combined = parsed["combined_page_evaluation"]
-            assert isinstance(combined, dict)
-            evaluation.raw_response = generation.text
-            parsed["input_completeness"] = _page_input_completeness(
+    ) -> _PreparedPageAggregation | PageAggregationSummary:
+        """Read inputs and persist the running state in one short transaction."""
+        with self._session_factory() as session:
+            ensure_default_llm_config(session)
+            step = _get_step(session, PAGE_AGGREGATION_STEP_CODE)
+            html_evaluation = _latest_current_html_evaluation(session, project_id, url_id)
+            pdf_inputs = _linked_pdf_inputs(session, project_id, url_id)
+            completed_pdf_inputs = [
+                item
+                for item in pdf_inputs
+                if item.snapshot is not None
+                and item.evaluation is not None
+                and item.evaluation.status == "completed"
+            ]
+            unavailable_pdfs = _unavailable_pdf_inputs(pdf_inputs)
+            input_completeness = _page_input_completeness(
                 pdf_inputs=pdf_inputs,
                 unavailable_pdfs=unavailable_pdfs,
             )
+            input_hash = _input_hash(
+                {
+                    "html_evaluation_id": str(html_evaluation.id) if html_evaluation else None,
+                    "html_status": html_evaluation.status if html_evaluation else "missing",
+                    "pdf_evaluations": [
+                        {
+                            "snapshot_id": str(item.snapshot.id) if item.snapshot else None,
+                            "evaluation_id": str(item.evaluation.id) if item.evaluation else None,
+                            "status": item.evaluation.status if item.evaluation else "missing",
+                        }
+                        for item in pdf_inputs
+                    ],
+                    "provider": client.provider,
+                    "model": client.model,
+                    "prompt": step.prompt_template,
+                    "force_nonce": (
+                        str(pipeline_run_id) if force and pipeline_run_id else _now().isoformat()
+                    )
+                    if force
+                    else None,
+                }
+            )
+            existing = _find_page_aggregate(session, url_id, input_hash)
+            if existing is not None and existing.status == "completed" and not force:
+                return _page_summary(existing, reused=True, linked_pdf_count=len(pdf_inputs))
+
+            evaluation = existing or PageContentEvaluationRun(
+                project_id=project_id,
+                url_id=url_id,
+                pipeline_run_id=pipeline_run_id,
+                html_evaluation_run_id=html_evaluation.id if html_evaluation else None,
+                pdf_evaluation_run_ids=[
+                    str(item.evaluation.id) for item in pdf_inputs if item.evaluation is not None
+                ],
+                input_hash=input_hash,
+                status="pending",
+                provider=client.provider,
+                model=client.model,
+                prompt_template=step.prompt_template,
+                rendered_prompt=None,
+                raw_response=None,
+                result_payload={},
+                final_score=None,
+                summary=None,
+                gaps=[],
+                recommendations=[],
+                error_message=None,
+                started_at=_now(),
+                finished_at=None,
+            )
+            if existing is None:
+                session.add(evaluation)
+            evaluation.pipeline_run_id = pipeline_run_id
+            evaluation.started_at = _now()
+            evaluation.finished_at = None
+            evaluation.error_message = None
+            evaluation.html_evaluation_run_id = html_evaluation.id if html_evaluation else None
+            evaluation.pdf_evaluation_run_ids = [
+                str(item.evaluation.id) for item in pdf_inputs if item.evaluation is not None
+            ]
+
+            html_waiting_reason = _html_waiting_reason(html_evaluation)
+            if html_waiting_reason is not None:
+                evaluation.status = "waiting_for_inputs"
+                evaluation.result_payload = {
+                    "waiting_reasons": [html_waiting_reason],
+                    "input_completeness": input_completeness,
+                }
+                evaluation.error_message = html_waiting_reason
+                session.flush()
+                return _page_summary(
+                    evaluation,
+                    reused=False,
+                    linked_pdf_count=len(pdf_inputs),
+                    unavailable_pdf_count=len(unavailable_pdfs),
+                )
+
+            if provider_unavailable:
+                evaluation.status = "waiting_for_inputs"
+                evaluation.result_payload = {
+                    "waiting_reasons": ["LLM provider unavailable; aggregation was not attempted"],
+                    "input_completeness": input_completeness,
+                }
+                evaluation.error_message = "LLM provider unavailable; aggregation was not attempted"
+                session.flush()
+                return _page_summary(
+                    evaluation,
+                    reused=False,
+                    linked_pdf_count=len(pdf_inputs),
+                    unavailable_pdf_count=len(unavailable_pdfs),
+                    provider_halted=True,
+                )
+
+            assert html_evaluation is not None
+            payload = {
+                "html_evaluation": json.dumps(_html_payload(html_evaluation), ensure_ascii=False),
+                "pdf_evaluations": json.dumps(
+                    [_pdf_payload(item) for item in completed_pdf_inputs], ensure_ascii=False
+                ),
+            }
+            rendered = _render_prompt(step.prompt_template, payload)
+            evaluation.status = "running"
+            evaluation.provider = client.provider
+            evaluation.model = client.model
+            evaluation.prompt_template = step.prompt_template
+            evaluation.rendered_prompt = rendered
+            evaluation.raw_response = None
+            evaluation.result_payload = {}
+            evaluation.input_tokens = 0
+            evaluation.output_tokens = 0
+            evaluation.total_tokens = 0
+            evaluation.estimated_cost = None
+            evaluation.cost_currency = None
+            session.flush()
+            return _PreparedPageAggregation(
+                evaluation_run_id=evaluation.id,
+                rendered_prompt=rendered,
+                linked_pdf_count=len(pdf_inputs),
+                unavailable_pdf_count=len(unavailable_pdfs),
+                expects_pdfs=bool(completed_pdf_inputs),
+                input_completeness=input_completeness,
+            )
+
+    def _evaluate_prepared_page(
+        self, prepared: _PreparedPageAggregation, *, client: LLMClient
+    ) -> PageAggregationSummary:
+        generation: LLMGeneration | None = None
+        try:
+            generation, retry_count = self._generate(client, prepared.rendered_prompt)
+            parsed = _parse_page_aggregate(
+                generation.text,
+                expects_pdfs=prepared.expects_pdfs,
+            )
+            combined = parsed["combined_page_evaluation"]
+            assert isinstance(combined, dict)
+        except Exception as exc:
+            return self._fail_page_aggregation(
+                prepared,
+                error=exc,
+                generation=generation,
+                retry_count=retry_count if generation is not None else 0,
+            )
+        return self._complete_page_aggregation(
+            prepared,
+            generation=generation,
+            parsed=parsed,
+            combined=combined,
+            retry_count=retry_count,
+        )
+
+    def _complete_page_aggregation(
+        self,
+        prepared: _PreparedPageAggregation,
+        *,
+        generation: LLMGeneration,
+        parsed: dict[str, object],
+        combined: dict[str, object],
+        retry_count: int,
+    ) -> PageAggregationSummary:
+        """Persist a successful provider response in its own short transaction."""
+        with self._session_factory() as session:
+            evaluation = _page_evaluation_or_raise(session, prepared.evaluation_run_id)
+            evaluation.raw_response = generation.text
+            parsed["input_completeness"] = prepared.input_completeness
             evaluation.result_payload = parsed
             evaluation.final_score = _score(combined.get("overall_score"))
             evaluation.summary = _optional_string(combined.get("summary"))
@@ -323,27 +386,46 @@ class ContentAggregationEvaluator:
             )
             evaluation.recommendations = _objects(combined.get("recommendations"))
             evaluation.status = "completed"
-        except Exception as exc:
+            evaluation.error_message = None
+            _set_usage(evaluation, generation)
+            evaluation.finished_at = _now()
+            session.flush()
+            return _page_summary(
+                evaluation,
+                reused=False,
+                linked_pdf_count=prepared.linked_pdf_count,
+                unavailable_pdf_count=prepared.unavailable_pdf_count,
+                retry_count=retry_count,
+            )
+
+    def _fail_page_aggregation(
+        self,
+        prepared: _PreparedPageAggregation,
+        *,
+        error: Exception,
+        generation: LLMGeneration | None,
+        retry_count: int,
+    ) -> PageAggregationSummary:
+        """Persist an LLM or response-validation failure without affecting other pages."""
+        with self._session_factory() as session:
+            evaluation = _page_evaluation_or_raise(session, prepared.evaluation_run_id)
             evaluation.status = "failed"
-            evaluation.error_message = str(exc)
-            provider_halted = should_halt_provider(exc)
-        finally:
+            evaluation.error_message = str(error)
             if generation is not None:
                 _set_usage(evaluation, generation)
             evaluation.finished_at = _now()
             session.flush()
-        return _page_summary(
-            evaluation,
-            reused=False,
-            linked_pdf_count=len(pdf_inputs),
-            unavailable_pdf_count=len(unavailable_pdfs),
-            retry_count=retry_count if generation is not None else 0,
-            provider_halted=provider_halted,
-        )
+            return _page_summary(
+                evaluation,
+                reused=False,
+                linked_pdf_count=prepared.linked_pdf_count,
+                unavailable_pdf_count=prepared.unavailable_pdf_count,
+                retry_count=retry_count,
+                provider_halted=should_halt_provider(error),
+            )
 
     def aggregate_project(
         self,
-        session: Session,
         *,
         project_id: UUID,
         page_evaluation_run_ids: list[UUID],
@@ -351,136 +433,205 @@ class ContentAggregationEvaluator:
         pipeline_run_id: UUID | None = None,
         force: bool = False,
     ) -> ProjectAggregationSummary:
-        ensure_default_llm_config(session)
-        step = _get_step(session, PROJECT_AGGREGATION_STEP_CODE)
-        page_runs = _page_runs_by_ids(session, project_id, page_evaluation_run_ids)
-        completed_page_runs = [run for run in page_runs if run.status == "completed"]
-        unavailable_pages = _unavailable_page_inputs(
-            requested_evaluation_ids=page_evaluation_run_ids,
-            page_runs=page_runs,
-        )
-        input_hash = _input_hash(
-            {
-                "page_evaluations": [
-                    {"id": str(run.id), "status": run.status} for run in completed_page_runs
-                ],
-                "unavailable_page_evaluations": unavailable_pages,
-                "provider": client.provider,
-                "model": client.model,
-                "prompt": step.prompt_template,
-                "force_nonce": (
-                    str(pipeline_run_id) if force and pipeline_run_id else _now().isoformat()
-                )
-                if force
-                else None,
-            }
-        )
-        existing = _find_project_aggregate(session, project_id, input_hash)
-        if existing is not None and existing.status == "completed" and not force:
-            return _project_summary(existing, reused=True)
-
-        evaluation = existing or ProjectContentEvaluationRun(
+        prepared_or_summary = self._prepare_project_aggregation(
             project_id=project_id,
+            page_evaluation_run_ids=page_evaluation_run_ids,
+            client=client,
             pipeline_run_id=pipeline_run_id,
-            page_evaluation_run_ids=[str(run.id) for run in completed_page_runs],
-            input_hash=input_hash,
-            status="pending",
-            provider=client.provider,
-            model=client.model,
-            prompt_template=step.prompt_template,
-            rendered_prompt=None,
-            raw_response=None,
-            result_payload={},
-            final_score=None,
-            summary=None,
-            gaps=[],
-            recommendations=[],
-            error_message=None,
-            started_at=_now(),
-            finished_at=None,
+            force=force,
         )
-        if existing is None:
-            session.add(evaluation)
-        evaluation.pipeline_run_id = pipeline_run_id
-        evaluation.page_evaluation_run_ids = [str(run.id) for run in completed_page_runs]
-        evaluation.started_at = _now()
-        evaluation.finished_at = None
-        evaluation.error_message = None
+        if isinstance(prepared_or_summary, ProjectAggregationSummary):
+            return prepared_or_summary
+        prepared = prepared_or_summary
 
-        if not completed_page_runs:
-            evaluation.status = "completed"
-            evaluation.final_score = None
-            evaluation.summary = None
-            evaluation.gaps = []
-            evaluation.recommendations = []
-            evaluation.result_payload = {
-                "input_completeness": _project_input_completeness(
-                    requested_page_count=len(page_evaluation_run_ids),
-                    unavailable_pages=unavailable_pages,
-                ),
-                "summary_status": "no_completed_page_evaluations",
-            }
-            session.flush()
-            return _project_summary(evaluation, reused=False)
+        return self._evaluate_prepared_project(prepared, client=client)
 
-        project = session.get(Project, project_id)
-        payload = {
-            "project_metadata": json.dumps(
-                {
-                    "project_id": str(project_id),
-                    "name": project.name if project else None,
-                    "domain": project.domain if project else None,
-                    "page_count": len(completed_page_runs),
-                },
-                ensure_ascii=False,
-            ),
-            "page_evaluations": json.dumps(
-                [_page_payload(run) for run in completed_page_runs], ensure_ascii=False
-            ),
-        }
-        rendered = _render_prompt(step.prompt_template, payload)
-        evaluation.status = "running"
-        evaluation.provider = client.provider
-        evaluation.model = client.model
-        evaluation.prompt_template = step.prompt_template
-        evaluation.rendered_prompt = rendered
-        evaluation.raw_response = None
-        evaluation.result_payload = {}
-        evaluation.input_tokens = 0
-        evaluation.output_tokens = 0
-        evaluation.total_tokens = 0
-        evaluation.estimated_cost = None
-        evaluation.cost_currency = None
-        session.flush()
-
-        generation: LLMGeneration | None = None
-        try:
-            generation, retry_count = self._generate(client, rendered)
-            parsed = _parse_project_aggregate(generation.text)
-            evaluation.raw_response = generation.text
-            parsed["input_completeness"] = _project_input_completeness(
+    def _prepare_project_aggregation(
+        self,
+        *,
+        project_id: UUID,
+        page_evaluation_run_ids: list[UUID],
+        client: LLMClient,
+        pipeline_run_id: UUID | None,
+        force: bool,
+    ) -> _PreparedProjectAggregation | ProjectAggregationSummary:
+        """Read project inputs and persist the running state in a short transaction."""
+        with self._session_factory() as session:
+            ensure_default_llm_config(session)
+            step = _get_step(session, PROJECT_AGGREGATION_STEP_CODE)
+            page_runs = _page_runs_by_ids(session, project_id, page_evaluation_run_ids)
+            completed_page_runs = [run for run in page_runs if run.status == "completed"]
+            unavailable_pages = _unavailable_page_inputs(
+                requested_evaluation_ids=page_evaluation_run_ids,
+                page_runs=page_runs,
+            )
+            input_completeness = _project_input_completeness(
                 requested_page_count=len(page_evaluation_run_ids),
                 unavailable_pages=unavailable_pages,
             )
+            input_hash = _input_hash(
+                {
+                    "page_evaluations": [
+                        {"id": str(run.id), "status": run.status} for run in completed_page_runs
+                    ],
+                    "unavailable_page_evaluations": unavailable_pages,
+                    "provider": client.provider,
+                    "model": client.model,
+                    "prompt": step.prompt_template,
+                    "force_nonce": (
+                        str(pipeline_run_id) if force and pipeline_run_id else _now().isoformat()
+                    )
+                    if force
+                    else None,
+                }
+            )
+            existing = _find_project_aggregate(session, project_id, input_hash)
+            if existing is not None and existing.status == "completed" and not force:
+                return _project_summary(existing, reused=True)
+
+            evaluation = existing or ProjectContentEvaluationRun(
+                project_id=project_id,
+                pipeline_run_id=pipeline_run_id,
+                page_evaluation_run_ids=[str(run.id) for run in completed_page_runs],
+                input_hash=input_hash,
+                status="pending",
+                provider=client.provider,
+                model=client.model,
+                prompt_template=step.prompt_template,
+                rendered_prompt=None,
+                raw_response=None,
+                result_payload={},
+                final_score=None,
+                summary=None,
+                gaps=[],
+                recommendations=[],
+                error_message=None,
+                started_at=_now(),
+                finished_at=None,
+            )
+            if existing is None:
+                session.add(evaluation)
+            evaluation.pipeline_run_id = pipeline_run_id
+            evaluation.page_evaluation_run_ids = [str(run.id) for run in completed_page_runs]
+            evaluation.started_at = _now()
+            evaluation.finished_at = None
+            evaluation.error_message = None
+
+            if not completed_page_runs:
+                message = "No completed page content evaluations are available"
+                evaluation.status = "waiting_for_inputs"
+                evaluation.final_score = None
+                evaluation.summary = None
+                evaluation.gaps = []
+                evaluation.recommendations = []
+                evaluation.result_payload = {
+                    "input_completeness": input_completeness,
+                    "summary_status": "no_completed_page_evaluations",
+                }
+                evaluation.error_message = message
+                evaluation.finished_at = _now()
+                session.flush()
+                return _project_summary(evaluation, reused=False)
+
+            project = session.get(Project, project_id)
+            payload = {
+                "project_metadata": json.dumps(
+                    {
+                        "project_id": str(project_id),
+                        "name": project.name if project else None,
+                        "domain": project.domain if project else None,
+                        "page_count": len(completed_page_runs),
+                    },
+                    ensure_ascii=False,
+                ),
+                "page_evaluations": json.dumps(
+                    [_page_payload(run) for run in completed_page_runs], ensure_ascii=False
+                ),
+            }
+            rendered = _render_prompt(step.prompt_template, payload)
+            evaluation.status = "running"
+            evaluation.provider = client.provider
+            evaluation.model = client.model
+            evaluation.prompt_template = step.prompt_template
+            evaluation.rendered_prompt = rendered
+            evaluation.raw_response = None
+            evaluation.result_payload = {}
+            evaluation.input_tokens = 0
+            evaluation.output_tokens = 0
+            evaluation.total_tokens = 0
+            evaluation.estimated_cost = None
+            evaluation.cost_currency = None
+            session.flush()
+            return _PreparedProjectAggregation(
+                evaluation_run_id=evaluation.id,
+                rendered_prompt=rendered,
+                input_completeness=input_completeness,
+            )
+
+    def _evaluate_prepared_project(
+        self, prepared: _PreparedProjectAggregation, *, client: LLMClient
+    ) -> ProjectAggregationSummary:
+        generation: LLMGeneration | None = None
+        try:
+            generation, retry_count = self._generate(client, prepared.rendered_prompt)
+            parsed = _parse_project_aggregate(generation.text)
+        except Exception as exc:
+            return self._fail_project_aggregation(
+                prepared,
+                error=exc,
+                generation=generation,
+                retry_count=retry_count if generation is not None else 0,
+            )
+        return self._complete_project_aggregation(
+            prepared,
+            generation=generation,
+            parsed=parsed,
+            retry_count=retry_count,
+        )
+
+    def _complete_project_aggregation(
+        self,
+        prepared: _PreparedProjectAggregation,
+        *,
+        generation: LLMGeneration,
+        parsed: dict[str, object],
+        retry_count: int,
+    ) -> ProjectAggregationSummary:
+        """Persist a successful project response in its own short transaction."""
+        with self._session_factory() as session:
+            evaluation = _project_evaluation_or_raise(session, prepared.evaluation_run_id)
+            evaluation.raw_response = generation.text
+            parsed["input_completeness"] = prepared.input_completeness
             evaluation.result_payload = parsed
             evaluation.final_score = _score(parsed.get("overall_score"))
             evaluation.summary = _optional_string(parsed.get("summary"))
             evaluation.gaps = _strings(parsed.get("recurring_gaps"))
             evaluation.recommendations = _objects(parsed.get("prioritized_recommendations"))
             evaluation.status = "completed"
-        except Exception as exc:
+            evaluation.error_message = None
+            _set_usage(evaluation, generation)
+            evaluation.finished_at = _now()
+            session.flush()
+            return _project_summary(evaluation, reused=False, retry_count=retry_count)
+
+    def _fail_project_aggregation(
+        self,
+        prepared: _PreparedProjectAggregation,
+        *,
+        error: Exception,
+        generation: LLMGeneration | None,
+        retry_count: int,
+    ) -> ProjectAggregationSummary:
+        """Persist an LLM or response-validation failure in its own transaction."""
+        with self._session_factory() as session:
+            evaluation = _project_evaluation_or_raise(session, prepared.evaluation_run_id)
             evaluation.status = "failed"
-            evaluation.error_message = str(exc)
-        finally:
+            evaluation.error_message = str(error)
             if generation is not None:
                 _set_usage(evaluation, generation)
             evaluation.finished_at = _now()
             session.flush()
-        return _project_summary(
-            evaluation,
-            reused=False,
-            retry_count=retry_count if generation is not None else 0,
-        )
+            return _project_summary(evaluation, reused=False, retry_count=retry_count)
 
     def _generate(self, client: LLMClient, prompt: str) -> tuple[LLMGeneration, int]:
         last_error: Exception | None = None
@@ -717,6 +868,22 @@ def _find_page_aggregate(
         .order_by(PageContentEvaluationRun.created_at.desc())
         .limit(1)
     )
+
+
+def _page_evaluation_or_raise(session: Session, evaluation_run_id: UUID) -> PageContentEvaluationRun:
+    evaluation = session.get(PageContentEvaluationRun, evaluation_run_id)
+    if evaluation is None:
+        raise RuntimeError(f"Page content evaluation run was not found: {evaluation_run_id}")
+    return evaluation
+
+
+def _project_evaluation_or_raise(
+    session: Session, evaluation_run_id: UUID
+) -> ProjectContentEvaluationRun:
+    evaluation = session.get(ProjectContentEvaluationRun, evaluation_run_id)
+    if evaluation is None:
+        raise RuntimeError(f"Project content evaluation run was not found: {evaluation_run_id}")
+    return evaluation
 
 
 def _find_project_aggregate(

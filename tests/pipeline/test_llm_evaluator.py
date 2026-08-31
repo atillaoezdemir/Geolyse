@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -70,6 +71,64 @@ class CapturingDeterministicLLMClient(DeterministicLLMClient):
         return super().generate(prompt)
 
 
+class TrackingSessionFactory:
+    def __init__(self, raw_session_factory) -> None:
+        self.raw_session_factory = raw_session_factory
+        self.active_session_count = 0
+
+    @contextmanager
+    def __call__(self):
+        session = self.raw_session_factory()
+        self.active_session_count += 1
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            self.active_session_count -= 1
+            session.close()
+
+
+class SessionCheckingLLMClient:
+    provider = "fake"
+    model = "fake-model"
+
+    def __init__(self, session_factory: TrackingSessionFactory) -> None:
+        self.session_factory = session_factory
+        self.observed_running_steps: list[str] = []
+
+    def generate(self, prompt: str) -> str:
+        assert self.session_factory.active_session_count == 0
+        session = self.session_factory.raw_session_factory()
+        try:
+            evaluation = session.scalar(select(LLMPageEvaluationRun).limit(1))
+            step_run = session.scalar(
+                select(LLMStepRun)
+                .where(LLMStepRun.status == LLMStepRunStatus.RUNNING)
+                .order_by(LLMStepRun.started_at.desc())
+                .limit(1)
+            )
+            assert evaluation is not None
+            assert evaluation.status == LLMStepRunStatus.RUNNING
+            assert step_run is not None
+            self.observed_running_steps.append(str(step_run.step_code))
+        finally:
+            session.close()
+        return DeterministicLLMClient().generate(prompt)
+
+
+class PageSelectiveLLMClient:
+    provider = "fake"
+    model = "fake-model"
+
+    def generate(self, prompt: str) -> str:
+        if "FAIL_PAGE" in prompt:
+            raise ValueError("page-specific provider failure")
+        return DeterministicLLMClient().generate(prompt)
+
+
 def test_evaluate_project_page_persists_raw_and_parsed_step_outputs() -> None:
     session_factory = _build_session_factory()
     with session_factory() as session:
@@ -106,8 +165,9 @@ RECOMMENDATION: Add evidence."""
             ]
         )
 
-        summaries = evaluate_project_pages(
-            session=session,
+        summaries = _evaluate(
+            session,
+            session_factory,
             project_id=project.id,
             client=client,
             limit=1,
@@ -145,6 +205,34 @@ RECOMMENDATION: Add evidence."""
         assert all(criterion.weight is None for criterion in criteria)
 
 
+def test_llm_calls_have_no_open_session_and_observe_durable_running_state() -> None:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    tracking_factory = TrackingSessionFactory(sessionmaker(bind=engine, expire_on_commit=False))
+
+    with tracking_factory() as session:
+        project = _create_project(session)
+        _create_url(session, project=project)
+
+    client = SessionCheckingLLMClient(tracking_factory)
+    summaries = evaluate_project_pages(
+        project_id=project.id,
+        client=client,
+        limit=1,
+        force=True,
+        session_factory=tracking_factory,
+    )
+
+    assert summaries[0].status == "completed"
+    assert client.observed_running_steps == [
+        "detectContentType",
+        "generateQuestions",
+        "scoreCoverage",
+        "extractRelationships",
+        "scoreRelationshipDepth",
+    ]
+
+
 def test_provider_failure_produces_failed_evaluation_without_score() -> None:
     session_factory = _build_session_factory()
 
@@ -152,8 +240,9 @@ def test_provider_failure_produces_failed_evaluation_without_score() -> None:
         project = _create_project(session)
         _create_url(session, project=project)
 
-        summaries = evaluate_project_pages(
-            session=session,
+        summaries = _evaluate(
+            session,
+            session_factory,
             project_id=project.id,
             client=FailingLLMClient(),
             limit=1,
@@ -185,8 +274,9 @@ def test_provider_failure_halts_remaining_pages_in_batch() -> None:
         second_page.url = "https://www.thws.de/admissions/"
         client = FailingLLMClient()
 
-        summaries = evaluate_project_pages(
-            session=session,
+        summaries = _evaluate(
+            session,
+            session_factory,
             project_id=project.id,
             client=client,
             limit=2,
@@ -199,6 +289,41 @@ def test_provider_failure_halts_remaining_pages_in_batch() -> None:
         assert len(session.scalars(select(LLMPageEvaluationRun)).all()) == 1
 
 
+def test_non_halting_page_failure_does_not_rollback_or_block_other_pages() -> None:
+    session_factory = _build_session_factory()
+    with session_factory() as session:
+        project = _create_project(session)
+        completed_page = _create_url(session, project=project)
+        failed_page = _create_url(session, project=project)
+        failed_page.url = "https://www.thws.de/failed-page/"
+        failed_page.last_crawled = datetime(2026, 6, 25, tzinfo=timezone.utc)
+        failed_snapshot = session.scalar(
+            select(URLContentSnapshot).where(URLContentSnapshot.url_id == failed_page.id)
+        )
+        assert failed_snapshot is not None
+        failed_snapshot.text_content = "FAIL_PAGE"
+
+        summaries = _evaluate(
+            session,
+            session_factory,
+            project_id=project.id,
+            client=PageSelectiveLLMClient(),
+            limit=2,
+            force=True,
+        )
+
+        assert summaries[0].url_id == failed_page.id
+        assert summaries[0].status in {"failed", "partial"}
+        assert (summaries[1].url_id, summaries[1].status) == (completed_page.id, "completed")
+        persisted_statuses = list(
+            session.scalars(
+                select(LLMPageEvaluationRun.status).order_by(LLMPageEvaluationRun.started_at)
+            ).all()
+        )
+        assert persisted_statuses[0] in {"failed", "partial"}
+        assert persisted_statuses[1] == "completed"
+
+
 def test_html_evaluator_uses_complete_snapshot_not_display_preview() -> None:
     session_factory = _build_session_factory()
     with session_factory() as session:
@@ -209,8 +334,9 @@ def test_html_evaluator_uses_complete_snapshot_not_display_preview() -> None:
         snapshot.text_content = " ".join(["word"] * 600) + " FULL_SNAPSHOT_SENTINEL"
         client = CapturingDeterministicLLMClient()
 
-        evaluate_project_pages(
-            session=session,
+        _evaluate(
+            session,
+            session_factory,
             project_id=project.id,
             client=client,
             limit=1,
@@ -237,8 +363,9 @@ def test_malformed_scoring_output_produces_partial_evaluation() -> None:
             ]
         )
 
-        summaries = evaluate_project_pages(
-            session=session,
+        summaries = _evaluate(
+            session,
+            session_factory,
             project_id=project.id,
             client=client,
             limit=1,
@@ -263,8 +390,9 @@ def test_deterministic_response_replay_preserves_independent_criterion_scores() 
         score_vectors = []
 
         for _ in range(3):
-            summaries = evaluate_project_pages(
-                session=session,
+            summaries = _evaluate(
+                session,
+                session_factory,
                 project_id=project.id,
                 client=DeterministicLLMClient(),
                 limit=1,
@@ -295,14 +423,16 @@ def test_changed_content_is_re_evaluated_without_force() -> None:
         project = _create_project(session)
         page = _create_url(session, project=project)
 
-        first_run = evaluate_project_pages(
-            session=session,
+        first_run = _evaluate(
+            session,
+            session_factory,
             project_id=project.id,
             client=DeterministicLLMClient(),
             limit=1,
         )
-        unchanged_run = evaluate_project_pages(
-            session=session,
+        unchanged_run = _evaluate(
+            session,
+            session_factory,
             project_id=project.id,
             client=DeterministicLLMClient(),
             limit=1,
@@ -313,8 +443,9 @@ def test_changed_content_is_re_evaluated_without_force() -> None:
         snapshot.text_content = "Contact the admissions office for application questions."
         snapshot.source_hash = str(uuid4()).replace("-", "")
         session.flush()
-        changed_run = evaluate_project_pages(
-            session=session,
+        changed_run = _evaluate(
+            session,
+            session_factory,
             project_id=project.id,
             client=DeterministicLLMClient(),
             limit=1,
@@ -366,8 +497,9 @@ def test_running_evaluation_is_not_started_twice_without_force() -> None:
         )
         session.flush()
 
-        summaries = evaluate_project_pages(
-            session=session,
+        summaries = _evaluate(
+            session,
+            session_factory,
             project_id=project.id,
             client=DeterministicLLMClient(),
             limit=1,
@@ -432,8 +564,9 @@ def test_failed_evaluations_are_discarded_once_a_newer_run_exists() -> None:
         session.add(stale_failure)
         session.flush()
 
-        summaries = evaluate_project_pages(
-            session=session,
+        summaries = _evaluate(
+            session,
+            session_factory,
             project_id=project.id,
             client=DeterministicLLMClient(),
             limit=1,
@@ -451,8 +584,9 @@ def test_a_failed_run_stays_when_it_is_the_newest_one() -> None:
         project = _create_project(session)
         _create_url(session, project=project)
 
-        summaries = evaluate_project_pages(
-            session=session,
+        summaries = _evaluate(
+            session,
+            session_factory,
             project_id=project.id,
             client=FailingLLMClient(),
             limit=1,
@@ -468,7 +602,26 @@ def test_a_failed_run_stays_when_it_is_the_newest_one() -> None:
 def _build_session_factory():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
-    return sessionmaker(bind=engine, expire_on_commit=False)
+    raw_session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+
+    @contextmanager
+    def session_factory():
+        session = raw_session_factory()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    return session_factory
+
+
+def _evaluate(session, session_factory, **kwargs) -> list:
+    session.commit()
+    return evaluate_project_pages(session_factory=session_factory, **kwargs)
 
 
 def _create_project(session) -> Project:
