@@ -139,6 +139,7 @@ def find_eligible_pdf_document_ids(
             select(PdfDocument.id)
             .join(PdfDocumentSource, PdfDocumentSource.pdf_document_id == PdfDocument.id)
             .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.is_within_project_limit.is_(True))
             .where(PdfDocumentSource.source_page_id.in_(url_ids))
             .distinct()
             .order_by(PdfDocument.id)
@@ -487,6 +488,29 @@ class ContentAggregationEvaluator:
             )
             existing = _find_project_aggregate(session, project_id, input_hash)
             if existing is not None and existing.status == "completed" and not force:
+                if pipeline_run_id and existing.pipeline_run_id != pipeline_run_id:
+                    new_evaluation = ProjectContentEvaluationRun(
+                        project_id=project_id,
+                        pipeline_run_id=pipeline_run_id,
+                        page_evaluation_run_ids=list(existing.page_evaluation_run_ids),
+                        input_hash=input_hash,
+                        status="completed",
+                        provider=existing.provider,
+                        model=existing.model,
+                        prompt_template=existing.prompt_template,
+                        rendered_prompt=existing.rendered_prompt,
+                        raw_response=existing.raw_response,
+                        result_payload=dict(existing.result_payload) if existing.result_payload else {},
+                        final_score=existing.final_score,
+                        summary=existing.summary,
+                        gaps=list(existing.gaps) if existing.gaps else [],
+                        recommendations=list(existing.recommendations) if existing.recommendations else [],
+                        error_message=None,
+                        started_at=_now(),
+                        finished_at=_now(),
+                    )
+                    session.add(new_evaluation)
+                    return _project_summary(new_evaluation, reused=True)
                 return _project_summary(existing, reused=True)
 
             evaluation = existing or ProjectContentEvaluationRun(
@@ -666,6 +690,7 @@ def _linked_pdf_inputs(session: Session, project_id: UUID, url_id: UUID) -> list
             select(PdfDocument)
             .join(PdfDocumentSource, PdfDocumentSource.pdf_document_id == PdfDocument.id)
             .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.is_within_project_limit.is_(True))
             .where(PdfDocumentSource.source_page_id == url_id)
             .order_by(PdfDocument.pdf_url)
         ).all()

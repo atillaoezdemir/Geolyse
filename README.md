@@ -99,7 +99,7 @@ Only these stay on your machine, and all of them are disposable:
 
 | Volume | Contents |
 |--------|----------|
-| `prefect_data` | Prefect run history and work pools (SQLite) |
+| `prefect_postgres_data` | Prefect run history and work pools (PostgreSQL) |
 | `prefect_results` | Persisted Prefect task results |
 | `frontend_node_modules` | Frontend packages, when using the `frontend` container |
 
@@ -247,9 +247,10 @@ with get_session() as session:
 "
 ```
 
-Prefect keeps only its own run bookkeeping, in its built-in SQLite database on the `prefect_data`
-volume. Removing that volume clears flow-run history and nothing else; the worker re-registers
-its deployments on the next start.
+Prefect keeps only its own run bookkeeping in its separate PostgreSQL database on the
+`prefect_postgres_data` volume. It does not use `DATABASE_URL`. Set a unique, URL-safe
+`PREFECT_DB_PASSWORD` in `.env` before starting the stack. Removing that volume clears
+flow-run history and nothing else; the worker re-registers its deployments on the next start.
 
 ---
 

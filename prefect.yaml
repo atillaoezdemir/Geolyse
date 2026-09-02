@@ -22,3 +22,16 @@ deployments:
       work_queue_name: default
       job_variables: {}
     schedules: []
+  - name: formal-report
+    version: "1"
+    tags:
+      - geolyse
+      - formal-report
+    description: Generates an immutable formal PDF report from one completed project analysis.
+    entrypoint: services/pipeline/src/flows/formal_report_flow.py:formal_report_flow
+    parameters: {}
+    work_pool:
+      name: default-pool
+      work_queue_name: default
+      job_variables: {}
+    schedules: []

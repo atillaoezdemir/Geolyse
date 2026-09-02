@@ -187,6 +187,7 @@ class PdfLlmEvaluator:
                 select(PdfDocument)
                 .where(PdfDocument.id == pdf_document_id)
                 .where(PdfDocument.project_id == project_id)
+                .where(PdfDocument.is_within_project_limit.is_(True))
                 .limit(1)
             )
             if document is None:

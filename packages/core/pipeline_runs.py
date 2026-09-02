@@ -31,6 +31,7 @@ class PipelineStageName(str, enum.Enum):
     PAGE_CONTENT_AGGREGATION = "page_content_aggregation"
     PROJECT_CONTENT_AGGREGATION = "project_content_aggregation"
     COMPARISON_REPORT = "comparison_report"
+    FORMAL_REPORT_GENERATION = "formal_report_generation"
 
 
 class InvalidPipelineRunTransitionError(ValueError):
