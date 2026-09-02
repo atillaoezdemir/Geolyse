@@ -85,6 +85,7 @@ class PipelineRun(BaseModel):
     model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    thinking_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     estimated_cost: Mapped[Decimal | None] = mapped_column(Numeric(14, 6), nullable=True)
     cost_currency: Mapped[str | None] = mapped_column(String(3), nullable=True)

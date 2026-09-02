@@ -8,7 +8,6 @@ import { apiFetch } from "@/lib/auth";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { useProjects } from "@/hooks/use-project-data";
 
 type Criterion = {
   id: string;
@@ -56,10 +55,7 @@ export default function AiPipelineAdminPage() {
   const [config, setConfig] = useState<Config | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [error, setError] = useState<string>("");
-  const projects = useProjects();
-  const settingsHref = projects.data?.[0]
-    ? `/${locale}/projects/${projects.data[0].id}/settings`
-    : `/${locale}/projects`;
+  const settingsHref = `/${locale}/projects`;
 
   const loadConfig = useCallback(async () => {
     try {

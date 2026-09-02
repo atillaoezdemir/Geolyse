@@ -1,167 +1,51 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { 
-  ArrowLeft, 
-  Globe, 
-  Search, 
-  Zap, 
-  CheckCircle2, 
-  ArrowRight,
-  ShieldCheck,
-  Layout
-} from "lucide-react";
-import { cn } from "@/lib/utils";
-import { useParams, useRouter } from "next/navigation";
+import { FormEvent, useMemo, useState } from "react";
+import { ArrowLeft, Bot, FileText, Globe2, Save, Settings2 } from "lucide-react";
 import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
 
-export default function CreateProjectPage() {
-  const params = useParams();
+import { createProject } from "@/api/projects";
+import { triggerProjectAnalysis } from "@/api/pipelines";
+import type { ProjectCreate } from "@/api/types";
+
+const defaults = { max_urls: 200, max_depth: 4, max_pdfs: 10, max_pdfs_per_page: 3, respect_robots_txt: true, request_timeout: 10, retry_count: 2, concurrency_limit: 5 };
+
+export default function NewProjectPage() {
+  const { locale } = useParams<{ locale: string }>();
   const router = useRouter();
-  const locale = params.locale as string;
+  const de = locale === "de";
+  const copy = de
+    ? { back: "Zurück zu Projekten", title: "Neues Projekt", subtitle: "Definieren Sie den Analyseumfang. Alle Werte können später angepasst werden.", identity: "Projektidentität", scope: "Crawl-Umfang", limits: "Seiten- und PDF-Limits", technical: "Technische Einstellungen", save: "Entwurf speichern", start: "Speichern & Analyse starten", saving: "Wird gespeichert…", name: "Projektname", website: "Website-URL", sitemap: "Sitemap-URL", keywords: "Schlüsselwörter", hosts: "Erlaubte Hosts", include: "Einbezogene Pfade", exclude: "Ausgeschlossene Pfade", urls: "Max. URLs", depth: "Max. Tiefe", pdfs: "Max. PDFs", pdfsPerPage: "PDFs pro Seite", robots: "robots.txt beachten", timeout: "Timeout (Sek.)", retries: "Wiederholungen", concurrency: "Gleichzeitige Abrufe", hint: "Mehrere Werte durch Komma trennen." }
+    : { back: "Back to projects", title: "New project", subtitle: "Define the analysis scope. Every value can be changed later.", identity: "Project identity", scope: "Crawl scope", limits: "Page and PDF limits", technical: "Technical settings", save: "Save draft", start: "Save & start analysis", saving: "Saving…", name: "Project name", website: "Website URL", sitemap: "Sitemap URL", keywords: "Keywords", hosts: "Allowed hosts", include: "Included paths", exclude: "Excluded paths", urls: "Maximum URLs", depth: "Maximum depth", pdfs: "Maximum PDFs", pdfsPerPage: "PDFs per page", robots: "Respect robots.txt", timeout: "Timeout (seconds)", retries: "Retries", concurrency: "Concurrent requests", hint: "Separate multiple values with commas." };
+  const [form, setForm] = useState({ name: "", website_url: "", sitemap_url: "", keywords: "", allowed_hosts: "", include_path_prefixes: "/", exclude_path_prefixes: "", ...defaults });
+  const [pending, setPending] = useState<"draft" | "start" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const suggestedName = useMemo(() => { try { return new URL(form.website_url).hostname.replace(/^www\./, "").split(".")[0]?.replace(/[-_]/g, " ") ?? ""; } catch { return ""; } }, [form.website_url]);
+  const update = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((current) => ({ ...current, [key]: value }));
+  const list = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
 
-  const [url, setUrl] = useState("");
-  const [projectName, setProjectName] = useState("");
-  const [isVerifying, setIsVerifying] = useState(false);
-  const [isVerified, setIsVerified] = useState(false);
+  async function submit(event: FormEvent, action: "draft" | "start") {
+    event.preventDefault(); setPending(action); setError(null);
+    try {
+      const payload: ProjectCreate = { name: form.name.trim() || suggestedName || form.website_url, website_url: form.website_url.trim(), sitemap_url: form.sitemap_url.trim(), keywords: list(form.keywords), allowed_hosts: list(form.allowed_hosts), include_path_prefixes: list(form.include_path_prefixes), exclude_path_prefixes: list(form.exclude_path_prefixes), max_urls: form.max_urls, max_depth: form.max_depth, max_pdfs: form.max_pdfs, max_pdfs_per_page: form.max_pdfs_per_page, respect_robots_txt: form.respect_robots_txt, request_timeout: form.request_timeout, retry_count: form.retry_count, concurrency_limit: form.concurrency_limit };
+      const project = await createProject(payload);
+      if (action === "start") { const run = await triggerProjectAnalysis(project.id); router.push(`/${locale}/projects/${project.id}/analysis/${run.id}`); }
+      else router.push(`/${locale}/projects/${project.id}/overview`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Project could not be created."); } finally { setPending(null); }
+  }
 
-  // Auto-generate project name from URL
-  useEffect(() => {
-    if (url.includes(".")) {
-      const name = url.split(".")[1] || url.split(".")[0];
-      setProjectName(name.charAt(0).toUpperCase() + name.slice(1));
-    }
-  }, [url]);
-
-  const handleCreate = async () => {
-    setIsVerifying(true);
-    // Simulate real-time URL verification and project setup
-    setTimeout(() => {
-      setIsVerifying(false);
-      setIsVerified(true);
-      setTimeout(() => {
-        router.push(`/${locale}/projects/1`); // Redirect to the newly created project detail
-      }, 1000);
-    }, 2000);
-  };
-
-  const dict: any = {
-    tr: { back: "İptal Et", title: "Yeni Proje Başlat", sub: "Analiz etmek istediğiniz web sitesinin URL'sini girin.", url_label: "SİTE URL'Sİ", name_label: "PROJE ADI", start: "Analizi Başlat", verifying: "URL Doğrulanıyor...", success: "Proje Hazır!" },
-    en: { back: "Cancel", title: "Launch New Project", sub: "Enter the URL of the website you want to analyze.", url_label: "WEBSITE URL", name_label: "PROJECT NAME", start: "Start Analysis", verifying: "Verifying URL...", success: "Project Ready!" },
-    de: { back: "Abbrechen", title: "Neues Projekt starten", sub: "Geben Sie die URL der Website ein, die Sie analysieren möchten.", url_label: "WEBSITE-URL", name_label: "PROJEKTNAME", start: "Analyse starten", verifying: "URL wird verifiziert...", success: "Projekt bereit!" }
-  }[locale] || { back: "Cancel", title: "Launch New Project", sub: "Enter the URL of the website you want to analyze." };
-
-  return (
-    <div className="max-w-3xl mx-auto py-12 animate-in fade-in zoom-in duration-700">
-      {/* Top Bar */}
-      <div className="mb-12">
-        <Link 
-          href={`/${locale}/projects`}
-          className="inline-flex items-center gap-2 text-sm font-bold text-muted-foreground hover:text-rose-500 transition-colors group"
-        >
-          <ArrowLeft size={16} className="group-hover:-translate-x-1 transition-transform" />
-          {dict.back}
-        </Link>
-      </div>
-
-      <div className="bg-card border border-border rounded-[3rem] p-8 md:p-16 shadow-2xl shadow-primary/5 relative overflow-hidden">
-        {/* Decorative Background Elements */}
-        <div className="absolute top-0 right-0 w-64 h-64 bg-primary/5 blur-[100px] -mr-32 -mt-32" />
-        <div className="absolute bottom-0 left-0 w-64 h-64 bg-accent/5 blur-[100px] -ml-32 -mb-32" />
-
-        <div className="relative space-y-12">
-          {/* Header */}
-          <div className="text-center space-y-4">
-            <div className="inline-flex size-20 rounded-[2rem] bg-primary/10 text-primary items-center justify-center mb-4 animate-bounce-subtle">
-              <Zap size={40} fill="currentColor" />
-            </div>
-            <h1 className="text-4xl font-black text-foreground tracking-tight uppercase">{dict.title}</h1>
-            <p className="text-muted-foreground font-medium text-lg max-w-md mx-auto leading-relaxed">
-              {dict.sub}
-            </p>
-          </div>
-
-          {/* Form Content */}
-          <div className="space-y-8">
-            <div className="space-y-3">
-              <label className="text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground ml-2">
-                {dict.url_label}
-              </label>
-              <div className="relative group">
-                <Globe className="absolute left-6 top-1/2 -translate-y-1/2 text-muted-foreground group-focus-within:text-primary transition-colors" size={20} />
-                <input 
-                  type="text" 
-                  placeholder="https://example.com"
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  className="w-full h-20 bg-background border-2 border-border rounded-[2rem] pl-16 pr-6 text-xl font-bold focus:ring-8 focus:ring-primary/5 focus:border-primary outline-none transition-all placeholder:opacity-30"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4">
-              <div className="space-y-3">
-                <label className="text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground ml-2">
-                  {dict.name_label}
-                </label>
-                <div className="relative group">
-                  <Layout className="absolute left-6 top-1/2 -translate-y-1/2 text-muted-foreground group-focus-within:text-primary transition-colors" size={20} />
-                  <input 
-                    type="text" 
-                    value={projectName}
-                    onChange={(e) => setProjectName(e.target.value)}
-                    className="w-full h-16 bg-background/50 border border-border rounded-2xl pl-16 pr-6 text-base font-bold focus:border-primary outline-none transition-all"
-                  />
-                </div>
-              </div>
-              
-              <div className="flex flex-col justify-end">
-                <button 
-                  disabled={!url || isVerifying || isVerified}
-                  onClick={handleCreate}
-                  className={cn(
-                    "w-full h-16 rounded-2xl font-black uppercase tracking-wider text-sm transition-all duration-500 flex items-center justify-center gap-3 shadow-xl overflow-hidden relative",
-                    isVerified 
-                      ? "bg-emerald-500 text-white" 
-                      : "bg-primary text-primary-foreground hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:grayscale"
-                  )}
-                >
-                  {isVerifying ? (
-                    <>
-                      <div className="size-5 border-2 border-primary-foreground/30 border-t-primary-foreground rounded-full animate-spin" />
-                      {dict.verifying}
-                    </>
-                  ) : isVerified ? (
-                    <>
-                      <CheckCircle2 size={20} />
-                      {dict.success}
-                    </>
-                  ) : (
-                    <>
-                      {dict.start}
-                      <ArrowRight size={20} className="group-hover:translate-x-1 transition-transform" />
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Quick Tips */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-8">
-            {[
-              { icon: ShieldCheck, label: "Secure Scan" },
-              { icon: Zap, label: "Instant Results" },
-              { icon: Search, label: "SEO Optimized" }
-            ].map((tip, i) => (
-              <div key={i} className="flex items-center justify-center gap-2 p-4 bg-muted/30 rounded-2xl border border-border/50 text-[10px] font-black uppercase tracking-widest text-muted-foreground">
-                <tip.icon size={14} className="text-primary" />
-                {tip.label}
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+  return <form className="mx-auto max-w-5xl space-y-7" onSubmit={(event) => void submit(event, "draft")}>
+    <header className="flex flex-wrap items-end justify-between gap-4"><div><Link href={`/${locale}/projects`} className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-primary"><ArrowLeft size={16} />{copy.back}</Link><h1 className="mt-4 text-3xl font-semibold tracking-tight">{copy.title}</h1><p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">{copy.subtitle}</p></div><div className="rounded-2xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-primary"><Bot className="mr-2 inline" size={16} />GEOlyse</div></header>
+    <Section icon={Globe2} title={copy.identity}><Field label={copy.name}><input required value={form.name} placeholder={suggestedName || "University website"} onChange={(event) => update("name", event.target.value)} /></Field><Field label={copy.website}><input required type="url" placeholder="https://www.example.edu" value={form.website_url} onChange={(event) => update("website_url", event.target.value)} /></Field><Field label={copy.sitemap}><input type="url" placeholder="https://www.example.edu/sitemap.xml" value={form.sitemap_url} onChange={(event) => update("sitemap_url", event.target.value)} /></Field><Field label={copy.keywords} hint={copy.hint}><input value={form.keywords} onChange={(event) => update("keywords", event.target.value)} /></Field></Section>
+    <Section icon={Settings2} title={copy.scope}><Field label={copy.hosts} hint={copy.hint}><input placeholder="www.example.edu, example.edu" value={form.allowed_hosts} onChange={(event) => update("allowed_hosts", event.target.value)} /></Field><Field label={copy.include} hint={copy.hint}><input value={form.include_path_prefixes} onChange={(event) => update("include_path_prefixes", event.target.value)} /></Field><Field label={copy.exclude} hint={copy.hint}><input placeholder="/admin, /login" value={form.exclude_path_prefixes} onChange={(event) => update("exclude_path_prefixes", event.target.value)} /></Field></Section>
+    <Section icon={FileText} title={copy.limits}><NumberField label={copy.urls} value={form.max_urls} min={1} onChange={(value) => update("max_urls", value)} /><NumberField label={copy.depth} value={form.max_depth} min={0} onChange={(value) => update("max_depth", value)} /><NumberField label={copy.pdfs} value={form.max_pdfs} min={0} onChange={(value) => update("max_pdfs", value)} /><NumberField label={copy.pdfsPerPage} value={form.max_pdfs_per_page} min={0} onChange={(value) => update("max_pdfs_per_page", value)} /></Section>
+    <Section icon={Settings2} title={copy.technical}><label className="flex min-h-12 items-center justify-between rounded-xl border bg-background px-4 text-sm font-medium"><span>{copy.robots}</span><input checked={form.respect_robots_txt} type="checkbox" className="size-4 accent-primary" onChange={(event) => update("respect_robots_txt", event.target.checked)} /></label><NumberField label={copy.timeout} value={form.request_timeout} min={1} onChange={(value) => update("request_timeout", value)} /><NumberField label={copy.retries} value={form.retry_count} min={0} onChange={(value) => update("retry_count", value)} /><NumberField label={copy.concurrency} value={form.concurrency_limit} min={1} onChange={(value) => update("concurrency_limit", value)} /></Section>
+    {error ? <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</p> : null}
+    <footer className="flex flex-wrap justify-end gap-3 border-t pt-6"><button disabled={pending !== null} className="inline-flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium hover:bg-muted disabled:opacity-50" type="submit"><Save size={16} />{pending === "draft" ? copy.saving : copy.save}</button><button disabled={pending !== null} onClick={(event) => void submit(event, "start")} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50" type="button"><Bot size={16} />{pending === "start" ? copy.saving : copy.start}</button></footer>
+  </form>;
 }
+
+function Section({ icon: Icon, title, children }: { icon: typeof Globe2; title: string; children: React.ReactNode }) { return <section className="rounded-3xl border bg-card p-5 shadow-sm sm:p-7"><h2 className="mb-5 flex items-center gap-2 text-lg font-semibold"><span className="rounded-lg bg-primary/10 p-2 text-primary"><Icon size={17} /></span>{title}</h2><div className="grid gap-4 md:grid-cols-2">{children}</div></section>; }
+function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) { return <label className="grid gap-2 text-sm font-medium"><span>{label}</span>{children}{hint ? <span className="text-xs font-normal text-muted-foreground">{hint}</span> : null}</label>; }
+function NumberField({ label, value, min, onChange }: { label: string; value: number; min: number; onChange: (value: number) => void }) { return <Field label={label}><input className="w-full" min={min} type="number" value={value} onChange={(event) => onChange(Number(event.target.value))} /></Field>; }

@@ -62,6 +62,9 @@ class PdfDocument(BaseModel):
         default=PdfDocumentStatus.PENDING,
     )
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # A project keeps a bounded PDF library. Documents outside this limit are retained
+    # for traceability, but must not enter extraction, LLM evaluation, or scoring.
+    is_within_project_limit: Mapped[bool] = mapped_column(nullable=False, default=True, index=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     processing_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

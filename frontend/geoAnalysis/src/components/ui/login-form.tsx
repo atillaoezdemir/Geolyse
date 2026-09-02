@@ -93,7 +93,7 @@ export function SmokeyBackground({
   const [isHovering, setIsHovering] = useState(false);
 
   // Dynamic theme-aware color (Glassdoor Palette)
-  const activeColor = color || (theme === "dark" ? "#2EB19F" : "#3D9A8B");
+  const activeColor = color || (theme === "dark" ? "#ff792a" : "#f26422");
 
   // Helper to convert hex color to RGB (0-1 range)
   const hexToRgb = (hex: string): [number, number, number] => {

@@ -23,5 +23,9 @@ export async function apiJson<T>(path: string, init: RequestInit = {}): Promise<
     }
     throw new ApiError(message, response.status);
   }
+  if (response.status === 204) {
+    return undefined as unknown as T;
+  }
   return response.json() as Promise<T>;
 }
+

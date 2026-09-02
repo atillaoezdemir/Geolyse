@@ -35,6 +35,24 @@ export interface Project {
   status: ProjectStatus;
 }
 
+export interface ProjectCreate {
+  name: string;
+  website_url: string;
+  sitemap_url?: string;
+  keywords?: string[];
+  allowed_hosts?: string[];
+  include_path_prefixes?: string[];
+  exclude_path_prefixes?: string[];
+  max_urls?: number;
+  max_depth?: number;
+  max_pdfs?: number;
+  max_pdfs_per_page?: number;
+  respect_robots_txt?: boolean;
+  request_timeout?: number;
+  retry_count?: number;
+  concurrency_limit?: number;
+}
+
 export interface ProjectAnalysisSummary {
   project: Project;
   urls: {
@@ -70,10 +88,49 @@ export interface PipelineRunSummary {
   urls_processed: number;
   pdfs_discovered: number;
   pdfs_parsed: number;
+  pdfs_reused: number;
   pages_sent_to_llm: number;
+  pages_reused: number;
   error_count: number;
   provider: string | null;
   model: string | null;
+}
+
+export interface PipelineRunStage {
+  id: string;
+  name: string;
+  status: PipelineRunStatus | "SKIPPED";
+  attempt: number;
+  prefect_flow_run_id: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  metrics: Record<string, unknown>;
+  error_count: number;
+  failure_reason: string | null;
+}
+
+export interface PipelineRun extends PipelineRunSummary {
+  pipeline: string;
+  prefect_flow_run_id: string | null;
+  project_id: string | null;
+  error_type: string | null;
+  error_message: string | null;
+  config: Record<string, unknown>;
+  result_summary: Record<string, unknown>;
+  input_tokens: number;
+  output_tokens: number;
+  thinking_tokens: number;
+  total_tokens: number;
+  estimated_cost: number | null;
+  cost_currency: string | null;
+  stages: PipelineRunStage[];
+}
+
+export interface PipelineRunTrigger {
+  id: string;
+  pipeline: string;
+  status: PipelineRunStatus;
+  prefect_flow_run_id: string | null;
 }
 
 export interface ProjectReportSummary {
@@ -115,11 +172,86 @@ export interface ProjectScoreHistory {
   points: HistoricalScorePoint[];
 }
 
+export interface ProjectDashboardAnalytics {
+  project_id: string;
+  current_evaluation_run_id: string | null;
+  previous_evaluation_run_id: string | null;
+  current_score: number | null;
+  previous_score: number | null;
+  score_delta: number | null;
+  current_page_count: number;
+  previous_page_count: number;
+  current_pdf_average: number | null;
+  previous_pdf_average: number | null;
+  current_pdf_count: number;
+  previous_pdf_count: number;
+  current_open_recommendations: number;
+  previous_open_recommendations: number | null;
+  score_bands: Array<{ label: string; count: number }>;
+  page_movers: Array<{ page_id: string; title: string | null; url: string; previous_score: number | null; current_score: number | null; delta: number | null }>;
+}
+
+export interface WorkspaceProjectRunPoint {
+  analysis_at: string;
+  score: number | null;
+}
+
+export interface WorkspaceProjectSummary {
+  project: Pick<Project, "id" | "name" | "domain" | "website_url">;
+  score: number | null;
+  previous_score: number | null;
+  score_delta: number | null;
+  scored_pages: number;
+  total_pages: number;
+  score_coverage: number | null;
+  urls_done: number;
+  urls_total: number;
+  urls_failed: number;
+  pdfs_parsed: number;
+  pdfs_total: number;
+  pdfs_failed: number;
+  pdf_score_average: number | null;
+  open_actions: number;
+  high_priority_actions: number;
+  latest_run_status: string | null;
+  latest_run_stage: string | null;
+  latest_run_at: string | null;
+  history: WorkspaceProjectRunPoint[];
+}
+
+export interface WorkspaceOverview {
+  project_count: number;
+  portfolio_score: number | null;
+  scored_pages: number;
+  total_pages: number;
+  score_coverage: number | null;
+  active_analyses: number;
+  crawl_pdf_failures: number;
+  open_actions: number;
+  high_priority_actions: number;
+  projects: WorkspaceProjectSummary[];
+}
+
 export type ProjectUpdate = Partial<
   Pick<
     Project,
     "name" | "website_url" | "sitemap_url" | "status" | "keywords" | "scan_interval_minutes"
   >
+>;
+
+export type ProjectCrawlConfig = Pick<
+  Project,
+  | "allowed_hosts"
+  | "include_path_prefixes"
+  | "exclude_path_prefixes"
+  | "max_urls"
+  | "max_depth"
+  | "max_pdfs"
+  | "max_pdfs_per_page"
+  | "respect_robots_txt"
+  | "request_timeout"
+  | "retry_count"
+  | "concurrency_limit"
 >;
 
 export interface RecommendationTask {
@@ -182,4 +314,376 @@ export interface RecommendationTaskUpdate {
 export interface PageAnalysisTrigger {
   pipeline_run_id: string;
   status: PipelineRunStatus;
+}
+
+export type ScoreStatus = "completed" | "partial" | "pending" | "failed" | "not_available";
+
+export type ReportRecommendation = string | {
+  priority?: "low" | "medium" | "high" | "unknown";
+  recommendation?: string;
+  reason?: string;
+};
+
+export interface ReportPdfOverview {
+  status: string;
+  pdf_count: number;
+  completed_count: number;
+  overall_score: number | null;
+  summary: string | null;
+  strengths: string[];
+  gaps: string[];
+  recommendations: ReportRecommendation[];
+}
+
+export interface ReportPageContentEvaluation {
+  evaluation_run_id: string;
+  status: string;
+  score: number | null;
+  summary: string | null;
+  html_strengths: string[];
+  html_gaps: string[];
+  pdf_contributions: string[];
+  cross_content_issues: string[];
+  recommendations: ReportRecommendation[];
+  provider: string;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  linked_pdf_count: number;
+  included_pdf_count: number;
+  unavailable_pdf_count: number;
+}
+
+export interface ReportProjectContentEvaluation {
+  evaluation_run_id: string;
+  status: string;
+  score: number | null;
+  summary: string | null;
+  strongest_topics: string[];
+  recurring_gaps: string[];
+  prioritized_recommendations: ReportRecommendation[];
+  page_count: number;
+  provider: string;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  requested_page_count: number;
+  included_page_count: number;
+  unavailable_page_count: number;
+}
+
+export interface ReportPdfEvaluation {
+  evaluation_run_id: string | null;
+  pdf_document_id: string;
+  title: string | null;
+  url: string;
+  status: string;
+  score: number | null;
+  summary: string | null;
+  strengths: string[];
+  gaps: string[];
+  recommendations: ReportRecommendation[];
+  extraction_quality_issues: string[];
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  error_message: string | null;
+}
+
+export interface ReportPdfRow {
+  pdf_document_id: string;
+  url: string;
+  title: string | null;
+  file_name: string | null;
+  document_status: string;
+  score_status: ScoreStatus;
+  score: number | null;
+  page_count: number | null;
+  source_page_count: number;
+  fetched_at: string | null;
+  extraction_complete: boolean;
+  has_ocr: boolean;
+  error_message: string | null;
+}
+
+export interface ReportPdfList {
+  project: Pick<Project, "id" | "name" | "domain" | "website_url">;
+  total: number;
+  limit: number;
+  offset: number;
+  status_counts: {
+    total: number;
+    pending: number;
+    processing: number;
+    done: number;
+    failed: number;
+    scored: number;
+  };
+  score_average: number | null;
+  documents: ReportPdfRow[];
+}
+
+export interface ReportPdfDetail extends ReportPdfRow {
+  final_url: string | null;
+  content_type: string | null;
+  content_length: number | null;
+  confidence: number | null;
+  pages_needing_ocr: number[];
+  pages_ocr_processed: number[];
+  pages_with_tables: number[];
+  pages_with_columns: number[];
+  is_complex_layout: boolean;
+  has_encoding_issues: boolean;
+  evaluation: ReportPdfEvaluation | null;
+  source_pages: Array<{
+    page_id: string;
+    url: string;
+    title: string | null;
+    anchor_text: string | null;
+  }>;
+}
+
+export interface ReportPage {
+  page_id: string;
+  url: string;
+  title: string | null;
+  h1: string | null;
+  status: string;
+  last_crawled: string | null;
+  last_analyzed: string | null;
+  score: number | null;
+  stars: number | null;
+  content_type: string | null;
+  summary: string | null;
+  gaps: string[];
+  score_status: ScoreStatus;
+  pdf_overview: ReportPdfOverview | null;
+  page_content_evaluation: ReportPageContentEvaluation | null;
+  open_recommendation_count: number;
+  highest_recommendation_priority: string | null;
+}
+
+export interface ReportPageDetail extends ReportPage {
+  content_preview: string | null;
+  error: string | null;
+  provider: string | null;
+  model: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  recommended_actions: string[];
+  criteria: Array<{
+    criterion_code: string | null;
+    criterion_name: string | null;
+    score: number | null;
+    score_max: number | null;
+    normalized_score: number | null;
+    summary: string | null;
+    gaps: string[];
+    recommendations: string[];
+  }>;
+  steps: Array<{
+    step_code: string;
+    criterion_code: string | null;
+    status: string;
+    parse_status: string | null;
+    score: number | null;
+    score_max: number | null;
+    prompt_template: string;
+    rendered_prompt: string;
+    raw_response: string | null;
+    parsed_output: Record<string, unknown> | null;
+  }>;
+  linked_pdf_evaluations: ReportPdfEvaluation[];
+  page_audit: {
+    audit_run_id: string;
+    status: string;
+    audit_version: string;
+    declared_language: string | null;
+    detected_language: string | null;
+    language_confidence: number | null;
+    completed_at: string | null;
+    valid_count: number;
+    missing_count: number;
+    not_applicable_count: number;
+    signals: Array<{
+      signal_key: string;
+      instance_key: string;
+      status: string;
+      detector: string;
+      evidence_excerpt: string | null;
+      details: Record<string, unknown>;
+    }>;
+  } | null;
+  score_provenance: {
+    source: "html_pdf" | "html" | "unavailable";
+    overall_score: number | null;
+    criteria_score_average: number | null;
+    scored_criteria_count: number;
+    total_criteria_count: number;
+    explanation: string;
+  };
+  actions: Array<{
+    id: string;
+    source: string;
+    title: string;
+    problem: string;
+    recommendation: string | null;
+    priority: string;
+    evidence_excerpt: string | null;
+    criterion_code: string | null;
+    step_code: string | null;
+  }>;
+}
+
+export interface ReportPageList {
+  project: Pick<Project, "id" | "name" | "domain" | "website_url">;
+  status_counts: {
+    total: number;
+    pending: number;
+    processing: number;
+    done: number;
+    failed: number;
+    scored: number;
+  };
+  project_score: number | null;
+  project_stars: number | null;
+  aggregate_score: number | null;
+  scored_pages: number;
+  total_pages: number;
+  project_total_pages: number;
+  page_score_sum: number;
+  page_score_average: number | null;
+  page_score_count: number;
+  limit: number;
+  offset: number;
+  sort_by: string;
+  sort_direction: string;
+  pages: ReportPage[];
+  project_content_evaluation: ReportProjectContentEvaluation | null;
+}
+
+export type FormalReportLanguage = "en" | "de";
+export type FormalReportStatus = "queued" | "generating" | "completed" | "failed";
+
+export interface FormalReport {
+  id: string;
+  project_id: string;
+  source_pipeline_run_id: string;
+  generation_pipeline_run_id: string;
+  language: FormalReportLanguage;
+  status: FormalReportStatus;
+  document_number: string;
+  archive_version: number;
+  created_at: string;
+  file_name: string | null;
+  generated_at: string | null;
+  error_message: string | null;
+  provider: string | null;
+  model: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  thinking_tokens: number;
+  total_tokens: number;
+  estimated_cost: number | string | null;
+  cost_currency: string | null;
+  download_url: string | null;
+  preview_url: string | null;
+}
+
+export interface BenchmarkClusterMember {
+  project_id: string;
+  name: string;
+  domain: string;
+  website_url: string;
+  role: "primary" | "competitor";
+  sort_order: number;
+}
+
+export interface BenchmarkCluster {
+  id: string;
+  name: string;
+  description: string | null;
+  preset_key: string | null;
+  members: BenchmarkClusterMember[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BenchmarkPresetUniversity {
+  name: string;
+  domain: string;
+  website_url: string;
+  sitemap_url?: string;
+  role: "primary" | "competitor";
+}
+
+export interface BenchmarkPresetTemplate {
+  preset_key: string;
+  title: string;
+  description: string;
+  category: string;
+  suggested_projects: BenchmarkPresetUniversity[];
+}
+
+export interface BenchmarkLeaderboardItem {
+  project_id: string;
+  name: string;
+  domain: string;
+  website_url: string;
+  role: "primary" | "competitor";
+  sort_order: number;
+  overall_score: number;
+  star_rating: number;
+  total_pages: number;
+  status: "completed" | "running" | "queued" | "failed" | "not_analyzed" | "ready" | string;
+  latest_pipeline_run_id?: string | null;
+  latest_stage?: string | null;
+  error_message?: string | null;
+  criteria: Record<string, number>;
+  categories: Record<string, { name: string; score: number; count: number }>;
+}
+
+export interface BenchmarkRadarOverlay {
+  criterion_code: string;
+  criterion_name: string;
+  scores: Record<string, number>;
+}
+
+export interface BenchmarkCategoryComparison {
+  category_code: string;
+  category_name: string;
+  project_scores: Record<string, { score: number; count: number }>;
+}
+
+export interface BenchmarkPageDuel {
+  match_id: string;
+  match_type: string;
+  primary_page: {
+    id: string;
+    url: string;
+    title: string;
+    score: number;
+  };
+  competitor_page: {
+    id: string;
+    project_id: string;
+    url: string;
+    title: string;
+    score: number;
+  };
+  winner: "primary" | "competitor";
+  notes: string | null;
+}
+
+export interface BenchmarkClusterAnalytics {
+  cluster_id: string;
+  name: string;
+  description: string | null;
+  preset_key: string | null;
+  leaderboard: BenchmarkLeaderboardItem[];
+  radar_overlay: BenchmarkRadarOverlay[];
+  category_benchmarks: BenchmarkCategoryComparison[];
+  page_duels: BenchmarkPageDuel[];
 }

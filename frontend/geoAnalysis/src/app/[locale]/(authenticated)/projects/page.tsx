@@ -1,34 +1,15 @@
 "use client";
 
-import { Globe } from "lucide-react";
+import { Globe2, Plus, Search } from "lucide-react";
 import Link from "next/link";
+import { useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-
 import { ResourceState, formatTimestamp } from "@/components/project/resource-state";
 import { useProjects } from "@/hooks/use-project-data";
 
 export default function ProjectsPage() {
-  const { locale } = useParams<{ locale: string }>();
-  const projects = useProjects();
-  if (projects.isLoading || projects.error || !projects.data?.length) {
-    return <ResourceState loading={projects.isLoading} error={projects.error} empty={!projects.isLoading && !projects.error && projects.data?.length === 0} onRetry={projects.reload} />;
-  }
-  return (
-    <div className="space-y-6">
-      <div><h1 className="text-3xl font-bold">Projects</h1><p className="mt-1 text-muted-foreground">Universities configured for analysis.</p></div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        {projects.data.map((project) => (
-          <article key={project.id} className="rounded-lg border p-5">
-            <div className="flex items-start justify-between gap-4">
-              <div><Globe size={18} className="text-primary" /><h2 className="mt-3 text-xl font-semibold">{project.name}</h2><p className="text-sm text-muted-foreground">{project.domain}</p></div>
-              <span className="rounded-full border px-3 py-1 text-xs">{project.status}</span>
-            </div>
-            <p className="mt-5 text-sm text-muted-foreground">Last scan: {formatTimestamp(project.last_scan_at)}</p>
-            <p className="mt-2 text-sm text-muted-foreground">{project.keywords.length} configured keywords</p>
-            <Link className="mt-5 inline-flex rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground" href={`/${locale}/projects/${project.id}/overview`}>Open project</Link>
-          </article>
-        ))}
-      </div>
-    </div>
-  );
+  const { locale } = useParams<{ locale: string }>(); const projects = useProjects(); const [query, setQuery] = useState(""); const [status, setStatus] = useState("all");
+  const filtered = useMemo(() => (projects.data || []).filter((project) => (status === "all" || project.status === status) && `${project.name} ${project.domain}`.toLowerCase().includes(query.toLowerCase())), [projects.data, query, status]);
+  if (projects.isLoading || projects.error) return <ResourceState loading={projects.isLoading} error={projects.error} onRetry={projects.reload} />;
+  return <div className="space-y-7"><header className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-sm font-medium text-primary">Portfolio</p><h1 className="mt-1 text-3xl font-semibold">Projects</h1><p className="mt-2 text-sm text-muted-foreground">University websites configured for content intelligence.</p></div><Link href={`/${locale}/projects/new`} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground"><Plus size={16} />New project</Link></header><section className="flex flex-wrap gap-3"><label className="relative min-w-64 flex-1"><Search className="absolute left-3 top-3 text-muted-foreground" size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search projects" className="w-full pl-9" /></label><select value={status} onChange={(event) => setStatus(event.target.value)} className="min-w-36"><option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="archived">Archived</option></select></section>{filtered.length ? <section className="grid gap-4 lg:grid-cols-2">{filtered.map((project) => <article key={project.id} className="rounded-3xl border bg-card p-6 shadow-sm"><div className="flex items-start justify-between gap-4"><span className="rounded-2xl bg-primary/10 p-3 text-primary"><Globe2 size={20} /></span><span className="rounded-full bg-muted px-2.5 py-1 text-xs capitalize text-muted-foreground">{project.status}</span></div><h2 className="mt-6 text-xl font-semibold">{project.name}</h2><p className="mt-1 text-sm text-muted-foreground">{project.domain}</p><div className="mt-6 grid grid-cols-2 gap-3 rounded-2xl bg-muted/60 p-4 text-sm"><div><p className="text-xs text-muted-foreground">Crawl scope</p><p className="mt-1 font-medium">{project.max_urls} URLs · depth {project.max_depth}</p></div><div><p className="text-xs text-muted-foreground">Last scan</p><p className="mt-1 font-medium">{formatTimestamp(project.last_scan_at, locale)}</p></div></div><Link className="mt-6 inline-flex items-center text-sm font-medium text-primary hover:underline" href={`/${locale}/projects/${project.id}/overview`}>Open workspace →</Link></article>)}</section> : <ResourceState loading={false} error={null} empty />}</div>;
 }

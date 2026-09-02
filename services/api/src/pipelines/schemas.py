@@ -19,7 +19,6 @@ class PipelineRunCreateRequestDto(BaseModel):
     domain: str | None = None
     discovery_limit: int | None = Field(default=None, ge=1)
     worker_limit: int | None = Field(default=None, ge=1)
-    classification_limit: int | None = Field(default=None, ge=1)
     ai_limit: int | None = Field(default=None, ge=1, le=100)
     run_ai: bool = True
     force_ai: bool = False
@@ -91,12 +90,15 @@ class PipelineRunResponseDto(BaseModel):
     urls_processed: int = 0
     pdfs_discovered: int = 0
     pdfs_parsed: int = 0
+    pdfs_reused: int = 0
     pages_sent_to_llm: int = 0
+    pages_reused: int = 0
     error_count: int = 0
     provider: str | None = None
     model: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
+    thinking_tokens: int = 0
     total_tokens: int = 0
     estimated_cost: Decimal | None = None
     cost_currency: str | None = None
@@ -108,6 +110,17 @@ class PipelineRunResponseDto(BaseModel):
         pipeline_run: PipelineRun,
         stages: list[PipelineRunStage] | None = None,
     ) -> Self:
+        stage_rows = stages or []
+        pdf_stage_metrics = next(
+            (stage.metrics or {} for stage in stage_rows if stage.stage_name == "pdf_processing"),
+            {},
+        )
+        reusable_page_stages = {"llm_evaluation", "page_content_aggregation"}
+        pages_reused = sum(
+            int((stage.metrics or {}).get("reused_count") or 0)
+            for stage in stage_rows
+            if stage.stage_name in reusable_page_stages
+        )
         return cls(
             id=str(pipeline_run.id),
             pipeline=pipeline_run.pipeline_name,
@@ -128,14 +141,17 @@ class PipelineRunResponseDto(BaseModel):
             urls_processed=pipeline_run.urls_processed,
             pdfs_discovered=pipeline_run.pdfs_discovered,
             pdfs_parsed=pipeline_run.pdfs_parsed,
+            pdfs_reused=int(pdf_stage_metrics.get("reused_snapshot_pdf_count") or 0),
             pages_sent_to_llm=pipeline_run.pages_sent_to_llm,
+            pages_reused=pages_reused,
             error_count=pipeline_run.error_count,
             provider=pipeline_run.provider,
             model=pipeline_run.model,
             input_tokens=pipeline_run.input_tokens,
             output_tokens=pipeline_run.output_tokens,
+            thinking_tokens=pipeline_run.thinking_tokens,
             total_tokens=pipeline_run.total_tokens,
             estimated_cost=pipeline_run.estimated_cost,
             cost_currency=pipeline_run.cost_currency,
-            stages=[PipelineRunStageResponseDto.from_model(stage) for stage in stages or []],
+            stages=[PipelineRunStageResponseDto.from_model(stage) for stage in stage_rows],
         )

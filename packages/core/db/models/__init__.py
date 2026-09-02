@@ -1,13 +1,13 @@
 # packages/core/db/models/__init__.py
 
-# Models are imported explicitly from their own modules.
-
-# packages/core/db/models/__init__.py
-
 from __future__ import annotations
 
 from packages.core.db.models.AdminUser import AdminUser
 from packages.core.db.models.AuthSession import AuthSession
+from packages.core.db.models.FormalReport import FormalReport, FormalReportLanguage, FormalReportStatus
+from packages.core.db.models.BenchmarkCluster import BenchmarkCluster
+from packages.core.db.models.BenchmarkClusterProject import BenchmarkClusterProject
+from packages.core.db.models.BenchmarkPageMatch import BenchmarkPageMatch
 from packages.core.db.models.LLMContentType import LLMContentType
 from packages.core.db.models.LLMContentTypeCriterion import LLMContentTypeCriterion
 from packages.core.db.models.LLMCriterion import LLMCriterion
@@ -41,14 +41,17 @@ from packages.core.pipeline_runs import PipelineRunStageStatus, PipelineRunStatu
 __all__ = [
     "AdminUser",
     "AuthSession",
+    "FormalReport",
+    "FormalReportLanguage",
+    "FormalReportStatus",
+    "BenchmarkCluster",
+    "BenchmarkClusterProject",
+    "BenchmarkPageMatch",
     "LLMContentType",
     "LLMContentTypeCriterion",
     "LLMCriterion",
     "LLMCriterionStep",
     "LLMPageEvaluationRun",
-    "LLMStepResult",
-    "LLMStepRun",
-    "LLMCriterion",
     "LLMStepResult",
     "LLMStepRun",
     "LLMStepRunMode",

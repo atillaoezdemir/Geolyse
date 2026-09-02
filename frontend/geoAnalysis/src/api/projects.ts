@@ -2,13 +2,24 @@ import { apiJson } from "@/api/client";
 import type {
   Project,
   ProjectAnalysisSummary,
+  ProjectCreate,
   ProjectReportSummary,
   ProjectScoreHistory,
+  ProjectDashboardAnalytics,
   ProjectUpdate,
+  ProjectCrawlConfig,
 } from "@/api/types";
 
 export function listProjects(): Promise<Project[]> {
   return apiJson<Project[]>("/projects/");
+}
+
+export function createProject(values: ProjectCreate): Promise<Project> {
+  return apiJson<Project>("/projects/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(values),
+  });
 }
 
 export function getProject(projectId: string): Promise<Project> {
@@ -27,6 +38,10 @@ export function getProjectScoreHistory(projectId: string): Promise<ProjectScoreH
   return apiJson<ProjectScoreHistory>(`/reports/projects/${projectId}/score-history`);
 }
 
+export function getProjectDashboardAnalytics(projectId: string): Promise<ProjectDashboardAnalytics> {
+  return apiJson<ProjectDashboardAnalytics>(`/reports/projects/${projectId}/dashboard-analytics`);
+}
+
 export function updateProject(projectId: string, values: ProjectUpdate): Promise<Project> {
   return apiJson<Project>(`/projects/${projectId}`, {
     method: "PATCH",
@@ -34,3 +49,21 @@ export function updateProject(projectId: string, values: ProjectUpdate): Promise
     body: JSON.stringify(values),
   });
 }
+
+export function updateProjectCrawlConfig(
+  projectId: string,
+  values: ProjectCrawlConfig,
+): Promise<Project> {
+  return apiJson<Project>(`/projects/${projectId}/crawl-config`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(values),
+  });
+}
+
+export function deleteProject(projectId: string): Promise<void> {
+  return apiJson<void>(`/projects/${projectId}`, {
+    method: "DELETE",
+  });
+}
+

@@ -17,7 +17,6 @@ export function LoginControls({ locale, dict }: { locale: string; dict: any }) {
   }, []);
 
   const languages = [
-    { code: "tr", flag: "🇹🇷", label: "Türkçe" },
     { code: "en", flag: "🇺🇸", label: "English" },
     { code: "de", flag: "🇩🇪", label: "Deutsch" },
   ];

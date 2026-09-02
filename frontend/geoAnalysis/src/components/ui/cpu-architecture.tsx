@@ -19,10 +19,8 @@ const CpuArchitecture = ({
   height = "100%",
   text = "GEO-CPU",
   showCpuConnections = true,
-  animateText = true,
   lineMarkerSize = 18,
   animateLines = true,
-  animateMarkers = true,
 }: CpuArchitectureSvgProps) => {
   return (
     <svg

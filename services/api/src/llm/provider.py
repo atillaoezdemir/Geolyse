@@ -45,7 +45,7 @@ class GeminiProviderConfig:
     def from_env(cls) -> "GeminiProviderConfig":
         return cls(
             api_key=_read_non_empty_env("GEMINI_API_KEY"),
-            model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash"),
+            model=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
             endpoint=os.getenv(
                 "GEMINI_API_URL",
                 "https://generativelanguage.googleapis.com/v1beta/interactions",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse, urlunparse
 from uuid import UUID
@@ -13,6 +14,7 @@ from packages.core.db.models.PdfDocument import PdfDocument, PdfDocumentStatus
 from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.URL import URL
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
+from packages.core.db.repositories.PdfDocumentRepository import PdfDocumentRepository
 from services.api.src.project.schemas import (
     ProjectAnalysisSummaryDto,
     ProjectCreateDto,
@@ -37,13 +39,73 @@ class ProjectIdentityChangeError(ValueError):
 def get_all_projects() -> list[ProjectResponseDto]:
     with get_session() as session:
         projects = ProjectRepository.find_all(session)
-    return ProjectResponseDto.to_dto_list(projects)
+        project_ids = [project.id for project in projects]
+        latest_scans: dict[UUID, datetime] = {}
+        if project_ids:
+            run_rows = session.execute(
+                select(
+                    PipelineRun.project_id,
+                    func.max(
+                        func.coalesce(
+                            PipelineRun.completed_at,
+                            PipelineRun.started_at,
+                            PipelineRun.created_at,
+                        )
+                    ),
+                )
+                .where(PipelineRun.project_id.in_(project_ids))
+                .group_by(PipelineRun.project_id)
+            ).all()
+            for p_id, run_at in run_rows:
+                if p_id and run_at:
+                    latest_scans[p_id] = run_at
+
+            crawl_rows = session.execute(
+                select(URL.project_id, func.max(URL.last_crawled))
+                .where(URL.project_id.in_(project_ids))
+                .where(URL.last_crawled.is_not(None))
+                .group_by(URL.project_id)
+            ).all()
+            for p_id, crawled_at in crawl_rows:
+                if p_id and crawled_at:
+                    current = latest_scans.get(p_id)
+                    if not current or crawled_at > current:
+                        latest_scans[p_id] = crawled_at
+
+        return [
+            ProjectResponseDto.to_dto(
+                project,
+                last_scan_at=project.last_scan_at or latest_scans.get(project.id),
+            )
+            for project in projects
+        ]
 
 
 def get_project_by_id(project_id: UUID) -> ProjectResponseDto | None:
     with get_session() as session:
         project = ProjectRepository.find_by_id(session, project_id)
-    return ProjectResponseDto.to_dto(project) if project else None
+        if not project:
+            return None
+        last_scan = project.last_scan_at
+        if not last_scan:
+            last_run = session.scalar(
+                select(
+                    func.max(
+                        func.coalesce(
+                            PipelineRun.completed_at,
+                            PipelineRun.started_at,
+                            PipelineRun.created_at,
+                        )
+                    )
+                ).where(PipelineRun.project_id == project_id)
+            )
+            last_crawl = session.scalar(
+                select(func.max(URL.last_crawled)).where(URL.project_id == project_id)
+            )
+            candidates = [c for c in [last_run, last_crawl] if c is not None]
+            if candidates:
+                last_scan = max(candidates)
+        return ProjectResponseDto.to_dto(project, last_scan_at=last_scan)
 
 
 def get_project_analysis_summary(project_id: UUID) -> ProjectAnalysisSummaryDto | None:
@@ -64,16 +126,20 @@ def get_project_analysis_summary(project_id: UUID) -> ProjectAnalysisSummaryDto 
                 url_counts[key] = int(count)
 
         pdf_total = session.scalar(
-            select(func.count(PdfDocument.id)).where(PdfDocument.project_id == project_id)
+            select(func.count(PdfDocument.id))
+            .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.is_within_project_limit.is_(True))
         ) or 0
         pdf_parsed = session.scalar(
             select(func.count(distinct(PdfContentSnapshot.pdf_document_id)))
             .join(PdfDocument, PdfDocument.id == PdfContentSnapshot.pdf_document_id)
             .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.is_within_project_limit.is_(True))
         ) or 0
         pdf_failed = session.scalar(
             select(func.count(PdfDocument.id))
             .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.is_within_project_limit.is_(True))
             .where(PdfDocument.status == PdfDocumentStatus.FAILED)
         ) or 0
         evaluated_pages = session.scalar(
@@ -107,6 +173,7 @@ def get_project_analysis_summary(project_id: UUID) -> ProjectAnalysisSummaryDto 
                 select(func.max(PdfContentSnapshot.fetched_at))
                 .join(PdfDocument, PdfDocument.id == PdfContentSnapshot.pdf_document_id)
                 .where(PdfDocument.project_id == project_id)
+                .where(PdfDocument.is_within_project_limit.is_(True))
             ),
             latest_run=_latest_run_to_dto(latest_run),
         )
@@ -192,6 +259,12 @@ def update_project(project_id: UUID, payload: ProjectUpdateDto) -> ProjectRespon
             values["sitemap_url"] = _normalize_optional_url(values["sitemap_url"])
 
         ProjectRepository.update(session, project, values)
+        if "max_pdfs" in values:
+            PdfDocumentRepository.enforce_project_limit(
+                session,
+                project_id=project.id,
+                max_pdfs=project.max_pdfs,
+            )
         session.flush()
         return ProjectResponseDto.to_dto(project)
 
@@ -216,6 +289,12 @@ def update_project_crawl_config(
             project_id=project_id,
             values=payload.dict(),
         )
+        if project is not None:
+            PdfDocumentRepository.enforce_project_limit(
+                session,
+                project_id=project.id,
+                max_pdfs=project.max_pdfs,
+            )
     return ProjectResponseDto.to_dto(project) if project else None
 
 
