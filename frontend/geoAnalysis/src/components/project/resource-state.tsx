@@ -43,9 +43,10 @@ export function ResourceState({
   return null;
 }
 
-export function formatTimestamp(value: string | null): string {
+export function formatTimestamp(value: string | null, locale = "en"): string {
   if (!value) return "Not available";
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(
+  const dateLocale = locale === "de" ? "de-DE" : "en-GB";
+  return new Intl.DateTimeFormat(dateLocale, { dateStyle: "medium", timeStyle: "short" }).format(
     new Date(value),
   );
 }

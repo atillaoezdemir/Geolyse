@@ -44,6 +44,10 @@ def test_report_pages_return_pending_score_without_page_level_result(mocker) -> 
 
     assert report is not None
     assert report.project_score is None
+    assert report.page_score_sum == 0
+    assert report.page_score_average is None
+    assert report.page_score_count == 0
+    assert report.project_total_pages == 1
     assert report.status_counts.done == 1
     assert report.pages[0].score_status == "pending"
     assert report.pages[0].score is None
@@ -96,8 +100,18 @@ def test_report_pages_expose_completed_evaluations_without_aggregate_score(mocke
     assert report.project_stars is None
     assert report.aggregate_score is None
     assert report.status_counts.scored == 2
-    assert [page.score for page in report.pages] == [None, None]
-    assert [page.stars for page in report.pages] == [None, None]
+    assert report.page_score_sum == 140
+    assert report.page_score_average == 70
+    assert report.page_score_count == 2
+    assert report.project_total_pages == 2
+    assert {page.url: page.score for page in report.pages} == {
+        first_page.url: 80,
+        second_page.url: 60,
+    }
+    assert {page.url: page.stars for page in report.pages} == {
+        first_page.url: 4,
+        second_page.url: 3,
+    }
     assert {page.score_status for page in report.pages} == {"completed"}
     assert report.pages[1].summary == "Useful page summary."
     assert report.pages[1].gaps == ["Add more international details."]
@@ -153,9 +167,12 @@ def test_scored_pages_uses_only_latest_evaluation_per_page(mocker) -> None:
     assert report is not None
     assert report.project_score is None
     assert report.scored_pages == 2
+    assert report.page_score_sum == 140
+    assert report.page_score_average == 70
+    assert report.page_score_count == 2
     assert {page.url: page.score for page in report.pages} == {
-        first_page.url: None,
-        second_page.url: None,
+        first_page.url: 90,
+        second_page.url: 50,
     }
 
 
@@ -193,6 +210,9 @@ def test_latest_failed_evaluation_does_not_fall_back_to_stale_score(mocker) -> N
     assert report is not None
     assert report.project_score is None
     assert report.scored_pages == 0
+    assert report.page_score_sum == 0
+    assert report.page_score_average is None
+    assert report.page_score_count == 0
     assert report.pages[0].score is None
     assert report.pages[0].score_status == "failed"
 
@@ -221,7 +241,10 @@ def test_partial_evaluation_is_not_reported_as_completed(mocker) -> None:
     assert report is not None
     assert report.project_score is None
     assert report.scored_pages == 1
-    assert report.pages[0].score is None
+    assert report.page_score_sum == 50
+    assert report.page_score_average == 50
+    assert report.page_score_count == 1
+    assert report.pages[0].score == 50
     assert report.pages[0].score_status == "partial"
 
 
@@ -441,6 +464,11 @@ def test_report_api_exposes_html_pdf_group_page_and_project_layers(mocker) -> No
         project_id=str(project.id),
         page_id=str(page.id),
     )
+    pdf_library = services.get_project_pdf_documents(project_id=str(project.id))
+    pdf_detail = services.get_project_pdf_document_detail(
+        project_id=str(project.id),
+        pdf_document_id=str(document.id),
+    )
 
     assert report is not None
     assert report.project_content_evaluation is not None
@@ -458,6 +486,14 @@ def test_report_api_exposes_html_pdf_group_page_and_project_layers(mocker) -> No
     ]
     assert detail.page_content_evaluation.unavailable_pdf_count == 1
     assert detail.page_content_evaluation.unavailable_pdfs[0].reason == "PDF parsing failed"
+    assert pdf_library is not None
+    assert pdf_library.total == 1
+    assert pdf_library.documents[0].source_page_count == 1
+    assert pdf_library.documents[0].score == 82
+    assert pdf_detail is not None
+    assert pdf_detail.source_pages[0].page_id == str(page.id)
+    assert pdf_detail.evaluation is not None
+    assert pdf_detail.evaluation.score == 82
 
 
 def test_report_page_detail_survives_a_step_result_without_a_raw_response(mocker) -> None:
@@ -599,6 +635,47 @@ def test_report_page_detail_returns_none_for_unknown_project(mocker) -> None:
     )
 
     assert detail is None
+
+
+def test_workspace_overview_aggregates_projects_without_project_scoped_calls(mocker) -> None:
+    session_factory = _build_session_factory()
+    baseline = datetime(2026, 7, 1, tzinfo=timezone.utc)
+
+    with session_factory() as session:
+        first = _create_project(session)
+        second = _create_project(session)
+        second.domain = "www.example.edu"
+        second.base_url = "https://www.example.edu"
+        second.website_url = "https://www.example.edu"
+        first_page = _create_url(session, project=first)
+        _create_url(session, project=second, url="https://www.example.edu/", status=URLStatus.FAILED)
+        session.flush()
+        session.add_all([
+            ProjectContentEvaluationRun(
+                project_id=first.id, page_evaluation_run_ids=[str(first_page.id)],
+                input_hash="e" * 64, status="completed", provider="gemini", model="test",
+                prompt_template="aggregate", result_payload={}, final_score=72,
+                started_at=baseline, finished_at=baseline + timedelta(minutes=10),
+            ),
+            ProjectContentEvaluationRun(
+                project_id=second.id, page_evaluation_run_ids=[],
+                input_hash="f" * 64, status="completed", provider="gemini", model="test",
+                prompt_template="aggregate", result_payload={}, final_score=45,
+                started_at=baseline, finished_at=baseline + timedelta(minutes=20),
+            ),
+        ])
+        session.commit()
+
+    _patch_get_session(mocker=mocker, session_factory=session_factory)
+
+    overview = services.get_workspace_overview()
+
+    assert overview.project_count == 2
+    assert overview.portfolio_score == 58.5
+    assert [project.score for project in overview.projects] == [72, 45]
+    assert overview.projects[0].urls_done == 1
+    assert overview.projects[1].urls_failed == 1
+    assert overview.scored_pages == 1
 
 
 def _build_session_factory():

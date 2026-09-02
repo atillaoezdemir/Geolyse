@@ -10,11 +10,14 @@ from services.api.src.pipelines.schemas import (
     PipelineRunTriggerResponseDto,
 )
 from services.api.src.pipelines.services import (
-    PipelineTriggerError,
     InvalidPipelineRequestError,
+    PipelineRunNotFoundError,
+    PipelineRunTerminalError,
+    PipelineTriggerError,
     UnknownPipelineError,
-    get_project_pipeline_runs,
+    cancel_pipeline_run,
     get_pipeline_run,
+    get_project_pipeline_runs,
     trigger_pipeline_run,
 )
 
@@ -57,6 +60,25 @@ def get_pipeline_run_status(run_id: UUID) -> PipelineRunResponseDto:
         raise HTTPException(status_code=404, detail="Pipeline run not found")
 
     return response
+
+
+@router.post(
+    "/pipeline-runs/{run_id}/cancel",
+    response_model=PipelineRunResponseDto,
+    summary="Cancel an active pipeline run",
+)
+def post_cancel_pipeline_run(run_id: UUID) -> PipelineRunResponseDto:
+    try:
+        return cancel_pipeline_run(run_id=run_id)
+    except PipelineRunNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PipelineRunTerminalError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to cancel pipeline run: {exc}",
+        ) from exc
 
 
 @router.get(

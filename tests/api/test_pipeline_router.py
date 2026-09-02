@@ -133,3 +133,50 @@ class TestPipelineRouter:
 
         assert response.status_code == 404
         assert response.json() == {"detail": "Pipeline run not found"}
+
+    def test_cancel_pipeline_run_success(
+        self,
+        client: TestClient,
+        mocker,
+    ) -> None:
+        run_id = uuid4()
+        created_at = datetime(2026, 7, 19, tzinfo=timezone.utc)
+        started_at = datetime(2026, 7, 19, 0, 1, tzinfo=timezone.utc)
+        completed_at = datetime(2026, 7, 19, 0, 2, tzinfo=timezone.utc)
+        mocker.patch(
+            "services.api.src.pipelines.router.cancel_pipeline_run",
+            return_value=PipelineRunResponseDto(
+                id=str(run_id),
+                pipeline="project-analysis",
+                status=PipelineRunStatus.CANCELLED,
+                prefect_flow_run_id="prefect-run-id",
+                project_id=None,
+                created_at=created_at,
+                started_at=started_at,
+                completed_at=completed_at,
+                error_type=None,
+                error_message=None,
+            ),
+        )
+
+        response = client.post(f"/pipeline-runs/{run_id}/cancel")
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "CANCELLED"
+
+    def test_cancel_pipeline_run_already_terminal_returns_409(
+        self,
+        client: TestClient,
+        mocker,
+    ) -> None:
+        run_id = uuid4()
+        from services.api.src.pipelines.services import PipelineRunTerminalError
+        mocker.patch(
+            "services.api.src.pipelines.router.cancel_pipeline_run",
+            side_effect=PipelineRunTerminalError("Pipeline run is already in terminal state: SUCCEEDED"),
+        )
+
+        response = client.post(f"/pipeline-runs/{run_id}/cancel")
+
+        assert response.status_code == 409
+        assert "already in terminal state" in response.json()["detail"]

@@ -129,7 +129,8 @@ Supporting flows:
 
 - `sitemap_flow.py`: discovers URLs from sitemap or internal links and upserts them.
 - `worker_flow.py`: loads pending URL IDs and extracts page content.
-- `domain_sample_classification_flow.py`: fetches, parses, and classifies sampled pages.
+- `domain_sample_classification_flow.py`: optional site-inventory utility that fetches, parses,
+  and classifies sampled pages; it is not part of the main project-analysis flow.
 - `page_audit/page_audit_flow.py`: runs the rule-based page audit over stored content snapshots.
 
 Crawler services:

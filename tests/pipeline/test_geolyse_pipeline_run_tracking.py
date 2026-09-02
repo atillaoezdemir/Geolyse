@@ -106,10 +106,6 @@ class TestGeolysePipelineRunTracking:
         )
         mocker.patch("flows.geolyse_pipeline_flow.page_audit_flow", return_value=[])
         mocker.patch(
-            "flows.geolyse_pipeline_flow.domain_sample_classification_flow",
-            return_value={"successfully_fetched": 0, "failed_fetches": 0},
-        )
-        mocker.patch(
             "flows.geolyse_pipeline_flow.page_level_geo_evaluation_flow",
             side_effect=_noop_llm_flow,
         )
@@ -119,7 +115,6 @@ class TestGeolysePipelineRunTracking:
                 pipeline_run_id=pipeline_run.id,
                 project_id=project.id,
                 worker_limit=1,
-                classification_limit=1,
             )
         )
 
@@ -134,7 +129,6 @@ class TestGeolysePipelineRunTracking:
             "html_crawl",
             "pdf_processing",
             "page_audit",
-            "page_classification",
             "llm_evaluation",
             "pdf_llm_evaluation",
             "page_content_aggregation",
@@ -180,7 +174,6 @@ class TestGeolysePipelineRunTracking:
                     project_id=project.id,
                     discovery_limit=1,
                     worker_limit=1,
-                    classification_limit=1,
                 )
             )
 

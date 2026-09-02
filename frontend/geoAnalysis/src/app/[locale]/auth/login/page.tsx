@@ -9,18 +9,17 @@ export default async function LoginPage({ params }: { params: Promise<{ locale: 
 
   return (
     <main className="relative w-screen h-screen bg-background overflow-hidden flex items-center justify-center p-4">
-      {/* Interactive Smokey Background */}
       <SmokeyBackground 
         className="absolute inset-0 z-0" 
-        color="#3D9A8B"
+        color="#f26422"
       />
 
-      {/* Floating Controls (Theme & Language) */}
       <div className="absolute top-8 right-8 z-50">
         <LoginControls locale={locale} dict={dict.sidebar} />
       </div>
       
       <div className="relative z-10 w-full max-w-sm animate-in fade-in zoom-in duration-700">
+        <div className="mb-6 text-center text-primary-foreground"><p className="text-2xl font-semibold tracking-tight">GEOlyse</p><p className="mt-1 text-sm text-primary-foreground/75">University content intelligence</p></div>
         <LoginForm dict={dict.auth} locale={locale} />
       </div>
     </main>

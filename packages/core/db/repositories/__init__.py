@@ -4,11 +4,13 @@ from packages.core.db.repositories.LLMStepRunRepository import LLMStepRunReposit
 from packages.core.db.repositories.URLContentSnapshotRepository import URLContentSnapshotRepository
 from packages.core.db.repositories.PdfContentSnapshotRepository import PdfContentSnapshotRepository
 from packages.core.db.repositories.PdfDocumentRepository import PdfDocumentRepository
+from packages.core.db.repositories.FormalReportRepository import FormalReportRepository
 
 __all__ = [
     "LLMCriterionRepository",
     "LLMStepResultRepository",
     "LLMStepRunRepository",
+    "FormalReportRepository",
     "PdfDocumentRepository",
     "PdfContentSnapshotRepository",
     "URLContentSnapshotRepository",

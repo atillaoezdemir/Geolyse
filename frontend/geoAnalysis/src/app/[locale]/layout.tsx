@@ -5,13 +5,10 @@ import { NextIntlClientProvider } from 'next-intl';
 import { getMessages } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 
-export async function generateMetadata({ params }: any): Promise<Metadata> {
-  const { locale } = await params;
-  return {
-    title: `GeoAnalysis | ${locale === 'tr' ? 'Premium Analiz Dashboard' : 'Premium Analytics Dashboard'}`,
-    description: "Advanced geographical data analysis and visualization platform",
-  };
-}
+export const metadata: Metadata = {
+  title: "GEOlyse | University content intelligence",
+  description: "University website content intelligence and research workspace",
+};
 
 export default async function LocaleLayout({
   children,
@@ -23,7 +20,7 @@ export default async function LocaleLayout({
   const { locale } = await params;
   
   // Ensure that the incoming `locale` is valid
-  if (!['en', 'tr', 'de'].includes(locale)) {
+  if (!['en', 'de'].includes(locale)) {
     notFound();
   }
 
@@ -37,7 +34,7 @@ export default async function LocaleLayout({
         <NextIntlClientProvider messages={messages}>
           <ThemeProvider
             attribute="class"
-            defaultTheme="dark"
+            defaultTheme="light"
             enableSystem={false}
             enableColorScheme={false}
             disableTransitionOnChange

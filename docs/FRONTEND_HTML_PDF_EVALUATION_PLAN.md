@@ -683,12 +683,11 @@ Render the following ordered stages:
 1. `discovery`
 2. `html_crawl`
 3. `pdf_processing`
-4. `page_classification`
-5. `llm_evaluation`
-6. `pdf_llm_evaluation`
-7. `page_content_aggregation`
-8. `project_content_aggregation`
-9. `comparison_report`
+4. `llm_evaluation`
+5. `pdf_llm_evaluation`
+6. `page_content_aggregation`
+7. `project_content_aggregation`
+8. `comparison_report`
 
 For each stage show:
 

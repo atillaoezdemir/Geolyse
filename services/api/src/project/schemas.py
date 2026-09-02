@@ -125,7 +125,8 @@ class ProjectResponseDto(BaseModel):
     status: ProjectStatus
 
     @classmethod
-    def to_dto(cls, project: Project) -> Self:
+    def to_dto(cls, project: Project, last_scan_at: datetime | None = None) -> Self:
+        effective_last_scan = last_scan_at if last_scan_at is not None else project.last_scan_at
         return cls(
             id=str(project.id), name=project.name, domain=project.domain,
             base_url=project.base_url, website_url=project.website_url,
@@ -151,7 +152,7 @@ class ProjectResponseDto(BaseModel):
             ),
             concurrency_limit=project.concurrency_limit or DEFAULT_CONCURRENCY_LIMIT,
             scan_interval_minutes=project.scan_interval_minutes,
-            last_scan_at=project.last_scan_at, status=project.status,
+            last_scan_at=effective_last_scan, status=project.status,
         )
 
     @classmethod

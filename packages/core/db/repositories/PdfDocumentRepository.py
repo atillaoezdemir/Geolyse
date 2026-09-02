@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, and_, case, or_, select
+from sqlalchemy import Select, and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from packages.core.crawl_priority import normalize_url_for_crawl
@@ -40,6 +40,7 @@ class PdfDocumentRepository(BaseRepository[PdfDocument]):
         source_page_id: UUID,
         pdf_url: str,
         anchor_text: str | None,
+        is_within_project_limit: bool = True,
         seen_at: datetime | None = None,
     ) -> PdfDocument:
         now = seen_at or _now()
@@ -56,8 +57,11 @@ class PdfDocumentRepository(BaseRepository[PdfDocument]):
                 pdf_url=normalized_pdf_url,
                 status=PdfDocumentStatus.PENDING,
                 retry_count=0,
+                is_within_project_limit=is_within_project_limit,
             )
             session.add(pdf_document)
+        elif is_within_project_limit:
+            pdf_document.is_within_project_limit = True
 
         source = session.scalar(
             select(PdfDocumentSource)
@@ -87,6 +91,31 @@ class PdfDocumentRepository(BaseRepository[PdfDocument]):
         return pdf_document
 
     @staticmethod
+    def count_within_project_limit(session: Session, *, project_id: UUID) -> int:
+        return int(
+            session.scalar(
+                select(func.count(PdfDocument.id))
+                .where(PdfDocument.project_id == project_id)
+                .where(PdfDocument.is_within_project_limit.is_(True))
+            )
+            or 0
+        )
+
+    @staticmethod
+    def enforce_project_limit(session: Session, *, project_id: UUID, max_pdfs: int) -> None:
+        """Keep a stable, project-wide active set without deleting PDF history."""
+        documents = list(
+            session.scalars(
+                select(PdfDocument)
+                .where(PdfDocument.project_id == project_id)
+                .order_by(PdfDocument.created_at.asc(), PdfDocument.id.asc())
+            ).all()
+        )
+        for index, document in enumerate(documents):
+            document.is_within_project_limit = index < max_pdfs
+        session.flush()
+
+    @staticmethod
     def claim_next_pending_batch(
         session: Session,
         *,
@@ -101,6 +130,7 @@ class PdfDocumentRepository(BaseRepository[PdfDocument]):
         stmt: Select[tuple[PdfDocument]] = (
             select(PdfDocument)
             .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.is_within_project_limit.is_(True))
             .where(
                 or_(
                     and_(
@@ -145,6 +175,7 @@ class PdfDocumentRepository(BaseRepository[PdfDocument]):
         stmt: Select[tuple[PdfDocument]] = (
             select(PdfDocument)
             .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.is_within_project_limit.is_(True))
             .where(
                 or_(
                     and_(

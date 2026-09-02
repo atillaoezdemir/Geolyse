@@ -37,7 +37,7 @@ export default function SiteFetchPage() {
   const t = useTranslations("ai_pipeline_admin");
   const router = useRouter();
   const params = useParams<{ locale: string }>();
-  const locale = params.locale ?? "tr";
+  const locale = params.locale ?? "de";
 
   const [siteUrl, setSiteUrl] = useState("");
   const [sitemapUrl, setSitemapUrl] = useState("");
@@ -62,7 +62,6 @@ export default function SiteFetchPage() {
       }
       const data: Project[] = await response.json();
       setProjects(data);
-      setSelectedProjectId((current) => current || data[0]?.id || "");
     } catch {
       setProjects([]);
     }
@@ -108,7 +107,7 @@ export default function SiteFetchPage() {
 
         if (run.status === "SUCCEEDED") {
           await loadProjects();
-          router.push(`/${locale}/recommendations?projectId=${runContext.projectId}`);
+          router.push(`/${locale}/projects/${runContext.projectId}/recommendations`);
           return;
         }
         if (run.status === "FAILED" || run.status === "CANCELLED") {

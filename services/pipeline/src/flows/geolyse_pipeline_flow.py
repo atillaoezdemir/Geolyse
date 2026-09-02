@@ -10,7 +10,6 @@ from prefect import flow, get_run_logger
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from flows.domain_sample_classification_flow import domain_sample_classification_flow
 from flows.llm_scoring.content_aggregation import resolve_analysis_scope
 from flows.llm_scoring.content_aggregation_flow import (
     page_content_aggregation_flow,
@@ -35,7 +34,6 @@ from packages.core.pipeline_runs import (
 
 
 DEFAULT_WORKER_LIMIT = 20
-DEFAULT_CLASSIFICATION_LIMIT = 200
 DEFAULT_AI_LIMIT = 20
 
 
@@ -48,7 +46,6 @@ async def geolyse_pipeline_flow(
     domain: str | None = None,
     discovery_limit: int | None = None,
     worker_limit: int = DEFAULT_WORKER_LIMIT,
-    classification_limit: int = DEFAULT_CLASSIFICATION_LIMIT,
     ai_limit: int = DEFAULT_AI_LIMIT,
     run_ai: bool = True,
     force_ai: bool = False,
@@ -77,8 +74,6 @@ async def geolyse_pipeline_flow(
         project = _load_project(resolved_project_id)
         resolved_sitemap_url = sitemap_url if sitemap_url is not None else project.sitemap_url
         resolved_seed_url = seed_url or project.website_url or project.base_url
-        resolved_domain = domain or project.domain
-
         logger.info(
             "geolyse_pipeline_started",
             extra={
@@ -133,20 +128,12 @@ async def geolyse_pipeline_flow(
                 ),
             )
 
-            await pipeline_run_tracker.run_stage(
-                PipelineStageName.PAGE_CLASSIFICATION,
-                lambda: domain_sample_classification_flow(
-                    domain=resolved_domain,
-                    limit=classification_limit,
-                ),
-            )
         else:
             for skipped_stage in (
                 PipelineStageName.DISCOVERY,
                 PipelineStageName.HTML_CRAWL,
                 PipelineStageName.PDF_PROCESSING,
                 PipelineStageName.PAGE_AUDIT,
-                PipelineStageName.PAGE_CLASSIFICATION,
             ):
                 pipeline_run_tracker.mark_stage_skipped(
                     skipped_stage,

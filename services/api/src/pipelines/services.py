@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 from uuid import UUID
 
+import httpx
 from prefect.deployments import run_deployment
 
 from infra.db.session import get_session
@@ -15,6 +16,9 @@ from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepos
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from packages.core.logging import get_logger
 from packages.core.pipeline_runs import (
+    PipelineRunStageStatus,
+    PipelineRunStatus,
+    is_terminal_pipeline_run_status,
     sanitized_pipeline_exception_message,
     sanitized_pipeline_exception_type,
 )
@@ -42,6 +46,14 @@ class PipelineTriggerError(RuntimeError):
 
 
 class InvalidPipelineRequestError(ValueError):
+    pass
+
+
+class PipelineRunNotFoundError(ValueError):
+    pass
+
+
+class PipelineRunTerminalError(ValueError):
     pass
 
 
@@ -152,6 +164,7 @@ def get_pipeline_run(
         )
         if pipeline_run is None:
             return None
+        _sync_pipeline_run_from_prefect(session, pipeline_run)
         stages = PipelineRunRepository.find_stages(
             session=session,
             pipeline_run_id=pipeline_run.id,
@@ -170,6 +183,8 @@ def get_project_pipeline_runs(
             project_id=project_id,
             limit=limit,
         )
+        for run in runs:
+            _sync_pipeline_run_from_prefect(session, run)
         return [
             PipelineRunResponseDto.from_model(
                 pipeline_run,
@@ -177,6 +192,144 @@ def get_project_pipeline_runs(
             )
             for pipeline_run in runs
         ]
+
+
+def cancel_pipeline_run(
+    run_id: UUID,
+) -> PipelineRunResponseDto:
+    with get_session() as session:
+        pipeline_run = PipelineRunRepository.find_by_id(session, run_id)
+        if pipeline_run is None:
+            raise PipelineRunNotFoundError(f"Pipeline run not found: {run_id}")
+
+        if is_terminal_pipeline_run_status(pipeline_run.status):
+            raise PipelineRunTerminalError(
+                f"Pipeline run is already in terminal state: {pipeline_run.status.value}"
+            )
+
+        # 1. Attempt to cancel in Prefect if prefect_flow_run_id is available
+        if pipeline_run.prefect_flow_run_id:
+            api_url = _get_prefect_api_url()
+            try:
+                with httpx.Client(timeout=3.0) as client:
+                    client.post(
+                        f"{api_url}/flow_runs/{pipeline_run.prefect_flow_run_id}/set_state",
+                        json={
+                            "state": {
+                                "type": "CANCELLED",
+                                "name": "Cancelled",
+                                "message": "Cancelled by user from GEOlyse UI",
+                            }
+                        },
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "prefect_cancel_request_failed",
+                    extra={"error": str(exc), "pipeline_run_id": str(run_id)},
+                )
+
+        # 2. Transition DB state
+        PipelineRunRepository.transition_status(
+            session=session,
+            pipeline_run=pipeline_run,
+            new_status=PipelineRunStatus.CANCELLED,
+        )
+
+        # 3. Mark active stages as skipped/cancelled
+        stages = PipelineRunRepository.find_stages(session, pipeline_run.id)
+        for stage in stages:
+            if stage.status == PipelineRunStageStatus.RUNNING:
+                PipelineRunRepository.skip_stage(
+                    session=session,
+                    pipeline_run=pipeline_run,
+                    stage=stage,
+                    reason="Cancelled by user",
+                )
+
+        return PipelineRunResponseDto.from_model(pipeline_run, stages=stages)
+
+
+def _get_prefect_api_url() -> str:
+    return os.getenv("PREFECT_API_URL", "http://localhost:4200/api").rstrip("/")
+
+
+def _sync_pipeline_run_from_prefect(
+    session,
+    pipeline_run: PipelineRun,
+) -> None:
+    if is_terminal_pipeline_run_status(pipeline_run.status) or not pipeline_run.prefect_flow_run_id:
+        return
+
+    api_url = _get_prefect_api_url()
+    try:
+        with httpx.Client(timeout=2.0) as client:
+            resp = client.get(f"{api_url}/flow_runs/{pipeline_run.prefect_flow_run_id}")
+            if resp.status_code == 404:
+                # Orchestrator no longer has this flow run; mark it cancelled in GEOlyse
+                PipelineRunRepository.transition_status(
+                    session=session,
+                    pipeline_run=pipeline_run,
+                    new_status=PipelineRunStatus.CANCELLED,
+                )
+                for stage in PipelineRunRepository.find_stages(session, pipeline_run.id):
+                    if stage.status == PipelineRunStageStatus.RUNNING:
+                        PipelineRunRepository.skip_stage(
+                            session=session,
+                            pipeline_run=pipeline_run,
+                            stage=stage,
+                            reason="Cancelled / Flow not found in orchestrator",
+                        )
+                return
+
+            if resp.status_code != 200:
+                return
+
+            data = resp.json()
+            state_info = data.get("state") or {}
+            state_type = str(state_info.get("type") or data.get("state_type") or "").upper()
+            state_message = state_info.get("message")
+
+            if state_type in {"CANCELLED", "CANCELLING", "PAUSED"}:
+                PipelineRunRepository.transition_status(
+                    session=session,
+                    pipeline_run=pipeline_run,
+                    new_status=PipelineRunStatus.CANCELLED,
+                )
+                for stage in PipelineRunRepository.find_stages(session, pipeline_run.id):
+                    if stage.status == PipelineRunStageStatus.RUNNING:
+                        PipelineRunRepository.skip_stage(
+                            session=session,
+                            pipeline_run=pipeline_run,
+                            stage=stage,
+                            reason="Cancelled via orchestrator",
+                        )
+            elif state_type in {"CRASHED", "FAILED"}:
+                error_msg = state_message or f"Flow execution ended with {state_type}"
+                PipelineRunRepository.record_failure(
+                    session=session,
+                    pipeline_run=pipeline_run,
+                    error_type="PrefectExecutionError",
+                    error_message=error_msg,
+                )
+                for stage in PipelineRunRepository.find_stages(session, pipeline_run.id):
+                    if stage.status == PipelineRunStageStatus.RUNNING:
+                        PipelineRunRepository.fail_stage(
+                            session=session,
+                            pipeline_run=pipeline_run,
+                            stage=stage,
+                            failure_reason=error_msg,
+                        )
+            elif state_type == "COMPLETED":
+                PipelineRunRepository.transition_status(
+                    session=session,
+                    pipeline_run=pipeline_run,
+                    new_status=PipelineRunStatus.SUCCEEDED,
+                )
+    except Exception as exc:
+        logger.debug(
+            "prefect_status_sync_failed",
+            extra={"error": str(exc), "pipeline_run_id": str(pipeline_run.id)},
+        )
 
 
 def _get_supported_pipeline(pipeline_name: str) -> PipelineDefinition:
@@ -203,7 +356,6 @@ def _build_flow_parameters(
         "domain": request.domain,
         "discovery_limit": request.discovery_limit,
         "worker_limit": request.worker_limit,
-        "classification_limit": request.classification_limit,
         "ai_limit": request.ai_limit,
         "run_ai": False if not request.run_ai else None,
         "force_ai": True if request.force_ai else None,

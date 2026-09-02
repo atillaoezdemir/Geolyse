@@ -139,7 +139,6 @@ def post_project_evaluation_run(
                 project_id=UUID(project_id),
                 discovery_limit=1,
                 worker_limit=1,
-                classification_limit=1,
                 ai_limit=payload.limit,
                 run_ai=True,
                 force_ai=payload.force,
