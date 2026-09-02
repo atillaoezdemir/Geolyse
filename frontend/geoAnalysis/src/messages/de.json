@@ -105,6 +105,7 @@
     "update_error": "Die Empfehlung konnte nicht aktualisiert werden.",
     "analysis_error": "Die Seitenanalyse konnte nicht gestartet werden.",
     "analysis_queued": "Die Seitenanalyse wurde erfolgreich eingeplant.",
+    "analysis_already_active": "Für dieses Projekt läuft bereits eine andere Analyse.",
     "show_details": "Empfehlungen anzeigen",
     "hide_details": "Empfehlungen ausblenden",
     "view_ai_solution": "AI-Lösungsassistent",
@@ -926,5 +927,18 @@
       "authority_signal": { "name": "Autoritätssignale", "description": "Misst, ob der Inhalt glaubwürdige Expertise und institutionelle Autorität vermittelt." },
       "citation_capability": { "name": "Zitierfähigkeit", "description": "Misst, ob der Inhalt klare und überprüfbare Fakten enthält, die zitiert werden können." }
     }
+  },
+  "pipelineRuns": {
+    "attempt": "Versuch",
+    "last_orchestrator_state": "Letzter Orchestrator-Status",
+    "last_heartbeat": "Letztes Lebenszeichen",
+    "cancellation_pending": "Warten auf die Bestätigung des Workers…",
+    "retry": "Analyse erneut versuchen",
+    "retrying": "Wird erneut gestartet…",
+    "retry_in": "Erneut versuchen in {seconds}s",
+    "retry_wait": "Ein erneuter Versuch ist in {seconds} Sekunden möglich.",
+    "retry_failed": "Die Analyse konnte nicht erneut gestartet werden.",
+    "cancelling": "Wird abgebrochen…",
+    "active": "Aktiv"
   }
 }

@@ -11,7 +11,12 @@ from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.Project import Project
 from packages.core.pipeline_runs import PipelineRunStatus
 from services.api.src.pipelines.schemas import PipelineRunCreateRequestDto
-from services.api.src.pipelines.services import PipelineTriggerError, trigger_pipeline_run
+from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepository
+from services.api.src.pipelines.services import (
+    ActivePipelineRunConflictError,
+    cancel_pipeline_run,
+    trigger_pipeline_run,
+)
 
 
 @contextmanager
@@ -71,6 +76,9 @@ class TestPipelineServices:
         assert trigger_deployment.call_args.kwargs["timeout"] == 0
         assert trigger_deployment.call_args.kwargs["as_subflow"] is False
         parameters = trigger_deployment.call_args.kwargs["parameters"]
+        assert trigger_deployment.call_args.kwargs["idempotency_key"] == (
+            f"pipeline-run:{response.id}"
+        )
         assert parameters == {
             "pipeline_run_id": response.id,
             "project_id": str(project.id),
@@ -78,7 +86,7 @@ class TestPipelineServices:
         }
         assert "classification_limit" not in parameters
 
-    def test_trigger_pipeline_run_marks_run_failed_when_prefect_trigger_fails(
+    def test_trigger_pipeline_run_keeps_durable_pending_run_when_prefect_trigger_fails(
         self,
         db_session,
         mocker,
@@ -89,122 +97,102 @@ class TestPipelineServices:
             side_effect=lambda: _session_context(db_session),
         )
 
-        with pytest.raises(PipelineTriggerError):
-            trigger_pipeline_run(
-                pipeline_name="geolyse-pipeline-flow",
-                request=PipelineRunCreateRequestDto(project_id=project.id),
-                trigger_deployment=mocker.Mock(side_effect=RuntimeError("Prefect unavailable")),
-            )
+        response = trigger_pipeline_run(
+            pipeline_name="geolyse-pipeline-flow",
+            request=PipelineRunCreateRequestDto(project_id=project.id),
+            trigger_deployment=mocker.Mock(side_effect=RuntimeError("Prefect unavailable")),
+        )
 
         stored_runs = db_session.query(PipelineRun).all()
 
         assert len(stored_runs) == 1
-        assert stored_runs[0].status == PipelineRunStatus.FAILED
-        assert stored_runs[0].error_type == "RuntimeError"
-        assert stored_runs[0].error_message == "Prefect unavailable"
+        assert response.status == PipelineRunStatus.PENDING_SUBMISSION
+        assert stored_runs[0].status == PipelineRunStatus.PENDING_SUBMISSION
+        assert stored_runs[0].submission_attempts == 1
+        assert stored_runs[0].next_submission_at is not None
 
-    def test_cancel_pipeline_run_transitions_status_and_skips_active_stages(
-        self,
-        db_session,
-        mocker,
+    def test_trigger_idempotency_replays_original_without_resubmission(
+        self, db_session, mocker
     ) -> None:
-        from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepository
-        from packages.core.pipeline_runs import PipelineRunStageStatus
-        from services.api.src.pipelines.services import cancel_pipeline_run
-
         project = _create_project(db_session)
         mocker.patch(
             "services.api.src.pipelines.services.get_session",
             side_effect=lambda: _session_context(db_session),
         )
+        trigger_deployment = mocker.Mock(return_value=SimpleNamespace(id=str(uuid4())))
+        request = PipelineRunCreateRequestDto(project_id=project.id)
 
-        pipeline_run = PipelineRunRepository.create_queued(
-            session=db_session,
-            pipeline_name="project-analysis",
-            project_id=project.id,
+        first = trigger_pipeline_run(
+            "project-analysis",
+            request,
+            trigger_deployment,
+            idempotency_key="request-1",
         )
-        PipelineRunRepository.transition_status(db_session, pipeline_run, PipelineRunStatus.RUNNING)
-        PipelineRunRepository.start_stage(db_session, pipeline_run, "html_crawl")
+        replay = trigger_pipeline_run(
+            "geolyse-pipeline-flow",
+            request,
+            trigger_deployment,
+            idempotency_key="request-1",
+        )
 
-        response = cancel_pipeline_run(pipeline_run.id)
+        assert replay.id == first.id
+        assert replay.disposition == "replayed"
+        trigger_deployment.assert_called_once()
 
-        assert response.status == PipelineRunStatus.CANCELLED
-        assert response.completed_at is not None
-        assert len(response.stages) == 1
-        assert response.stages[0].status == PipelineRunStageStatus.SKIPPED
-
-    def test_sync_pipeline_run_from_prefect_detects_cancelled_flow(
-        self,
-        db_session,
-        mocker,
-    ) -> None:
-        from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepository
-        from services.api.src.pipelines.services import get_pipeline_run
-
+    def test_trigger_rejects_different_request_while_active(self, db_session, mocker) -> None:
         project = _create_project(db_session)
         mocker.patch(
             "services.api.src.pipelines.services.get_session",
             side_effect=lambda: _session_context(db_session),
         )
+        trigger_deployment = mocker.Mock(return_value=SimpleNamespace(id=str(uuid4())))
+        request = PipelineRunCreateRequestDto(project_id=project.id)
+        trigger_pipeline_run("project-analysis", request, trigger_deployment)
 
+        with pytest.raises(ActivePipelineRunConflictError):
+            trigger_pipeline_run("geolyse-pipeline-flow", request, trigger_deployment)
+
+    def test_cancellation_is_idempotent_after_prefect_id_assignment(
+        self, db_session, mocker
+    ) -> None:
+        project = _create_project(db_session)
         pipeline_run = PipelineRunRepository.create_queued(
-            session=db_session,
-            pipeline_name="project-analysis",
-            project_id=project.id,
+            db_session, "project-analysis", project_id=project.id
         )
-        PipelineRunRepository.attach_prefect_flow_run_id(db_session, pipeline_run, "test-prefect-flow-id")
-        PipelineRunRepository.transition_status(db_session, pipeline_run, PipelineRunStatus.RUNNING)
+        pipeline_run.prefect_flow_run_id = str(uuid4())
         db_session.flush()
-
-        # Mock httpx response to return CANCELLED state from Prefect
-        mock_response = mocker.Mock(
-            status_code=200,
-            json=lambda: {
-                "state": {
-                    "type": "CANCELLED",
-                    "name": "Cancelled",
-                    "message": "Flow cancelled in Prefect",
-                }
-            },
-        )
-        mocker.patch("httpx.Client.get", return_value=mock_response)
-
-        response = get_pipeline_run(pipeline_run.id)
-
-        assert response is not None
-        assert response.status == PipelineRunStatus.CANCELLED
-
-    def test_sync_pipeline_run_from_prefect_handles_404_not_found_as_cancelled(
-        self,
-        db_session,
-        mocker,
-    ) -> None:
-        from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepository
-        from services.api.src.pipelines.services import get_pipeline_run
-
-        project = _create_project(db_session)
         mocker.patch(
             "services.api.src.pipelines.services.get_session",
             side_effect=lambda: _session_context(db_session),
         )
-
-        pipeline_run = PipelineRunRepository.create_queued(
-            session=db_session,
-            pipeline_name="project-analysis",
-            project_id=project.id,
+        cancel_prefect = mocker.patch(
+            "services.api.src.pipelines.services.request_prefect_cancellation"
         )
-        PipelineRunRepository.attach_prefect_flow_run_id(db_session, pipeline_run, "orphaned-flow-id")
-        PipelineRunRepository.transition_status(db_session, pipeline_run, PipelineRunStatus.RUNNING)
-        db_session.flush()
 
-        # Mock httpx response to return 404 (flow no longer exists in orchestrator)
-        mock_response = mocker.Mock(
-            status_code=404,
-            json=lambda: {"detail": "Flow run not found"},
+        first = cancel_pipeline_run(pipeline_run.id)
+        replay = cancel_pipeline_run(pipeline_run.id)
+
+        assert first.accepted is True
+        assert replay.accepted is False
+        assert pipeline_run.status == PipelineRunStatus.CANCELLING
+        cancel_prefect.assert_called_once()
+
+    def test_cancellation_before_submission_finishes_immediately(
+        self, db_session, mocker
+    ) -> None:
+        project = _create_project(db_session)
+        creation = PipelineRunRepository.create_pending_submission_atomic(
+            db_session, "project-analysis", project.id
         )
-        mocker.patch("httpx.Client.get", return_value=mock_response)
+        mocker.patch(
+            "services.api.src.pipelines.services.get_session",
+            side_effect=lambda: _session_context(db_session),
+        )
+        cancel_prefect = mocker.patch(
+            "services.api.src.pipelines.services.request_prefect_cancellation"
+        )
 
-        response = get_pipeline_run(pipeline_run.id)
+        result = cancel_pipeline_run(creation.pipeline_run.id)
 
-        assert response is not None
-        assert response.status == PipelineRunStatus.CANCELLED
+        assert result.response.status == PipelineRunStatus.CANCELLED
+        cancel_prefect.assert_not_called()

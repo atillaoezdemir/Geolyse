@@ -5,11 +5,32 @@ from collections.abc import Mapping
 
 
 class PipelineRunStatus(str, enum.Enum):
+    PENDING_SUBMISSION = "PENDING_SUBMISSION"
     QUEUED = "QUEUED"
     RUNNING = "RUNNING"
+    CANCELLING = "CANCELLING"
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
+
+
+class PipelineRunCancellationReason(str, enum.Enum):
+    USER = "USER"
+    STALE_TIMEOUT = "STALE_TIMEOUT"
+
+
+class PipelineRunTransitionResult(str, enum.Enum):
+    CHANGED = "CHANGED"
+    UNCHANGED = "UNCHANGED"
+
+
+class PipelineRunFailureCode(str, enum.Enum):
+    SUBMISSION_EXHAUSTED = "SUBMISSION_EXHAUSTED"
+    PREFECT_FAILED = "PREFECT_FAILED"
+    PREFECT_CRASHED = "PREFECT_CRASHED"
+    PREFECT_RUN_MISSING = "PREFECT_RUN_MISSING"
+    STALE_TIMEOUT = "STALE_TIMEOUT"
+    EXECUTION_FAILED = "EXECUTION_FAILED"
 
 
 class PipelineRunStageStatus(str, enum.Enum):
@@ -52,15 +73,45 @@ TERMINAL_PIPELINE_RUN_STATUSES = frozenset(
     }
 )
 
+ACTIVE_PIPELINE_RUN_STATUSES = frozenset(
+    {
+        PipelineRunStatus.PENDING_SUBMISSION,
+        PipelineRunStatus.QUEUED,
+        PipelineRunStatus.RUNNING,
+        PipelineRunStatus.CANCELLING,
+    }
+)
+
 ALLOWED_PIPELINE_RUN_TRANSITIONS: Mapping[PipelineRunStatus, frozenset[PipelineRunStatus]] = {
+    PipelineRunStatus.PENDING_SUBMISSION: frozenset(
+        {
+            PipelineRunStatus.QUEUED,
+            PipelineRunStatus.RUNNING,
+            PipelineRunStatus.CANCELLING,
+            PipelineRunStatus.SUCCEEDED,
+            PipelineRunStatus.FAILED,
+            PipelineRunStatus.CANCELLED,
+        }
+    ),
     PipelineRunStatus.QUEUED: frozenset(
         {
+            PipelineRunStatus.PENDING_SUBMISSION,
             PipelineRunStatus.RUNNING,
+            PipelineRunStatus.CANCELLING,
+            PipelineRunStatus.SUCCEEDED,
             PipelineRunStatus.FAILED,
             PipelineRunStatus.CANCELLED,
         }
     ),
     PipelineRunStatus.RUNNING: frozenset(
+        {
+            PipelineRunStatus.SUCCEEDED,
+            PipelineRunStatus.FAILED,
+            PipelineRunStatus.CANCELLED,
+            PipelineRunStatus.CANCELLING,
+        }
+    ),
+    PipelineRunStatus.CANCELLING: frozenset(
         {
             PipelineRunStatus.SUCCEEDED,
             PipelineRunStatus.FAILED,
@@ -80,6 +131,8 @@ def validate_pipeline_run_transition(
     current_status: PipelineRunStatus,
     new_status: PipelineRunStatus,
 ) -> None:
+    if current_status == new_status:
+        return
     if new_status in ALLOWED_PIPELINE_RUN_TRANSITIONS[current_status]:
         return
 
@@ -91,6 +144,10 @@ def validate_pipeline_run_transition(
 
 def is_terminal_pipeline_run_status(status: PipelineRunStatus) -> bool:
     return status in TERMINAL_PIPELINE_RUN_STATUSES
+
+
+def is_active_pipeline_run_status(status: PipelineRunStatus) -> bool:
+    return status in ACTIVE_PIPELINE_RUN_STATUSES
 
 
 def sanitize_pipeline_error_type(error_type: str | None) -> str | None:

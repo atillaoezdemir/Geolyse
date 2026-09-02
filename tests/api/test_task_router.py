@@ -38,7 +38,11 @@ def test_page_analysis_returns_accepted(client, mocker) -> None:
     response = client.post(f"/projects/{project_id}/pages/{page_id}/analysis")
 
     assert response.status_code == 202
-    assert response.json() == {"pipeline_run_id": str(run_id), "status": "QUEUED"}
+    assert response.json() == {
+        "pipeline_run_id": str(run_id),
+        "status": "QUEUED",
+        "disposition": "created",
+    }
     start.assert_called_once_with(project_id=project_id, page_id=page_id)
 
 

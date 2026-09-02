@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
+import os
 from collections.abc import Callable
+from contextlib import suppress
 from decimal import Decimal
 from typing import Any, Awaitable, cast
 from uuid import UUID
@@ -64,8 +67,11 @@ async def geolyse_pipeline_flow(
         prefect_flow_run_id=_current_prefect_flow_run_id(),
     )
 
+    heartbeat_task: asyncio.Task[None] | None = None
     try:
         pipeline_run_tracker.mark_running()
+        pipeline_run_tracker.heartbeat()
+        heartbeat_task = asyncio.create_task(pipeline_run_tracker.heartbeat_loop())
 
         if project_id is None:
             raise ValueError("project_id is required for project-analysis")
@@ -259,6 +265,11 @@ async def geolyse_pipeline_flow(
         )
         pipeline_run_tracker.mark_failed(exc)
         raise
+    finally:
+        if heartbeat_task is not None:
+            heartbeat_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat_task
 
 
 class PipelineRunTracker:
@@ -284,12 +295,32 @@ class PipelineRunTracker:
 
         with get_session() as session:
             pipeline_run = self._find_pipeline_run(session=session)
+            # Cancellation owns the application state once its intent is durable. Prefect's
+            # terminal state will resolve CANCELLING through the reconciler.
+            if pipeline_run.status in {
+                PipelineRunStatus.CANCELLING,
+                PipelineRunStatus.CANCELLED,
+            }:
+                return
             PipelineRunRepository.record_failure(
                 session=session,
                 pipeline_run=pipeline_run,
                 error_type=sanitized_pipeline_exception_type(exc),
                 error_message=sanitized_pipeline_exception_message(exc),
             )
+
+    def heartbeat(self) -> None:
+        if self.pipeline_run_id is None:
+            return
+        with get_session() as session:
+            pipeline_run = self._find_pipeline_run(session=session)
+            PipelineRunRepository.record_heartbeat(session=session, pipeline_run=pipeline_run)
+
+    async def heartbeat_loop(self, interval_seconds: int | None = None) -> None:
+        interval = interval_seconds or _positive_env_int("PIPELINE_HEARTBEAT_SECONDS", 60)
+        while True:
+            await asyncio.sleep(interval)
+            self.heartbeat()
 
     async def run_stage(
         self,
@@ -302,6 +333,8 @@ class PipelineRunTracker:
 
         with get_session() as session:
             pipeline_run = self._find_pipeline_run(session=session)
+            self._ensure_executable(pipeline_run)
+            PipelineRunRepository.record_heartbeat(session=session, pipeline_run=pipeline_run)
             stage = PipelineRunRepository.start_stage(
                 session=session,
                 pipeline_run=pipeline_run,
@@ -403,6 +436,7 @@ class PipelineRunTracker:
             return
         with get_session() as session:
             pipeline_run = self._find_pipeline_run(session=session)
+            self._ensure_executable(pipeline_run)
             stage = PipelineRunRepository.start_stage(
                 session=session,
                 pipeline_run=pipeline_run,
@@ -427,6 +461,9 @@ class PipelineRunTracker:
             pipeline_run = self._find_pipeline_run(session=session)
             previous_status = pipeline_run.status
 
+            if status in {PipelineRunStatus.RUNNING, PipelineRunStatus.SUCCEEDED}:
+                self._ensure_transition_allowed(pipeline_run, status)
+
             if self.prefect_flow_run_id is not None and pipeline_run.prefect_flow_run_id is None:
                 PipelineRunRepository.attach_prefect_flow_run_id(
                     session=session,
@@ -450,6 +487,49 @@ class PipelineRunTracker:
                     "new_status": status.value,
                 },
             )
+
+    @staticmethod
+    def _ensure_executable(pipeline_run: PipelineRun) -> None:
+        if pipeline_run.status in {
+            PipelineRunStatus.CANCELLING,
+            PipelineRunStatus.CANCELLED,
+        }:
+            raise asyncio.CancelledError(
+                f"Pipeline run {pipeline_run.id} has a durable cancellation request"
+            )
+        if pipeline_run.status != PipelineRunStatus.RUNNING:
+            raise RuntimeError(
+                f"Pipeline run {pipeline_run.id} is no longer executable: "
+                f"{pipeline_run.status.value}"
+            )
+
+    @staticmethod
+    def _ensure_transition_allowed(
+        pipeline_run: PipelineRun,
+        target_status: PipelineRunStatus,
+    ) -> None:
+        if pipeline_run.status in {
+            PipelineRunStatus.CANCELLING,
+            PipelineRunStatus.CANCELLED,
+        }:
+            raise asyncio.CancelledError(
+                f"Pipeline run {pipeline_run.id} has a durable cancellation request"
+            )
+        if target_status == PipelineRunStatus.RUNNING and pipeline_run.status in {
+            PipelineRunStatus.PENDING_SUBMISSION,
+            PipelineRunStatus.QUEUED,
+            PipelineRunStatus.RUNNING,
+        }:
+            return
+        if target_status == PipelineRunStatus.SUCCEEDED and pipeline_run.status in {
+            PipelineRunStatus.RUNNING,
+            PipelineRunStatus.SUCCEEDED,
+        }:
+            return
+        raise RuntimeError(
+            f"Pipeline run {pipeline_run.id} cannot transition from "
+            f"{pipeline_run.status.value} to {target_status.value}"
+        )
 
     def _find_pipeline_run(
         self,
@@ -477,6 +557,13 @@ def _parse_pipeline_run_id(value: UUID | str | None) -> UUID | None:
         return value
 
     return UUID(value)
+
+
+def _positive_env_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.getenv(name, str(default))))
+    except ValueError:
+        return default
 
 
 def _current_prefect_flow_run_id() -> str | None:

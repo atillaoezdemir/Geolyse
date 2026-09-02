@@ -21,12 +21,16 @@ from packages.core.db.models.URL import URL, URLStatus
 from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from packages.core.db.repositories.URLContentSnapshotRepository import URLContentSnapshotRepository
-from packages.core.pipeline_runs import PipelineRunStatus
+from packages.core.pipeline_runs import ACTIVE_PIPELINE_RUN_STATUSES
 from services.api.src.pipelines.schemas import (
     PipelineRunCreateRequestDto,
     PipelineRunTriggerResponseDto,
 )
-from services.api.src.pipelines.services import trigger_pipeline_run
+from services.api.src.pipelines.services import (
+    PROJECT_ANALYSIS,
+    create_pipeline_run_in_session,
+    dispatch_pipeline_run,
+)
 from services.api.src.tasks.schemas import (
     PageAnalysisStatus,
     PageAnalysisTriggerDto,
@@ -178,8 +182,19 @@ def update_recommendation_task(
 def trigger_page_analysis(
     project_id: UUID,
     page_id: UUID,
-    trigger: PipelineTrigger = trigger_pipeline_run,
+    trigger: PipelineTrigger | None = None,
+    *,
+    idempotency_key: str | None = None,
 ) -> PageAnalysisTriggerDto:
+    request = PipelineRunCreateRequestDto(
+        project_id=project_id,
+        run_ai=True,
+        force_ai=True,
+        process_pdfs=False,
+        llm_only=True,
+        url_ids=[page_id],
+        ai_limit=1,
+    )
     with get_session() as session:
         page = session.scalar(
             select(URL).where(URL.id == page_id, URL.project_id == project_id)
@@ -196,22 +211,42 @@ def trigger_page_analysis(
             or not (snapshot.text_content or "").strip()
         ):
             raise PageAnalysisConflictError("Page must be fetched successfully before analysis")
-        if _page_analysis_active(session, project_id=project_id, page_id=page_id):
-            raise PageAnalysisConflictError("Page analysis is already running")
+        if trigger is None:
+            creation = create_pipeline_run_in_session(
+                session=session,
+                pipeline=PROJECT_ANALYSIS,
+                request=request,
+                idempotency_key=idempotency_key,
+            )
+            if not creation.created and not creation.replayed:
+                raise PageAnalysisConflictError("Project analysis is already running")
+            pipeline_run_id = creation.pipeline_run.id
+            created = creation.created
+        else:
+            pipeline_run_id = None
+            created = False
 
-    response = trigger(
-        "project-analysis",
-        PipelineRunCreateRequestDto(
-            project_id=project_id,
-            run_ai=True,
-            force_ai=True,
-            process_pdfs=False,
-            llm_only=True,
-            url_ids=[page_id],
-            ai_limit=1,
-        ),
-    )
-    return PageAnalysisTriggerDto(pipeline_run_id=UUID(response.id), status=response.status)
+    if trigger is not None:
+        response = trigger("project-analysis", request)
+        return PageAnalysisTriggerDto(
+            pipeline_run_id=UUID(response.id),
+            status=response.status,
+            disposition=response.disposition,
+        )
+
+    if pipeline_run_id is None:
+        raise RuntimeError("Pipeline run ID was not created")
+    if created:
+        dispatch_pipeline_run(pipeline_run_id)
+    with get_session() as session:
+        stored_run = session.get(PipelineRun, pipeline_run_id)
+        if stored_run is None:
+            raise RuntimeError(f"Pipeline run not found after creation: {pipeline_run_id}")
+        return PageAnalysisTriggerDto(
+            pipeline_run_id=stored_run.id,
+            status=stored_run.status,
+            disposition="created" if created else "replayed",
+        )
 
 
 def _latest_evaluations(
@@ -254,7 +289,7 @@ def _active_analysis_page_ids(session: Session, project_id: UUID) -> set[UUID]:
         session.scalars(
             select(PipelineRun)
             .where(PipelineRun.project_id == project_id)
-            .where(PipelineRun.status.in_([PipelineRunStatus.QUEUED, PipelineRunStatus.RUNNING]))
+            .where(PipelineRun.status.in_(ACTIVE_PIPELINE_RUN_STATUSES))
         ).all()
     )
     result: set[UUID] = set()

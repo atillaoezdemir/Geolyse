@@ -35,3 +35,20 @@ deployments:
       work_queue_name: default
       job_variables: {}
     schedules: []
+  - name: pipeline-run-reconciler
+    version: "1"
+    tags:
+      - geolyse
+      - pipeline-maintenance
+    description: Reconcile durable application pipeline runs with Prefect state.
+    entrypoint: services/pipeline/src/flows/pipeline_run_reconciler_flow.py:pipeline_run_reconciler_flow
+    parameters: {}
+    work_pool:
+      name: default-pool
+      work_queue_name: default
+      job_variables: {}
+    schedules:
+      - schedule:
+          interval: 60.0
+          timezone: UTC
+        active: true

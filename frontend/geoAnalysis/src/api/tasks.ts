@@ -1,4 +1,4 @@
-import { apiJson } from "@/api/client";
+import { apiJson, withBrowserIdempotencyKey } from "@/api/client";
 import type {
   PageAnalysisTrigger,
   ProjectTaskList,
@@ -46,8 +46,14 @@ export function updateRecommendationTask(
 export function triggerPageAnalysis(
   projectId: string,
   pageId: string,
+  idempotencyKey?: string,
 ): Promise<PageAnalysisTrigger> {
-  return apiJson<PageAnalysisTrigger>(`/projects/${projectId}/pages/${pageId}/analysis`, {
-    method: "POST",
-  });
+  return withBrowserIdempotencyKey(
+    `page-analysis:${projectId}:${pageId}`,
+    (key) => apiJson<PageAnalysisTrigger>(
+      `/projects/${projectId}/pages/${pageId}/analysis`,
+      { method: "POST", headers: { "Idempotency-Key": key } },
+    ),
+    idempotencyKey,
+  );
 }

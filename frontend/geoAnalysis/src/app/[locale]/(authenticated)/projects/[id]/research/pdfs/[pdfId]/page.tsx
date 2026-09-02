@@ -10,6 +10,7 @@ import { getProjectReportPdfDetail } from "@/api/reports";
 import type { ReportPdfEvaluation, ReportRecommendation } from "@/api/types";
 import { ResourceState, formatTimestamp } from "@/components/project/resource-state";
 import { useResource } from "@/hooks/use-resource";
+import { activeRunFromError } from "@/lib/pipeline-runs";
 import { cn } from "@/lib/utils";
 
 function cleanPdfTitle(title: string | null | undefined, fileName: string | null | undefined, url: string): string {
@@ -45,7 +46,9 @@ export default function PdfDetailPage() {
       const run = await triggerProjectAnalysis(id);
       router.push(`/${locale}/projects/${id}/analysis/${run.id}`);
     } catch (reason) {
-      setStartError(reason instanceof Error ? reason.message : "Analysis could not be started.");
+      const activeRun = activeRunFromError(reason);
+      if (activeRun) router.push(`/${locale}/projects/${id}/analysis/${activeRun.id}`);
+      else setStartError(reason instanceof Error ? reason.message : "Analysis could not be started.");
     } finally {
       setStarting(false);
     }
