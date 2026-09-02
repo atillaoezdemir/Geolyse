@@ -15,13 +15,14 @@ GEOlyse has four main backend concerns:
 Docker Compose starts:
 
 - `api`: runs Alembic upgrade, then Uvicorn on port `8000`
+- `prefect-db`: PostgreSQL database used only by Prefect
 - `prefect`: Prefect 2 server/UI on port `4200`
 - `worker`: Prefect worker for `default-pool`
 - `frontend`: Next.js dev server on port `3000`
 
-There is no database container. The application database is hosted, reached through
-`DATABASE_URL`, and shared by every environment. Prefect stores only its own run bookkeeping,
-in its built-in SQLite database on the `prefect_data` volume.
+The application database is hosted, reached through `DATABASE_URL`, and shared by every
+environment. The `prefect-db` container is separate from it and stores only Prefect run
+bookkeeping in the persistent `prefect_postgres_data` volume.
 
 ## Python Package Layout
 

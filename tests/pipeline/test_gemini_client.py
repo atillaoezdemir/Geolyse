@@ -13,6 +13,7 @@ def test_gemini_client_uses_configured_timeout_and_returns_usage(mocker) -> None
         "usageMetadata": {
             "promptTokenCount": 10,
             "candidatesTokenCount": 4,
+            "thoughtsTokenCount": 7,
             "totalTokenCount": 14,
         },
     }
@@ -28,6 +29,8 @@ def test_gemini_client_uses_configured_timeout_and_returns_usage(mocker) -> None
 
     assert generation.text == "ok"
     assert generation.total_tokens == 14
+    assert generation.thinking_tokens == 7
+    assert generation.estimated_cost is not None
     assert post.call_args.kwargs["timeout"] == 12
 
 

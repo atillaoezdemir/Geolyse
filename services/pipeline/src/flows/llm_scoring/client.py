@@ -113,6 +113,7 @@ class LLMGeneration:
     text: str
     input_tokens: int = 0
     output_tokens: int = 0
+    thinking_tokens: int = 0
     total_tokens: int = 0
     estimated_cost: Decimal | None = None
     cost_currency: str | None = None
@@ -140,7 +141,7 @@ class GeminiClient:
 
     def __post_init__(self) -> None:
         self.api_key = self.api_key or os.getenv("GEMINI_API_KEY")
-        self.model_name = self.model_name or os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
+        self.model_name = self.model_name or os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
         self.timeout_seconds = self.timeout_seconds or float(
             os.getenv("GEMINI_TIMEOUT_SECONDS", "30")
         )
@@ -154,7 +155,11 @@ class GeminiClient:
     def generate(self, prompt: str) -> str:
         return self.generate_with_usage(prompt).text
 
-    def generate_with_usage(self, prompt: str) -> LLMGeneration:
+    def generate_with_usage(
+        self,
+        prompt: str,
+        generation_config: dict[str, object] | None = None,
+    ) -> LLMGeneration:
         self._wait_for_rate_limit()
         endpoint = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
@@ -163,7 +168,10 @@ class GeminiClient:
         response = requests.post(
             endpoint,
             params={"key": self.api_key},
-            json={"contents": [{"parts": [{"text": prompt}]}]},
+            json={
+                "contents": [{"parts": [{"text": prompt}]}],
+                **({"generationConfig": generation_config} if generation_config else {}),
+            },
             timeout=self.timeout_seconds,
         )
         try:
@@ -187,13 +195,15 @@ class GeminiClient:
         usage = payload.get("usageMetadata") or {}
         input_tokens = int(usage.get("promptTokenCount") or 0)
         output_tokens = int(usage.get("candidatesTokenCount") or 0)
+        thinking_tokens = int(usage.get("thoughtsTokenCount") or 0)
         total_tokens = int(usage.get("totalTokenCount") or input_tokens + output_tokens)
         return LLMGeneration(
             text=text.strip(),
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             total_tokens=total_tokens,
-            estimated_cost=_estimated_cost(input_tokens, output_tokens),
+            thinking_tokens=thinking_tokens,
+            estimated_cost=_estimated_cost(input_tokens, output_tokens + thinking_tokens),
             cost_currency="USD",
         )
 

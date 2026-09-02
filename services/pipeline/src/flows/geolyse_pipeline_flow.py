@@ -540,6 +540,7 @@ def _coerce_metrics(
             "model": first.get("model"),
             "input_tokens": sum(int(item.get("input_tokens") or 0) for item in result),
             "output_tokens": sum(int(item.get("output_tokens") or 0) for item in result),
+            "thinking_tokens": sum(int(item.get("thinking_tokens") or 0) for item in result),
             "total_tokens": sum(int(item.get("total_tokens") or 0) for item in result),
             "estimated_cost": str(sum(costs, Decimal("0"))) if costs else None,
             "cost_currency": "USD" if costs else None,
@@ -673,6 +674,7 @@ def _apply_run_metrics(
             model=metrics.get("model"),
             input_tokens=int(metrics.get("input_tokens") or 0),
             output_tokens=int(metrics.get("output_tokens") or 0),
+            thinking_tokens=int(metrics.get("thinking_tokens") or 0),
             total_tokens=int(metrics.get("total_tokens") or 0),
             estimated_cost=Decimal(str(metrics["estimated_cost"]))
             if metrics.get("estimated_cost") is not None
@@ -689,6 +691,7 @@ def _apply_run_metrics(
             model=metrics.get("model"),
             input_tokens=pipeline_run.input_tokens + int(metrics.get("input_tokens") or 0),
             output_tokens=pipeline_run.output_tokens + int(metrics.get("output_tokens") or 0),
+            thinking_tokens=pipeline_run.thinking_tokens + int(metrics.get("thinking_tokens") or 0),
             total_tokens=pipeline_run.total_tokens + int(metrics.get("total_tokens") or 0),
             estimated_cost=(pipeline_run.estimated_cost or Decimal("0"))
             + Decimal(str(metrics.get("estimated_cost") or "0")),
@@ -696,6 +699,20 @@ def _apply_run_metrics(
         )
     elif stage_name == PipelineStageName.COMPARISON_REPORT:
         values["result_summary"] = metrics
+    elif stage_name == PipelineStageName.FORMAL_REPORT_GENERATION:
+        values.update(
+            provider=metrics.get("provider"),
+            model=metrics.get("model"),
+            input_tokens=int(metrics.get("input_tokens") or 0),
+            output_tokens=int(metrics.get("output_tokens") or 0),
+            thinking_tokens=int(metrics.get("thinking_tokens") or 0),
+            total_tokens=int(metrics.get("total_tokens") or 0),
+            estimated_cost=Decimal(str(metrics["estimated_cost"]))
+            if metrics.get("estimated_cost") is not None
+            else None,
+            cost_currency=metrics.get("cost_currency"),
+            result_summary={"formal_report_id": metrics.get("report_id"), "status": metrics.get("status")},
+        )
     PipelineRunRepository.update_metrics(session=session, pipeline_run=pipeline_run, **values)
 
 

@@ -195,19 +195,20 @@ def _create_url(
     head: str = "",
     html: str | None = None,
 ) -> URL:
+    crawled_at = datetime(2026, 6, 24, tzinfo=timezone.utc)
     page = URL(
         id=uuid4(),
         project_id=project.id,
         url=f"https://www.thws.de{path}",
         status=URLStatus.DONE,
-        last_crawled=datetime(2026, 6, 24, tzinfo=timezone.utc),
+        last_crawled=crawled_at,
     )
     session.add(page)
     _add_snapshot(
         session,
         page=page,
         html=_html(GERMAN_BODY, language=language, head=head) if html is None else html,
-        fetched_at=page.last_crawled,
+        fetched_at=crawled_at,
     )
     session.flush()
     return page

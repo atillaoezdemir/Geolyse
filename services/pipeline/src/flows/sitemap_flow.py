@@ -432,8 +432,23 @@ def discover_pdf_documents_task(
             if snapshot is not None and snapshot.raw_html:
                 discovery_inputs.append((source_page.id, source_page.url, snapshot.raw_html))
         resolved_max_pdfs = crawl_config.max_pdfs if max_pdf_documents is None else max_pdf_documents
+        # ``max_pdf_documents`` is an optional one-off processing budget. The persistent
+        # project library is always bounded by the project's configured PDF limit.
+        project_pdf_limit = crawl_config.max_pdfs
         resolved_max_pdfs_per_page = (
             crawl_config.max_pdfs_per_page if max_pdfs_per_page is None else max_pdfs_per_page
+        )
+        active_pdf_urls = set(
+            session.scalars(
+                select(PdfDocument.pdf_url)
+                .where(PdfDocument.project_id == project_id)
+                .where(PdfDocument.is_within_project_limit.is_(True))
+            ).all()
+        )
+        known_pdf_urls = set(
+            session.scalars(
+                select(PdfDocument.pdf_url).where(PdfDocument.project_id == project_id)
+            ).all()
         )
 
     discovery_service = UrlDiscoveryService(scope_config=crawl_config)
@@ -443,7 +458,10 @@ def discover_pdf_documents_task(
     pdf_links: list[DiscoveredPdfLink] = []
     source_page_ids_by_url = {url: source_page_id for source_page_id, url, _ in discovery_inputs}
     for _, source_page_url, raw_html in discovery_inputs:
-        remaining_pdf_slots = max(crawl_config.max_pdfs - len(discovered_pdf_urls), 0)
+        remaining_pdf_slots = max(
+            project_pdf_limit - len(active_pdf_urls) - len(discovered_pdf_urls),
+            0,
+        )
         if remaining_pdf_slots == 0:
             break
         links = discovery_service.discover_pdf_links_from_html(
@@ -452,19 +470,37 @@ def discover_pdf_documents_task(
             timeout_seconds=min(crawl_config.request_timeout, 5),
             checked_pdf_urls=checked_pdf_urls,
             checked_pdf_url_results=checked_pdf_url_results,
-            max_links=min(crawl_config.max_pdfs_per_page, remaining_pdf_slots),
+            max_links=min(resolved_max_pdfs_per_page, remaining_pdf_slots),
         )
         pdf_links.extend(links)
-        discovered_pdf_urls.update(link.pdf_url for link in links)
+        discovered_pdf_urls.update(link.pdf_url for link in links if link.pdf_url not in known_pdf_urls)
 
     accepted_links, skipped_for_page_limit = _filter_pdf_links(
         pdf_links=pdf_links,
         crawl_config=crawl_config,
         max_pdfs_per_page=resolved_max_pdfs_per_page,
     )
+    selected_links: list[DiscoveredPdfLink] = []
+    selected_pdf_urls = set(active_pdf_urls)
+    remaining_pdf_slots = max(project_pdf_limit - len(active_pdf_urls), 0)
+    for pdf_link in accepted_links:
+        if pdf_link.pdf_url in selected_pdf_urls:
+            selected_links.append(pdf_link)
+            continue
+        # Raising the project limit discovers new documents only. Previously excluded
+        # history stays excluded rather than silently changing the project's PDF set.
+        if pdf_link.pdf_url in known_pdf_urls:
+            continue
+        if remaining_pdf_slots <= 0:
+            continue
+        selected_pdf_urls.add(pdf_link.pdf_url)
+        remaining_pdf_slots -= 1
+        selected_links.append(pdf_link)
+
+    skipped_for_project_limit = max(len(accepted_links) - len(selected_links), 0)
     with get_session() as session:
         upserted_count = 0
-        for pdf_link in accepted_links:
+        for pdf_link in selected_links:
             source_page_id = source_page_ids_by_url.get(pdf_link.source_page_url)
             if source_page_id is None:
                 continue
@@ -474,14 +510,15 @@ def discover_pdf_documents_task(
                 source_page_id=source_page_id,
                 pdf_url=pdf_link.pdf_url,
                 anchor_text=pdf_link.anchor_text,
+                is_within_project_limit=True,
             )
             upserted_count += 1
         pending_count = _pending_pdf_count(session, project_id)
 
     return {
-        "discovered_pdf_count": len({link.pdf_url for link in accepted_links}),
+        "discovered_pdf_count": len({link.pdf_url for link in selected_links}),
         "upserted_pdf_count": upserted_count,
-        "skipped_due_to_limit_count": skipped_for_page_limit,
+        "skipped_due_to_limit_count": skipped_for_page_limit + skipped_for_project_limit,
         "pending_pdf_count": pending_count,
         "max_pdf_documents": resolved_max_pdfs,
         "max_pdfs_per_page": resolved_max_pdfs_per_page,
@@ -1713,6 +1750,7 @@ def _claimable_ocr_pending_count(session: Session, project_id: UUID) -> int:
             select(func.count())
             .select_from(PdfDocument)
             .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.is_within_project_limit.is_(True))
             .where(PdfDocument.status == PdfDocumentStatus.OCR_PENDING)
             .where(
                 or_(
@@ -1737,6 +1775,7 @@ def _pending_pdf_count(session: Session, project_id: UUID) -> int:
             select(func.count())
             .select_from(PdfDocument)
             .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.is_within_project_limit.is_(True))
             .where(PdfDocument.status == PdfDocumentStatus.PENDING)
         )
         or 0
@@ -1750,6 +1789,7 @@ def _claimable_pending_pdf_count(session: Session, project_id: UUID) -> int:
             select(func.count())
             .select_from(PdfDocument)
             .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.is_within_project_limit.is_(True))
             .where(PdfDocument.status == PdfDocumentStatus.PENDING)
             .where(
                 or_(
@@ -1769,6 +1809,7 @@ def _scheduled_retry_count(session: Session, project_id: UUID) -> int:
             select(func.count())
             .select_from(PdfDocument)
             .where(PdfDocument.project_id == project_id)
+            .where(PdfDocument.is_within_project_limit.is_(True))
             .where(PdfDocument.status.in_((PdfDocumentStatus.PENDING, PdfDocumentStatus.OCR_PENDING)))
             .where(PdfDocument.next_retry_at > now)
         )

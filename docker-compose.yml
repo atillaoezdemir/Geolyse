@@ -25,30 +25,51 @@ services:
       PREFECT_API_URL: http://prefect:4200/api
       PYTHONPATH: /app/services/pipeline/src:/app
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
       GEMINI_TIMEOUT_SECONDS: ${GEMINI_TIMEOUT_SECONDS:-30}
       GEMINI_RETRY_COUNT: ${GEMINI_RETRY_COUNT:-3}
       GEMINI_MIN_REQUEST_INTERVAL_SECONDS: ${GEMINI_MIN_REQUEST_INTERVAL_SECONDS:-6}
       PAGE_AGGREGATION_BATCH_SIZE: ${PAGE_AGGREGATION_BATCH_SIZE:-5}
       HTML_LLM_PAGE_BATCH_SIZE: ${HTML_LLM_PAGE_BATCH_SIZE:-5}
-      GEMINI_INPUT_USD_PER_MILLION_TOKENS: ${GEMINI_INPUT_USD_PER_MILLION_TOKENS:-0}
-      GEMINI_OUTPUT_USD_PER_MILLION_TOKENS: ${GEMINI_OUTPUT_USD_PER_MILLION_TOKENS:-0}
+      GEMINI_INPUT_USD_PER_MILLION_TOKENS: ${GEMINI_INPUT_USD_PER_MILLION_TOKENS:-0.25}
+      GEMINI_OUTPUT_USD_PER_MILLION_TOKENS: ${GEMINI_OUTPUT_USD_PER_MILLION_TOKENS:-1.50}
+      FORMAL_REPORT_MAX_INPUT_TOKENS: ${FORMAL_REPORT_MAX_INPUT_TOKENS:-300000}
+      FORMAL_REPORT_MAX_OUTPUT_TOKENS: ${FORMAL_REPORT_MAX_OUTPUT_TOKENS:-16000}
+      FORMAL_REPORT_THINKING_LEVEL: ${FORMAL_REPORT_THINKING_LEVEL:-medium}
       PROJECT_ANALYSIS_DEPLOYMENT_NAME: ${PROJECT_ANALYSIS_DEPLOYMENT_NAME:-project-analysis-flow/project-analysis}
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?AUTH_JWT_SECRET must be set}
       AUTH_REFRESH_COOKIE_SECURE: ${AUTH_REFRESH_COOKIE_SECURE:-false}
       API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
 
+  prefect-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${PREFECT_DB_USER:-prefect}
+      POSTGRES_PASSWORD: ${PREFECT_DB_PASSWORD:?PREFECT_DB_PASSWORD must be set}
+      POSTGRES_DB: ${PREFECT_DB_NAME:-prefect}
+    volumes:
+      - prefect_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
   prefect:
     image: prefecthq/prefect:2-latest
     ports:
       - "4200:4200"
+    depends_on:
+      prefect-db:
+        condition: service_healthy
     environment:
       PREFECT_UI_API_URL: http://localhost:4200/api
-    # Prefect keeps only its own run bookkeeping, so it uses its built-in SQLite database.
-    # The application database is AWS-hosted and reached through DATABASE_URL.
-    volumes:
-      - prefect_data:/root/.prefect
+      PREFECT_API_DATABASE_CONNECTION_URL: >-
+        postgresql+asyncpg://${PREFECT_DB_USER:-prefect}:${PREFECT_DB_PASSWORD}@prefect-db:5432/${PREFECT_DB_NAME:-prefect}
+    # Prefect owns this separate PostgreSQL database; DATABASE_URL remains the application DB.
     command:
       - /bin/bash
       - -lc
@@ -70,14 +91,17 @@ services:
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
       PYTHONPATH: /app/services/pipeline/src:/app
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
       GEMINI_TIMEOUT_SECONDS: ${GEMINI_TIMEOUT_SECONDS:-30}
       GEMINI_RETRY_COUNT: ${GEMINI_RETRY_COUNT:-3}
       GEMINI_MIN_REQUEST_INTERVAL_SECONDS: ${GEMINI_MIN_REQUEST_INTERVAL_SECONDS:-6}
       PAGE_AGGREGATION_BATCH_SIZE: ${PAGE_AGGREGATION_BATCH_SIZE:-5}
       HTML_LLM_PAGE_BATCH_SIZE: ${HTML_LLM_PAGE_BATCH_SIZE:-5}
-      GEMINI_INPUT_USD_PER_MILLION_TOKENS: ${GEMINI_INPUT_USD_PER_MILLION_TOKENS:-0}
-      GEMINI_OUTPUT_USD_PER_MILLION_TOKENS: ${GEMINI_OUTPUT_USD_PER_MILLION_TOKENS:-0}
+      GEMINI_INPUT_USD_PER_MILLION_TOKENS: ${GEMINI_INPUT_USD_PER_MILLION_TOKENS:-0.25}
+      GEMINI_OUTPUT_USD_PER_MILLION_TOKENS: ${GEMINI_OUTPUT_USD_PER_MILLION_TOKENS:-1.50}
+      FORMAL_REPORT_MAX_INPUT_TOKENS: ${FORMAL_REPORT_MAX_INPUT_TOKENS:-300000}
+      FORMAL_REPORT_MAX_OUTPUT_TOKENS: ${FORMAL_REPORT_MAX_OUTPUT_TOKENS:-16000}
+      FORMAL_REPORT_THINKING_LEVEL: ${FORMAL_REPORT_THINKING_LEVEL:-medium}
     volumes:
       - prefect_results:/root/.prefect/storage
     command:
@@ -104,5 +128,5 @@ services:
 
 volumes:
   frontend_node_modules:
-  prefect_data:
+  prefect_postgres_data:
   prefect_results:
