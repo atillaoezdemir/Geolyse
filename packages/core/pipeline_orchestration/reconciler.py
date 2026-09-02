@@ -16,6 +16,10 @@ from packages.core.pipeline_orchestration.prefect_gateway import (
     request_cancellation,
     submit_deployment,
 )
+from packages.core.pipeline_orchestration.completion_notifications import (
+    deliver_pending_completion_notifications,
+    deliver_pipeline_completion_notification,
+)
 from packages.core.pipeline_runs import (
     PipelineRunCancellationReason,
     PipelineRunFailureCode,
@@ -39,7 +43,13 @@ def reconcile_pipeline_runs(*, now: datetime | None = None) -> dict[str, int]:
         )
         run_ids = [run.id for run in claimed]
 
-    result = {"claimed": len(run_ids), "reconciled": 0, "deferred": 0, "failed": 0}
+    result = {
+        "claimed": len(run_ids),
+        "reconciled": 0,
+        "deferred": 0,
+        "failed": 0,
+        "notifications_sent": 0,
+    }
     for run_id in run_ids:
         try:
             if reconcile_pipeline_run(run_id, now=timestamp):
@@ -63,6 +73,9 @@ def reconcile_pipeline_runs(*, now: datetime | None = None) -> dict[str, int]:
                     PipelineRunRepository.record_reconcile_failure(
                         session, pipeline_run, now=timestamp
                     )
+    result["notifications_sent"] = deliver_pending_completion_notifications(
+        limit=batch_size
+    )
     return result
 
 
@@ -96,6 +109,8 @@ def reconcile_pipeline_run(run_id: UUID, *, now: datetime | None = None) -> bool
         return False
 
     cancellation_id = _apply_prefect_snapshot(run_id, snapshot, now=timestamp)
+    if normalize_prefect_state(snapshot) == "COMPLETED":
+        deliver_pipeline_completion_notification(run_id)
     if cancellation_id is not None:
         try:
             request_cancellation(cancellation_id)

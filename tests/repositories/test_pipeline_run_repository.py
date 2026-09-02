@@ -8,6 +8,7 @@ import pytest
 import packages.core.db.models  # noqa: F401
 from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepository
 from packages.core.pipeline_runs import (
+    CompletionNotificationStatus,
     InvalidPipelineRunTransitionError,
     PipelineRunCancellationReason,
     PipelineRunStatus,
@@ -162,6 +163,38 @@ class TestPipelineRunRepository:
         assert stored_run.status == PipelineRunStatus.SUCCEEDED
         assert stored_run.started_at is not None
         assert stored_run.completed_at is not None
+        assert stored_run.completion_notification_status == CompletionNotificationStatus.PENDING
+
+    def test_completion_notification_is_queued_once(self, db_session) -> None:
+        pipeline_run = PipelineRunRepository.create_queued(db_session, "project-analysis")
+        PipelineRunRepository.transition_status(
+            db_session, pipeline_run, PipelineRunStatus.SUCCEEDED
+        )
+
+        PipelineRunRepository.transition_status(
+            db_session, pipeline_run, PipelineRunStatus.SUCCEEDED
+        )
+
+        assert pipeline_run.completion_notification_status == CompletionNotificationStatus.PENDING
+        assert pipeline_run.completion_notification_attempts == 0
+
+    def test_expired_completion_notification_lease_can_be_reclaimed(self, db_session) -> None:
+        pipeline_run = PipelineRunRepository.create_queued(db_session, "project-analysis")
+        now = datetime.now(timezone.utc)
+        PipelineRunRepository.transition_status(
+            db_session, pipeline_run, PipelineRunStatus.SUCCEEDED, now
+        )
+        assert PipelineRunRepository.claim_completion_notification(
+            db_session, pipeline_run, now=now
+        )
+        assert not PipelineRunRepository.claim_completion_notification(
+            db_session, pipeline_run, now=now
+        )
+
+        assert PipelineRunRepository.claim_completion_notification(
+            db_session, pipeline_run, now=now + timedelta(minutes=3)
+        )
+        assert pipeline_run.completion_notification_attempts == 2
 
     def test_terminal_status_cannot_transition(
         self,

@@ -14,6 +14,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Create or update the single GEOlyse admin.")
     parser.add_argument("action", choices=("create", "set-password"))
     parser.add_argument("--username", required=True)
+    parser.add_argument("--email")
     args = parser.parse_args()
 
     password = getpass.getpass("Password: ")
@@ -34,6 +35,7 @@ def main() -> None:
             session.add(
                 AdminUser(
                     username=args.username.strip(),
+                    email=args.email.strip().casefold() if args.email else None,
                     password_hash=encoded_password,
                     singleton_key=1,
                 )

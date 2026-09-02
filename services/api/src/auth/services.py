@@ -101,6 +101,12 @@ def logout(session: Session, refresh_token: str, settings: AuthSettings) -> None
         auth_session.revoked_at = datetime.now(timezone.utc)
 
 
+def update_email(session: Session, admin_user: AdminUser, email: str) -> AdminUser:
+    admin_user.email = email.strip().casefold()
+    session.flush()
+    return admin_user
+
+
 def _issue_tokens(
     admin_user: AdminUser,
     auth_session_id: UUID,

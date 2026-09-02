@@ -24,7 +24,11 @@ from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from packages.core.db.models.Base import BaseModel
-from packages.core.pipeline_runs import PipelineRunCancellationReason, PipelineRunStatus
+from packages.core.pipeline_runs import (
+    CompletionNotificationStatus,
+    PipelineRunCancellationReason,
+    PipelineRunStatus,
+)
 
 if TYPE_CHECKING:
     from packages.core.db.models.Project import Project
@@ -179,6 +183,30 @@ class PipelineRun(BaseModel):
         DateTime(timezone=True),
         nullable=True,
     )
+
+    completion_notification_status: Mapped[CompletionNotificationStatus] = mapped_column(
+        SqlEnum(
+            CompletionNotificationStatus,
+            name="completion_notification_status_enum",
+            native_enum=False,
+            length=32,
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
+        ),
+        nullable=False,
+        default=CompletionNotificationStatus.NOT_REQUESTED,
+    )
+    completion_notification_attempts: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+    )
+    completion_notification_lease_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completion_notification_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completion_notification_last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     error_type: Mapped[str | None] = mapped_column(
         String(100),

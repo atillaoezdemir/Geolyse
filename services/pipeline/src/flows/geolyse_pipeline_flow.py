@@ -28,6 +28,9 @@ from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.Project import Project
 from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepository
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
+from packages.core.pipeline_orchestration.completion_notifications import (
+    deliver_pipeline_completion_notification,
+)
 from packages.core.pipeline_runs import (
     PipelineStageName,
     PipelineRunStatus,
@@ -288,6 +291,8 @@ class PipelineRunTracker:
 
     def mark_succeeded(self) -> None:
         self._transition(PipelineRunStatus.SUCCEEDED)
+        if self.pipeline_run_id is not None:
+            deliver_pipeline_completion_notification(self.pipeline_run_id)
 
     def mark_failed(self, exc: BaseException) -> None:
         if self.pipeline_run_id is None:

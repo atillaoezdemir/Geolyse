@@ -84,6 +84,15 @@ def test_login_me_refresh_and_logout(auth_client: TestClient) -> None:
     )
     assert me_response.status_code == 200
     assert me_response.json()["username"] == "admin"
+    assert me_response.json()["email"] is None
+
+    profile_response = auth_client.patch(
+        "/auth/me",
+        headers={"Authorization": f"Bearer {login_payload['access_token']}"},
+        json={"email": "  ADMIN@Example.COM "},
+    )
+    assert profile_response.status_code == 200
+    assert profile_response.json()["email"] == "admin@example.com"
 
     old_refresh_token = auth_client.cookies["geolyse_refresh"]
     refresh_response = auth_client.post("/auth/refresh")
@@ -94,6 +103,21 @@ def test_login_me_refresh_and_logout(auth_client: TestClient) -> None:
     assert logout_response.status_code == 204
     assert "geolyse_refresh" not in auth_client.cookies
     assert auth_client.post("/auth/refresh").status_code == 401
+
+
+def test_profile_rejects_invalid_email(auth_client: TestClient) -> None:
+    login_response = auth_client.post(
+        "/auth/login",
+        data={"username": "admin", "password": "correct horse battery staple"},
+    )
+
+    response = auth_client.patch(
+        "/auth/me",
+        headers={"Authorization": f"Bearer {login_response.json()['access_token']}"},
+        json={"email": "not-an-email"},
+    )
+
+    assert response.status_code == 422
 
 
 def test_login_rejects_invalid_password(auth_client: TestClient) -> None:

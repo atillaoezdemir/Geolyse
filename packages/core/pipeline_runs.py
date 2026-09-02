@@ -24,6 +24,15 @@ class PipelineRunTransitionResult(str, enum.Enum):
     UNCHANGED = "UNCHANGED"
 
 
+class CompletionNotificationStatus(str, enum.Enum):
+    NOT_REQUESTED = "NOT_REQUESTED"
+    PENDING = "PENDING"
+    SENDING = "SENDING"
+    SENT = "SENT"
+    SKIPPED = "SKIPPED"
+    FAILED = "FAILED"
+
+
 class PipelineRunFailureCode(str, enum.Enum):
     SUBMISSION_EXHAUSTED = "SUBMISSION_EXHAUSTED"
     PREFECT_FAILED = "PREFECT_FAILED"

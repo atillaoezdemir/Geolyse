@@ -316,8 +316,13 @@ def _normalize_optional_url(value: str | None) -> str:
 
 
 def _has_dependent_data(session: Any, project_id: UUID) -> bool:
-    models = (URL, PdfDocument, PipelineRun, LLMPageEvaluationRun)
+    statements = (
+        select(URL.id).where(URL.project_id == project_id),
+        select(PdfDocument.id).where(PdfDocument.project_id == project_id),
+        select(PipelineRun.id).where(PipelineRun.project_id == project_id),
+        select(LLMPageEvaluationRun.id).where(LLMPageEvaluationRun.project_id == project_id),
+    )
     return any(
-        session.scalar(select(model.id).where(model.project_id == project_id).limit(1)) is not None
-        for model in models
+        session.scalar(statement.limit(1)) is not None
+        for statement in statements
     )

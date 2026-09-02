@@ -36,7 +36,12 @@ from packages.core.db.models.RecommendationTask import (
 )
 from packages.core.db.models.URL import URL, URLStatus
 from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
-from packages.core.pipeline_runs import PipelineRunStageStatus, PipelineRunStatus, PipelineStageName
+from packages.core.pipeline_runs import (
+    CompletionNotificationStatus,
+    PipelineRunStageStatus,
+    PipelineRunStatus,
+    PipelineStageName,
+)
 
 __all__ = [
     "AdminUser",
@@ -72,6 +77,7 @@ __all__ = [
     "ProjectContentEvaluationRun",
     "PipelineRun",
     "PipelineRunStage",
+    "CompletionNotificationStatus",
     "PipelineRunStageStatus",
     "PipelineRunStatus",
     "PipelineStageName",

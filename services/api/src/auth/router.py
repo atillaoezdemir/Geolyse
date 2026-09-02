@@ -8,11 +8,16 @@ from packages.core.db.models.AdminUser import AdminUser
 from services.api.src.auth.config import AuthSettings, get_auth_settings
 from services.api.src.auth.dependencies import get_current_admin, get_db_session, unauthorized
 from services.api.src.auth.rate_limit import login_rate_limiter
-from services.api.src.auth.schemas import AccessTokenResponse, AdminResponse
+from services.api.src.auth.schemas import (
+    AccessTokenResponse,
+    AdminProfileUpdateRequest,
+    AdminResponse,
+)
 from services.api.src.auth.services import AuthenticationError
 from services.api.src.auth.services import login as login_admin
 from services.api.src.auth.services import logout as logout_admin
 from services.api.src.auth.services import refresh as refresh_admin
+from services.api.src.auth.services import update_email
 
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -93,7 +98,24 @@ def logout(
 
 @router.get("/me", response_model=AdminResponse)
 def me(admin_user: AdminUser = Depends(get_current_admin)) -> AdminResponse:
-    return AdminResponse(id=admin_user.id, username=admin_user.username)
+    return _admin_response(admin_user)
+
+
+@router.patch("/me", response_model=AdminResponse)
+def update_me(
+    payload: AdminProfileUpdateRequest,
+    admin_user: AdminUser = Depends(get_current_admin),
+    session: Session = Depends(get_db_session),
+) -> AdminResponse:
+    return _admin_response(update_email(session, admin_user, str(payload.email)))
+
+
+def _admin_response(admin_user: AdminUser) -> AdminResponse:
+    return AdminResponse(
+        id=admin_user.id,
+        username=admin_user.username,
+        email=admin_user.email,
+    )
 
 
 def _set_refresh_cookie(response: Response, token: str, settings: AuthSettings) -> None:
