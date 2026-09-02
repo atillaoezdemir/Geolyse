@@ -105,6 +105,7 @@
     "update_error": "The recommendation could not be updated.",
     "analysis_error": "Page analysis could not be started.",
     "analysis_queued": "Page analysis was queued successfully.",
+    "analysis_already_active": "Another project analysis is already active.",
     "show_details": "Show recommendations",
     "hide_details": "Hide recommendations",
     "view_ai_solution": "AI Solution Assistant",
@@ -926,5 +927,18 @@
       "authority_signal": { "name": "Authority Signal", "description": "Measures whether the content demonstrates credible expertise and institutional authority." },
       "citation_capability": { "name": "Citation Capability", "description": "Measures whether the content contains clear, verifiable facts that can be cited." }
     }
+  },
+  "pipelineRuns": {
+    "attempt": "Attempt",
+    "last_orchestrator_state": "Last orchestrator state",
+    "last_heartbeat": "Last heartbeat",
+    "cancellation_pending": "Waiting for the worker to confirm cancellation…",
+    "retry": "Retry analysis",
+    "retrying": "Retrying…",
+    "retry_in": "Retry in {seconds}s",
+    "retry_wait": "Retry is available in {seconds} seconds.",
+    "retry_failed": "Analysis could not be retried.",
+    "cancelling": "Cancelling…",
+    "active": "Active"
   }
 }

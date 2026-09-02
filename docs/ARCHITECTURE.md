@@ -93,6 +93,18 @@ values, terminal states, transition validation, and sanitized failure helpers li
 `packages/core/pipeline_runs.py`; API services, repositories, and Prefect flows must share that
 domain component instead of duplicating state-machine rules.
 
+Only one active canonical `project-analysis` run may exist per project. PostgreSQL enforces this
+for `PENDING_SUBMISSION`, `QUEUED`, `RUNNING`, and `CANCELLING` rows with a partial unique index;
+the legacy `geolyse-pipeline-flow` API name is normalized before persistence. A durable
+`PENDING_SUBMISSION` row also acts as the submission outbox. Prefect receives the application run
+UUID as its idempotency key, so an uncertain submission can be retried safely.
+
+The scheduled `pipeline-run-reconciler-flow` claims rows with short
+`FOR UPDATE SKIP LOCKED` leases, mirrors Prefect terminal states, retries submission, reissues
+cancellation, and uses the flow heartbeat to detect abandoned executions. Prefect unavailability
+does not release the active slot. Retries create new linked attempts; checkpoint-based resume is
+not supported.
+
 `pipeline_run_stages` stores the ordered stage lifecycle and stage metrics. The canonical
 `project-analysis` run resolves URL/domain settings from the persisted project and executes:
 

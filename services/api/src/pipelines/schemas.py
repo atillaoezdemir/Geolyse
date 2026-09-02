@@ -9,7 +9,11 @@ from pydantic import BaseModel, Field
 
 from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.PipelineRunStage import PipelineRunStage
-from packages.core.pipeline_runs import PipelineRunStageStatus, PipelineRunStatus
+from packages.core.pipeline_runs import (
+    PipelineRunCancellationReason,
+    PipelineRunStageStatus,
+    PipelineRunStatus,
+)
 
 
 class PipelineRunCreateRequestDto(BaseModel):
@@ -61,14 +65,22 @@ class PipelineRunTriggerResponseDto(BaseModel):
     pipeline: str
     status: PipelineRunStatus
     prefect_flow_run_id: str | None
+    project_id: str | None = None
+    disposition: str = "created"
 
     @classmethod
-    def from_model(cls, pipeline_run: PipelineRun) -> Self:
+    def from_model(
+        cls,
+        pipeline_run: PipelineRun,
+        disposition: str = "created",
+    ) -> Self:
         return cls(
             id=str(pipeline_run.id),
             pipeline=pipeline_run.pipeline_name,
             status=pipeline_run.status,
             prefect_flow_run_id=pipeline_run.prefect_flow_run_id,
+            project_id=str(pipeline_run.project_id) if pipeline_run.project_id else None,
+            disposition=disposition,
         )
 
 
@@ -102,6 +114,23 @@ class PipelineRunResponseDto(BaseModel):
     total_tokens: int = 0
     estimated_cost: Decimal | None = None
     cost_currency: str | None = None
+    root_run_id: str | None = None
+    retry_of_run_id: str | None = None
+    attempt_number: int = 1
+    idempotency_key: str | None = None
+    submission_attempts: int = 0
+    next_submission_at: datetime | None = None
+    heartbeat_at: datetime | None = None
+    last_prefect_state: str | None = None
+    last_prefect_state_at: datetime | None = None
+    last_reconciled_at: datetime | None = None
+    reconcile_failures: int = 0
+    stale_observations: int = 0
+    cancellation_requested_at: datetime | None = None
+    cancellation_reason: PipelineRunCancellationReason | None = None
+    failure_code: str | None = None
+    retryable: bool = True
+    retry_not_before: datetime | None = None
     stages: list[PipelineRunStageResponseDto] = Field(default_factory=list)
 
     @classmethod
@@ -153,5 +182,24 @@ class PipelineRunResponseDto(BaseModel):
             total_tokens=pipeline_run.total_tokens,
             estimated_cost=pipeline_run.estimated_cost,
             cost_currency=pipeline_run.cost_currency,
+            root_run_id=str(pipeline_run.root_run_id) if pipeline_run.root_run_id else None,
+            retry_of_run_id=(
+                str(pipeline_run.retry_of_run_id) if pipeline_run.retry_of_run_id else None
+            ),
+            attempt_number=pipeline_run.attempt_number,
+            idempotency_key=pipeline_run.idempotency_key,
+            submission_attempts=pipeline_run.submission_attempts,
+            next_submission_at=pipeline_run.next_submission_at,
+            heartbeat_at=pipeline_run.heartbeat_at,
+            last_prefect_state=pipeline_run.last_prefect_state,
+            last_prefect_state_at=pipeline_run.last_prefect_state_at,
+            last_reconciled_at=pipeline_run.last_reconciled_at,
+            reconcile_failures=pipeline_run.reconcile_failures,
+            stale_observations=pipeline_run.stale_observations,
+            cancellation_requested_at=pipeline_run.cancellation_requested_at,
+            cancellation_reason=pipeline_run.cancellation_reason,
+            failure_code=pipeline_run.failure_code,
+            retryable=pipeline_run.retryable,
+            retry_not_before=pipeline_run.retry_not_before,
             stages=[PipelineRunStageResponseDto.from_model(stage) for stage in stage_rows],
         )

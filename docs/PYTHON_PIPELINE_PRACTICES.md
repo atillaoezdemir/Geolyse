@@ -56,14 +56,18 @@ canonical execution ledger.
 Use this trigger path:
 
 ```text
-FastAPI router -> API service -> PipelineRunRepository.create_queued
--> Prefect run_deployment(..., timeout=0) -> store prefect_flow_run_id
+FastAPI router -> API service -> PipelineRunRepository.create_pending_submission_atomic
+-> commit durable request -> Prefect run_deployment(..., timeout=0, idempotency_key=run UUID)
+-> store prefect_flow_run_id
 ```
 
 Public contracts:
 
-- `POST /pipelines/{pipeline_name}/runs` creates a queued run, triggers Prefect, stores the
-  Prefect flow-run ID, and returns `202 Accepted` without waiting for execution to finish.
+- `POST /pipelines/{pipeline_name}/runs` atomically creates a `PENDING_SUBMISSION` run and returns
+  `202 Accepted` without waiting for execution. A repeated `Idempotency-Key` returns the original
+  run; another active run for the project and canonical pipeline returns `409 Conflict`.
+- `POST /pipeline-runs/{run_id}/cancel` requests eventually consistent Prefect cancellation.
+- `POST /pipeline-runs/{run_id}/retry` creates a new bounded attempt for an eligible failed run.
 - `GET /pipeline-runs/{run_id}` returns the current persisted execution state and sanitized
   failure summary.
 
@@ -81,21 +85,27 @@ metric progress.
 
 State-machine rules:
 
-- Use `packages/core/pipeline_runs.py` for `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, and
-  `CANCELLED` transitions. Do not reimplement these rules elsewhere.
-- Normal lifecycle is `QUEUED -> RUNNING -> SUCCEEDED`.
-- Failed lifecycle is `QUEUED -> FAILED` when Prefect cannot be triggered, or
-  `QUEUED -> RUNNING -> FAILED` when the flow fails after starting.
+- Use `packages/core/pipeline_runs.py` for `PENDING_SUBMISSION`, `QUEUED`, `RUNNING`,
+  `CANCELLING`, and terminal transitions. Do not reimplement these rules elsewhere.
+- Normal lifecycle is `PENDING_SUBMISSION -> QUEUED -> RUNNING -> SUCCEEDED`.
+- Submission failures remain durable and are retried by the reconciler. Exhausted submission
+  attempts become retryable `FAILED` runs.
 - Terminal states must not transition to another state.
 
 Failure handling:
 
-- If Prefect triggering fails, log through existing logging utilities, mark the internal run
-  `FAILED`, persist only sanitized error type/message, and return an API error.
+- Never call Prefect inside the transaction that accepts a run. Submission leases and Prefect's
+  deterministic idempotency key close the database/Prefect failure window.
+- A scheduled `pipeline-run-reconciler` deployment synchronizes Prefect terminal states, retries
+  submission, reissues cancellation, and terminates stale runs after heartbeat checks.
+- Do not mark a run terminal merely because Prefect is unreachable; retain the active slot until
+  Prefect state is known so a retry cannot overlap the original execution.
 - At the top-level Prefect flow boundary, catch unexpected exceptions only to log and synchronize
   `pipeline_runs`; then re-raise so Prefect records the flow as failed.
 - Do not add broad `try/except` blocks around individual tasks unless they add recovery,
   contextual logging, cleanup, or state synchronization.
+- A retry is a new `pipeline_runs` attempt linked by `root_run_id` and `retry_of_run_id`. It is a
+  full rerun, not checkpoint-based resume; the current pipeline has no resume contract.
 
 ## Database Writes
 

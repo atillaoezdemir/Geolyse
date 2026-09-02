@@ -13,19 +13,29 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 
-import { cancelPipelineRun, listProjectPipelineRuns } from "@/api/pipelines";
+import { ApiError } from "@/api/client";
+import { cancelPipelineRun, listProjectPipelineRuns, retryPipelineRun } from "@/api/pipelines";
 import type { PipelineRun } from "@/api/types";
 import { ResourceState, formatTimestamp } from "@/components/project/resource-state";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useResource } from "@/hooks/use-resource";
 import { cn } from "@/lib/utils";
+import {
+  canCancelPipelineStatus,
+  canRetryPipelineRun,
+  isActivePipelineStatus,
+  retryWaitSeconds,
+} from "@/lib/pipeline-runs";
 
 type SortField = "created" | "status" | "urls" | "pdfs" | "pages" | "duration";
 
 export default function ProjectHistoryPage() {
   const { id, locale } = useParams<{ id: string; locale: string }>();
+  const router = useRouter();
+  const pipelineT = useTranslations("pipelineRuns");
   const loadRuns = useCallback(() => listProjectPipelineRuns(id), [id]);
   const runs = useResource<PipelineRun[]>(loadRuns, Boolean(id));
   const [sort, setSort] = useState<{ field: SortField; direction: "asc" | "desc" }>({
@@ -33,13 +43,14 @@ export default function ProjectHistoryPage() {
     direction: "desc",
   });
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
   const [targetCancelRunId, setTargetCancelRunId] = useState<string | null>(null);
 
   const data = runs.data || [];
   const ordered = [...data].sort((left, right) => compareRuns(left, right, sort));
 
   const successful = data.filter((run) => run.status === "SUCCEEDED").length;
-  const active = data.filter((run) => run.status === "RUNNING" || run.status === "QUEUED").length;
+  const active = data.filter((run) => isActivePipelineStatus(run.status)).length;
   const failed = data.filter((run) => run.status === "FAILED" || run.status === "CANCELLED").length;
 
   // Auto-poll active pipeline runs every 4 seconds to sync status changes from Prefect
@@ -62,6 +73,22 @@ export default function ProjectHistoryPage() {
       alert(err instanceof Error ? err.message : "Failed to cancel analysis");
     } finally {
       setCancellingId(null);
+    }
+  };
+
+  const executeRetry = async (run: PipelineRun) => {
+    try {
+      setRetryingId(run.id);
+      const retried = await retryPipelineRun(run.id);
+      router.push(`/${locale}/projects/${id}/analysis/${retried.id}`);
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 429) {
+        alert(pipelineT("retry_wait", { seconds: reason.retryAfterSeconds ?? 1 }));
+      } else {
+        alert(reason instanceof Error ? reason.message : pipelineT("retry_failed"));
+      }
+    } finally {
+      setRetryingId(null);
     }
   };
 
@@ -189,7 +216,8 @@ export default function ProjectHistoryPage() {
               </thead>
               <tbody>
                 {ordered.map((run) => {
-                  const isActive = run.status === "RUNNING" || run.status === "QUEUED";
+                  const isActive = isActivePipelineStatus(run.status);
+                  const retryDelay = retryWaitSeconds(run);
                   return (
                     <tr
                       key={run.id}
@@ -206,7 +234,9 @@ export default function ProjectHistoryPage() {
                               {title(run.pipeline)}
                             </span>
                             <span className="mt-0.5 block text-xs text-muted-foreground">
-                              {run.current_stage
+                              {run.attempt_number > 1
+                                ? `Attempt ${run.attempt_number} · ${run.current_stage ? `Stage: ${title(run.current_stage)}` : "No stage reported"}`
+                                : run.current_stage
                                 ? `Stage: ${title(run.current_stage)}`
                                 : "No stage reported"}
                             </span>
@@ -247,11 +277,11 @@ export default function ProjectHistoryPage() {
                       <td className="px-4 py-4">
                         <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
                           <Clock3 size={14} className="text-primary" />
-                          {duration(run.started_at, run.completed_at, run.status === "RUNNING")}
+                          {duration(run.started_at, run.completed_at, isActive)}
                         </span>
                       </td>
                       <td className="px-4 py-4 text-center">
-                        {isActive ? (
+                        {canCancelPipelineStatus(run.status) ? (
                           <button
                             type="button"
                             disabled={cancellingId === run.id}
@@ -263,6 +293,23 @@ export default function ProjectHistoryPage() {
                               ? (locale === "de" ? "Stoppen…" : "Stopping…")
                               : (locale === "de" ? "Durdur" : "Stop")}
                           </button>
+                        ) : canRetryPipelineRun(run) ? (
+                          <button
+                            type="button"
+                            disabled={retryingId === run.id || retryDelay > 0}
+                            onClick={() => void executeRetry(run)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-1 text-xs font-semibold text-primary disabled:opacity-50"
+                          >
+                            {retryingId === run.id
+                              ? pipelineT("retrying")
+                              : retryDelay > 0
+                                ? pipelineT("retry_in", { seconds: retryDelay })
+                                : pipelineT("retry")}
+                          </button>
+                        ) : isActive ? (
+                          <span className="text-xs font-medium text-muted-foreground">
+                            {run.status === "CANCELLING" ? pipelineT("cancelling") : pipelineT("active")}
+                          </span>
                         ) : (
                           <Link
                             href={`/${locale}/projects/${id}/analysis/${run.id}`}
@@ -403,7 +450,7 @@ function Status({ status, locale = "en" }: { status: string; locale?: string }) 
       ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
       : status === "FAILED" || status === "CANCELLED"
         ? "bg-destructive/10 text-destructive"
-        : status === "RUNNING"
+        : ["PENDING_SUBMISSION", "RUNNING", "CANCELLING"].includes(status)
           ? "bg-primary/10 text-primary"
           : "bg-muted text-muted-foreground";
 
@@ -422,7 +469,7 @@ function Status({ status, locale = "en" }: { status: string; locale?: string }) 
 function RunIcon({ status }: { status: string }) {
   return status === "FAILED" || status === "CANCELLED" ? (
     <CircleAlert className="text-destructive" size={18} />
-  ) : status === "RUNNING" || status === "QUEUED" ? (
+  ) : ["PENDING_SUBMISSION", "QUEUED", "RUNNING", "CANCELLING"].includes(status) ? (
     <LoaderCircle className="animate-spin text-primary" size={18} />
   ) : status === "SUCCEEDED" ? (
     <Activity className="text-emerald-600" size={18} />

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowLeft,
@@ -26,6 +26,7 @@ import {
   triggerClusterAnalysis,
 } from "@/api/benchmarks";
 import { triggerProjectAnalysis } from "@/api/pipelines";
+import { activeRunFromError } from "@/lib/pipeline-runs";
 import type {
   BenchmarkLeaderboardItem,
   BenchmarkRadarOverlay,
@@ -43,6 +44,7 @@ const PALETTE = [
 
 export default function BenchmarkClusterDetailPage() {
   const { id, locale } = useParams<{ id: string; locale: string }>();
+  const router = useRouter();
   const isDe = locale === "de";
 
   const fetchAnalytics = useCallback(() => getBenchmarkAnalytics(id), [id]);
@@ -104,7 +106,12 @@ export default function BenchmarkClusterDetailPage() {
       await triggerProjectAnalysis(projectId);
       await resource.reload();
     } catch (err) {
-      console.error("Failed to start project analysis", err);
+      const activeRun = activeRunFromError(err);
+      if (activeRun) {
+        router.push(`/${locale}/projects/${projectId}/analysis/${activeRun.id}`);
+      } else {
+        console.error("Failed to start project analysis", err);
+      }
     } finally {
       setStartingProjectId(null);
     }

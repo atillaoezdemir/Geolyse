@@ -14,22 +14,32 @@ import {
   Workflow,
 } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 
-import { cancelPipelineRun, getPipelineRun } from "@/api/pipelines";
+import { cancelPipelineRun, getPipelineRun, retryPipelineRun } from "@/api/pipelines";
+import { ApiError } from "@/api/client";
 import type { PipelineRun, PipelineRunStage } from "@/api/types";
 import { ResourceState, formatTimestamp } from "@/components/project/resource-state";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
-
-const terminal = new Set(["SUCCEEDED", "FAILED", "CANCELLED"]);
+import {
+  canCancelPipelineStatus,
+  canRetryPipelineRun,
+  isTerminalPipelineStatus,
+  retryWaitSeconds,
+} from "@/lib/pipeline-runs";
 
 export default function AnalysisProgressPage() {
   const { id, runId, locale } = useParams<{ id: string; runId: string; locale: string }>();
+  const router = useRouter();
+  const t = useTranslations("pipelineRuns");
   const [run, setRun] = useState<PipelineRun | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
 
   const load = useCallback(async () => {
@@ -48,7 +58,7 @@ export default function AnalysisProgressPage() {
   }, [load]);
 
   useEffect(() => {
-    if (!run || terminal.has(run.status)) return;
+    if (!run || isTerminalPipelineStatus(run.status)) return;
     const timer = window.setInterval(() => void load(), 3000);
     return () => window.clearInterval(timer);
   }, [load, run]);
@@ -56,13 +66,31 @@ export default function AnalysisProgressPage() {
   const executeCancel = async () => {
     try {
       setCancelling(true);
+      setActionError(null);
       const updated = await cancelPipelineRun(runId);
-      setRun(updated);
+      setRun((current) => current ? { ...current, status: updated.status } : current);
       setShowConfirmModal(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to cancel analysis");
+      setActionError(err instanceof Error ? err.message : "Failed to cancel analysis");
     } finally {
       setCancelling(false);
+    }
+  };
+
+  const executeRetry = async () => {
+    try {
+      setRetrying(true);
+      setActionError(null);
+      const retried = await retryPipelineRun(runId);
+      router.push(`/${locale}/projects/${id}/analysis/${retried.id}`);
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 429) {
+        setActionError(t("retry_wait", { seconds: reason.retryAfterSeconds ?? 1 }));
+      } else {
+        setActionError(reason instanceof Error ? reason.message : t("retry_failed"));
+      }
+    } finally {
+      setRetrying(false);
     }
   };
 
@@ -70,7 +98,8 @@ export default function AnalysisProgressPage() {
     return <ResourceState loading={loading} error={error} onRetry={load} />;
   }
 
-  const completed = terminal.has(run.status);
+  const completed = isTerminalPipelineStatus(run.status);
+  const retryDelay = retryWaitSeconds(run);
 
   return (
     <div className="w-full space-y-5 pb-8">
@@ -112,7 +141,7 @@ export default function AnalysisProgressPage() {
             </p>
           </div>
           <div className="flex items-center gap-3">
-            {!completed && (
+            {canCancelPipelineStatus(run.status) && (
               <button
                 type="button"
                 disabled={cancelling}
@@ -125,6 +154,9 @@ export default function AnalysisProgressPage() {
                   : (locale === "de" ? "Analyse stoppen" : "Stop analysis")}
               </button>
             )}
+            {run.status === "CANCELLING" ? (
+              <span className="text-sm font-medium text-muted-foreground">{t("cancellation_pending")}</span>
+            ) : null}
             <RunBadge status={run.status} locale={locale} />
           </div>
         </div>
@@ -144,6 +176,18 @@ export default function AnalysisProgressPage() {
           </p>
         ) : null}
       </header>
+
+      {actionError ? (
+        <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+          {actionError}
+        </p>
+      ) : null}
+
+      <section className="grid gap-3 rounded-2xl border bg-card p-4 text-sm sm:grid-cols-3">
+        <div><span className="text-muted-foreground">{t("attempt")}</span><p className="font-semibold">{run.attempt_number} / 3</p></div>
+        <div><span className="text-muted-foreground">{t("last_orchestrator_state")}</span><p className="font-semibold">{run.last_prefect_state || "—"}</p></div>
+        <div><span className="text-muted-foreground">{t("last_heartbeat")}</span><p className="font-semibold">{formatTimestamp(run.heartbeat_at)}</p></div>
+      </section>
 
       <section className="overflow-hidden rounded-3xl border bg-card shadow-sm">
         <div className="flex flex-wrap items-end justify-between gap-4 border-b px-6 py-5 md:px-7">
@@ -182,6 +226,16 @@ export default function AnalysisProgressPage() {
 
       {completed ? (
         <div className="flex flex-wrap justify-end gap-3">
+          {canRetryPipelineRun(run) ? (
+            <button
+              type="button"
+              disabled={retrying || retryDelay > 0}
+              onClick={() => void executeRetry()}
+              className="rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm font-semibold text-primary disabled:opacity-50"
+            >
+              {retrying ? t("retrying") : retryDelay > 0 ? t("retry_in", { seconds: retryDelay }) : t("retry")}
+            </button>
+          ) : null}
           <Link
             className="rounded-xl border px-4 py-3 text-sm font-medium hover:bg-muted"
             href={`/${locale}/projects/${id}/overview`}
@@ -214,6 +268,10 @@ function RunBadge({ status, locale = "en" }: { status: string; locale?: string }
       ? locale === "de"
         ? "ABGEBROCHEN"
         : "CANCELLED"
+      : status === "PENDING_SUBMISSION"
+        ? locale === "de" ? "WIRD ÜBERMITTELT" : "SUBMITTING"
+      : status === "CANCELLING"
+        ? locale === "de" ? "WIRD ABGEBROCHEN" : "CANCELLING"
       : status === "SUCCEEDED"
         ? locale === "de"
           ? "ERFOLGREICH"
@@ -242,5 +300,5 @@ function RunBadge({ status, locale = "en" }: { status: string; locale?: string }
     </span>
   );
 }
-function StatusIcon({ status }: { status: string }) { return status === "SUCCEEDED" ? <CheckCircle2 className="text-emerald-600" size={20} /> : status === "FAILED" ? <CircleAlert className="text-destructive" size={20} /> : status === "RUNNING" ? <LoaderCircle className="animate-spin text-primary" size={20} /> : status === "SKIPPED" ? <Route className="text-muted-foreground" size={20} /> : <Clock3 className="text-muted-foreground" size={20} />; }
+function StatusIcon({ status }: { status: string }) { return status === "SUCCEEDED" ? <CheckCircle2 className="text-emerald-600" size={20} /> : status === "FAILED" ? <CircleAlert className="text-destructive" size={20} /> : ["PENDING_SUBMISSION", "RUNNING", "CANCELLING"].includes(status) ? <LoaderCircle className="animate-spin text-primary" size={20} /> : status === "SKIPPED" ? <Route className="text-muted-foreground" size={20} /> : <Clock3 className="text-muted-foreground" size={20} />; }
 function statusTone(status: string) { return status === "SUCCEEDED" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : status === "FAILED" ? "bg-destructive/10 text-destructive" : status === "RUNNING" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"; }

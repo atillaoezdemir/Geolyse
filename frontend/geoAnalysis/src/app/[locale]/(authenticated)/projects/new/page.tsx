@@ -8,6 +8,7 @@ import { useParams, useRouter } from "next/navigation";
 import { createProject } from "@/api/projects";
 import { triggerProjectAnalysis } from "@/api/pipelines";
 import type { ProjectCreate } from "@/api/types";
+import { activeRunFromError } from "@/lib/pipeline-runs";
 
 const defaults = { max_urls: 200, max_depth: 4, max_pdfs: 10, max_pdfs_per_page: 3, respect_robots_txt: true, request_timeout: 10, retry_count: 2, concurrency_limit: 5 };
 
@@ -32,7 +33,7 @@ export default function NewProjectPage() {
       const project = await createProject(payload);
       if (action === "start") { const run = await triggerProjectAnalysis(project.id); router.push(`/${locale}/projects/${project.id}/analysis/${run.id}`); }
       else router.push(`/${locale}/projects/${project.id}/overview`);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Project could not be created."); } finally { setPending(null); }
+    } catch (reason) { const activeRun = activeRunFromError(reason); if (activeRun?.project_id) router.push(`/${locale}/projects/${activeRun.project_id}/analysis/${activeRun.id}`); else setError(reason instanceof Error ? reason.message : "Project could not be created."); } finally { setPending(null); }
   }
 
   return <form className="mx-auto max-w-5xl space-y-7" onSubmit={(event) => void submit(event, "draft")}>

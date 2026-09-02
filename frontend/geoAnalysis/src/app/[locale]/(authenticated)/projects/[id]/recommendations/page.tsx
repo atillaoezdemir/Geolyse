@@ -44,6 +44,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useProjectAnalysis } from "@/hooks/use-project-data";
 import { useResource } from "@/hooks/use-resource";
 import { cn } from "@/lib/utils";
+import { activeRunFromError } from "@/lib/pipeline-runs";
 
 type QuickTab = "all" | "quick_wins" | "needs_attention" | "needs_verification" | "resolved";
 
@@ -209,8 +210,12 @@ export default function ProjectRecommendationsPage() {
       setNotice({ message: t("analysis_queued"), type: "success" });
       await tasks.reload();
       setTimeout(() => setNotice(null), 4000);
-    } catch {
-      setNotice({ message: t("analysis_error"), type: "error" });
+    } catch (reason) {
+      const activeRun = activeRunFromError(reason);
+      setNotice({
+        message: activeRun ? t("analysis_already_active") : t("analysis_error"),
+        type: activeRun ? "info" : "error",
+      });
     } finally {
       setPendingAction(null);
       setReanalyzeTargetPage(null);

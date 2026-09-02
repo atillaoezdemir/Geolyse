@@ -15,7 +15,7 @@ from packages.core.pipeline_runs import PipelineRunStageStatus, PipelineRunStatu
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "pipeline" / "src"))
 
-from flows.geolyse_pipeline_flow import geolyse_pipeline_flow
+from flows.geolyse_pipeline_flow import PipelineRunTracker, geolyse_pipeline_flow
 
 
 @contextmanager
@@ -59,6 +59,52 @@ def _create_project(db_session) -> Project:
 
 
 class TestGeolysePipelineRunTracking:
+    def test_worker_start_preserves_cancelling_state(self, db_session, mocker) -> None:
+        project = _create_project(db_session)
+        pipeline_run = PipelineRunRepository.create_queued(
+            session=db_session,
+            pipeline_name="project-analysis",
+            project_id=project.id,
+        )
+        PipelineRunRepository.transition_status(
+            db_session, pipeline_run, PipelineRunStatus.CANCELLING
+        )
+        db_session.flush()
+        mocker.patch(
+            "flows.geolyse_pipeline_flow.get_session",
+            side_effect=lambda: _session_context(db_session),
+        )
+
+        tracker = PipelineRunTracker(pipeline_run.id, "project-analysis", str(uuid4()))
+        with pytest.raises(asyncio.CancelledError):
+            tracker.mark_running()
+
+        assert pipeline_run.status == PipelineRunStatus.CANCELLING
+
+    def test_worker_failure_does_not_overwrite_cancelling_state(
+        self, db_session, mocker
+    ) -> None:
+        project = _create_project(db_session)
+        pipeline_run = PipelineRunRepository.create_queued(
+            session=db_session,
+            pipeline_name="project-analysis",
+            project_id=project.id,
+        )
+        PipelineRunRepository.transition_status(
+            db_session, pipeline_run, PipelineRunStatus.CANCELLING
+        )
+        db_session.flush()
+        mocker.patch(
+            "flows.geolyse_pipeline_flow.get_session",
+            side_effect=lambda: _session_context(db_session),
+        )
+
+        tracker = PipelineRunTracker(pipeline_run.id, "project-analysis", None)
+        tracker.mark_failed(RuntimeError("late worker failure"))
+
+        assert pipeline_run.status == PipelineRunStatus.CANCELLING
+        assert pipeline_run.error_message is None
+
     def test_geolyse_pipeline_flow_marks_run_succeeded(
         self,
         db_session,

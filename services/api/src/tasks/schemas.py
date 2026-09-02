@@ -116,3 +116,4 @@ class RecommendationTaskUpdateDto(BaseModel):
 class PageAnalysisTriggerDto(BaseModel):
     pipeline_run_id: UUID
     status: PipelineRunStatus
+    disposition: str = "created"

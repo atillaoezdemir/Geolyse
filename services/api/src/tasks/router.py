@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Header, HTTPException, Query, Response, status
 
 from services.api.src.pipelines.services import InvalidPipelineRequestError, PipelineTriggerError
 from services.api.src.tasks.schemas import (
@@ -66,9 +66,24 @@ def patch_recommendation(
     response_model=PageAnalysisTriggerDto,
     status_code=status.HTTP_202_ACCEPTED,
 )
-def post_page_analysis(project_id: UUID, page_id: UUID) -> PageAnalysisTriggerDto:
+def post_page_analysis(
+    project_id: UUID,
+    page_id: UUID,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> PageAnalysisTriggerDto:
     try:
-        return trigger_page_analysis(project_id=project_id, page_id=page_id)
+        if idempotency_key is None:
+            result = trigger_page_analysis(project_id=project_id, page_id=page_id)
+        else:
+            result = trigger_page_analysis(
+                project_id=project_id,
+                page_id=page_id,
+                idempotency_key=idempotency_key,
+            )
+        if result.disposition == "replayed":
+            response.status_code = status.HTTP_200_OK
+        return result
     except PageNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PageAnalysisConflictError as exc:

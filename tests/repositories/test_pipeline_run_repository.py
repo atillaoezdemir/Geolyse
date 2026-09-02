@@ -1,17 +1,97 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
 import pytest
 
 import packages.core.db.models  # noqa: F401
 from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepository
 from packages.core.pipeline_runs import (
     InvalidPipelineRunTransitionError,
+    PipelineRunCancellationReason,
     PipelineRunStatus,
     PipelineRunStageStatus,
+    PipelineRunTransitionResult,
 )
 
 
 class TestPipelineRunRepository:
+    def test_status_transition_is_idempotent(self, db_session) -> None:
+        pipeline_run = PipelineRunRepository.create_queued(db_session, "project-analysis")
+
+        result = PipelineRunRepository.transition_status(
+            db_session, pipeline_run, PipelineRunStatus.QUEUED
+        )
+
+        assert result == PipelineRunTransitionResult.UNCHANGED
+
+    def test_atomic_creation_replays_key_and_rejects_competing_active_run(
+        self, db_session
+    ) -> None:
+        project_id = uuid4()
+        first = PipelineRunRepository.create_pending_submission_atomic(
+            db_session,
+            "project-analysis",
+            project_id,
+            idempotency_key="request-1",
+        )
+        replay = PipelineRunRepository.create_pending_submission_atomic(
+            db_session,
+            "project-analysis",
+            project_id,
+            idempotency_key="request-1",
+        )
+        conflict = PipelineRunRepository.create_pending_submission_atomic(
+            db_session,
+            "project-analysis",
+            project_id,
+            idempotency_key="request-2",
+        )
+
+        assert first.created is True
+        assert replay.replayed is True
+        assert replay.pipeline_run.id == first.pipeline_run.id
+        assert conflict.created is False
+        assert conflict.replayed is False
+        assert conflict.pipeline_run.id == first.pipeline_run.id
+
+    def test_cancel_before_first_submission_is_immediately_terminal(self, db_session) -> None:
+        creation = PipelineRunRepository.create_pending_submission_atomic(
+            db_session, "project-analysis", uuid4()
+        )
+
+        PipelineRunRepository.request_cancellation(
+            db_session,
+            creation.pipeline_run,
+            PipelineRunCancellationReason.USER,
+        )
+
+        assert creation.pipeline_run.status == PipelineRunStatus.CANCELLED
+
+    def test_retry_creates_one_child_attempt(self, db_session) -> None:
+        parent = PipelineRunRepository.create_queued(
+            db_session, "project-analysis", project_id=uuid4()
+        )
+        PipelineRunRepository.record_failure(
+            db_session, parent, "RuntimeError", "temporary failure"
+        )
+        db_session.flush()
+        retry_time = datetime.now(timezone.utc) + timedelta(minutes=2)
+
+        child = PipelineRunRepository.create_retry_attempt_atomic(
+            db_session, parent.id, now=retry_time
+        )
+        replay = PipelineRunRepository.create_retry_attempt_atomic(
+            db_session, parent.id, now=retry_time
+        )
+
+        assert child.created is True
+        assert child.pipeline_run.attempt_number == 2
+        assert child.pipeline_run.root_run_id == parent.root_run_id
+        assert replay.replayed is True
+        assert replay.pipeline_run.id == child.pipeline_run.id
+
     def test_stage_lifecycle_updates_run_metrics(self, db_session) -> None:
         pipeline_run = PipelineRunRepository.create_queued(
             session=db_session,

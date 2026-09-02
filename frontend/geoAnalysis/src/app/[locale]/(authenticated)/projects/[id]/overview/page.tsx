@@ -53,6 +53,7 @@ import type {
 import { ResourceState, formatTimestamp } from "@/components/project/resource-state";
 import { useProjectAnalysis } from "@/hooks/use-project-data";
 import { useResource } from "@/hooks/use-resource";
+import { activeRunFromError } from "@/lib/pipeline-runs";
 import { cn } from "@/lib/utils";
 
 type View = "current" | "changes";
@@ -173,6 +174,13 @@ export default function ProjectOverviewPage() {
     try {
       const created = await triggerProjectAnalysis(id);
       router.push(`/${locale}/projects/${id}/analysis/${created.id}`);
+    } catch (reason) {
+      const activeRun = activeRunFromError(reason);
+      if (activeRun) {
+        router.push(`/${locale}/projects/${id}/analysis/${activeRun.id}`);
+      } else {
+        window.alert(reason instanceof Error ? reason.message : "Analysis could not be started.");
+      }
     } finally {
       setStarting(false);
     }

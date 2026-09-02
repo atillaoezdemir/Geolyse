@@ -75,7 +75,14 @@ export interface ProjectAnalysisSummary {
   latest_run: PipelineRunSummary | null;
 }
 
-export type PipelineRunStatus = "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
+export type PipelineRunStatus =
+  | "PENDING_SUBMISSION"
+  | "QUEUED"
+  | "RUNNING"
+  | "CANCELLING"
+  | "SUCCEEDED"
+  | "FAILED"
+  | "CANCELLED";
 
 export interface PipelineRunSummary {
   id: string;
@@ -123,6 +130,23 @@ export interface PipelineRun extends PipelineRunSummary {
   total_tokens: number;
   estimated_cost: number | null;
   cost_currency: string | null;
+  root_run_id: string | null;
+  retry_of_run_id: string | null;
+  attempt_number: number;
+  idempotency_key: string | null;
+  submission_attempts: number;
+  next_submission_at: string | null;
+  heartbeat_at: string | null;
+  last_prefect_state: string | null;
+  last_prefect_state_at: string | null;
+  last_reconciled_at: string | null;
+  reconcile_failures: number;
+  stale_observations: number;
+  cancellation_requested_at: string | null;
+  cancellation_reason: "USER" | "STALE_TIMEOUT" | null;
+  failure_code: string | null;
+  retryable: boolean;
+  retry_not_before: string | null;
   stages: PipelineRunStage[];
 }
 
@@ -131,6 +155,8 @@ export interface PipelineRunTrigger {
   pipeline: string;
   status: PipelineRunStatus;
   prefect_flow_run_id: string | null;
+  project_id: string | null;
+  disposition: "created" | "replayed";
 }
 
 export interface ProjectReportSummary {
@@ -314,6 +340,7 @@ export interface RecommendationTaskUpdate {
 export interface PageAnalysisTrigger {
   pipeline_run_id: string;
   status: PipelineRunStatus;
+  disposition: "created" | "replayed";
 }
 
 export type ScoreStatus = "completed" | "partial" | "pending" | "failed" | "not_available";

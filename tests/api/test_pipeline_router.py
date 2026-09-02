@@ -13,6 +13,8 @@ from services.api.src.pipelines.schemas import (
 from services.api.src.pipelines.services import (
     InvalidPipelineRequestError,
     PipelineTriggerError,
+    PipelineRunMutationResult,
+    PipelineRunRetryBackoffError,
     UnknownPipelineError,
 )
 
@@ -45,6 +47,8 @@ class TestPipelineRouter:
             "pipeline": "geolyse-pipeline-flow",
             "status": "QUEUED",
             "prefect_flow_run_id": "prefect-run-id",
+            "project_id": None,
+            "disposition": "created",
         }
         mock_trigger.assert_called_once()
 
@@ -134,49 +138,55 @@ class TestPipelineRouter:
         assert response.status_code == 404
         assert response.json() == {"detail": "Pipeline run not found"}
 
-    def test_cancel_pipeline_run_success(
-        self,
-        client: TestClient,
-        mocker,
-    ) -> None:
+    def test_cancel_pipeline_run_returns_accepted(self, client: TestClient, mocker) -> None:
         run_id = uuid4()
-        created_at = datetime(2026, 7, 19, tzinfo=timezone.utc)
-        started_at = datetime(2026, 7, 19, 0, 1, tzinfo=timezone.utc)
-        completed_at = datetime(2026, 7, 19, 0, 2, tzinfo=timezone.utc)
         mocker.patch(
             "services.api.src.pipelines.router.cancel_pipeline_run",
-            return_value=PipelineRunResponseDto(
-                id=str(run_id),
-                pipeline="project-analysis",
-                status=PipelineRunStatus.CANCELLED,
-                prefect_flow_run_id="prefect-run-id",
-                project_id=None,
-                created_at=created_at,
-                started_at=started_at,
-                completed_at=completed_at,
-                error_type=None,
-                error_message=None,
+            return_value=PipelineRunMutationResult(
+                response=PipelineRunTriggerResponseDto(
+                    id=str(run_id),
+                    pipeline="project-analysis",
+                    status=PipelineRunStatus.CANCELLING,
+                    prefect_flow_run_id=str(uuid4()),
+                ),
+                accepted=True,
+            ),
+        )
+
+        response = client.post(f"/pipeline-runs/{run_id}/cancel")
+
+        assert response.status_code == 202
+        assert response.json()["status"] == "CANCELLING"
+
+    def test_repeated_cancel_returns_ok(self, client: TestClient, mocker) -> None:
+        run_id = uuid4()
+        mocker.patch(
+            "services.api.src.pipelines.router.cancel_pipeline_run",
+            return_value=PipelineRunMutationResult(
+                response=PipelineRunTriggerResponseDto(
+                    id=str(run_id),
+                    pipeline="project-analysis",
+                    status=PipelineRunStatus.CANCELLED,
+                    prefect_flow_run_id=str(uuid4()),
+                    disposition="replayed",
+                ),
+                accepted=False,
             ),
         )
 
         response = client.post(f"/pipeline-runs/{run_id}/cancel")
 
         assert response.status_code == 200
-        assert response.json()["status"] == "CANCELLED"
+        assert response.json()["disposition"] == "replayed"
 
-    def test_cancel_pipeline_run_already_terminal_returns_409(
-        self,
-        client: TestClient,
-        mocker,
-    ) -> None:
+    def test_retry_backoff_returns_retry_after(self, client: TestClient, mocker) -> None:
         run_id = uuid4()
-        from services.api.src.pipelines.services import PipelineRunTerminalError
         mocker.patch(
-            "services.api.src.pipelines.router.cancel_pipeline_run",
-            side_effect=PipelineRunTerminalError("Pipeline run is already in terminal state: SUCCEEDED"),
+            "services.api.src.pipelines.router.retry_pipeline_run",
+            side_effect=PipelineRunRetryBackoffError(42),
         )
 
-        response = client.post(f"/pipeline-runs/{run_id}/cancel")
+        response = client.post(f"/pipeline-runs/{run_id}/retry")
 
-        assert response.status_code == 409
-        assert "already in terminal state" in response.json()["detail"]
+        assert response.status_code == 429
+        assert response.headers["retry-after"] == "42"

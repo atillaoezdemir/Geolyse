@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Header, HTTPException, Query, Response, status
 
 from services.api.src.pipelines.schemas import (
     PipelineRunCreateRequestDto,
@@ -10,14 +10,17 @@ from services.api.src.pipelines.schemas import (
     PipelineRunTriggerResponseDto,
 )
 from services.api.src.pipelines.services import (
+    ActivePipelineRunConflictError,
     InvalidPipelineRequestError,
     PipelineRunNotFoundError,
-    PipelineRunTerminalError,
+    PipelineRunOperationConflictError,
+    PipelineRunRetryBackoffError,
     PipelineTriggerError,
     UnknownPipelineError,
     cancel_pipeline_run,
     get_pipeline_run,
     get_project_pipeline_runs,
+    retry_pipeline_run,
     trigger_pipeline_run,
 )
 
@@ -33,12 +36,21 @@ router = APIRouter(tags=["Pipeline Runs"])
 def post_pipeline_run(
     pipeline_name: str,
     payload: PipelineRunCreateRequestDto,
+    response: Response,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> PipelineRunTriggerResponseDto:
     try:
-        return trigger_pipeline_run(
-            pipeline_name=pipeline_name,
-            request=payload,
-        )
+        if idempotency_key is None:
+            result = trigger_pipeline_run(pipeline_name=pipeline_name, request=payload)
+        else:
+            result = trigger_pipeline_run(
+                pipeline_name=pipeline_name,
+                request=payload,
+                idempotency_key=idempotency_key,
+            )
+        if result.disposition == "replayed":
+            response.status_code = status.HTTP_200_OK
+        return result
     except UnknownPipelineError as exc:
         raise HTTPException(status_code=404, detail="Pipeline not found") from exc
     except InvalidPipelineRequestError as exc:
@@ -46,6 +58,74 @@ def post_pipeline_run(
         raise HTTPException(status_code=status_code, detail=str(exc)) from exc
     except PipelineTriggerError as exc:
         raise HTTPException(status_code=502, detail="Could not trigger pipeline") from exc
+    except ActivePipelineRunConflictError as exc:
+        active = PipelineRunTriggerResponseDto.from_model(exc.pipeline_run)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "active_pipeline_run_exists",
+                "message": str(exc),
+                "active_run": active.dict(),
+            },
+        ) from exc
+
+
+@router.post(
+    "/pipeline-runs/{run_id}/cancel",
+    response_model=PipelineRunTriggerResponseDto,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Cancel a pipeline run",
+)
+def post_pipeline_run_cancel(run_id: UUID, response: Response) -> PipelineRunTriggerResponseDto:
+    try:
+        result = cancel_pipeline_run(run_id)
+    except PipelineRunNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Pipeline run not found") from exc
+    except PipelineRunOperationConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
+    if not result.accepted:
+        response.status_code = status.HTTP_200_OK
+    return result.response
+
+
+@router.post(
+    "/pipeline-runs/{run_id}/retry",
+    response_model=PipelineRunTriggerResponseDto,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Retry a failed pipeline run",
+)
+def post_pipeline_run_retry(run_id: UUID, response: Response) -> PipelineRunTriggerResponseDto:
+    try:
+        result = retry_pipeline_run(run_id)
+    except PipelineRunNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Pipeline run not found") from exc
+    except PipelineRunRetryBackoffError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "pipeline_run_retry_backoff", "message": str(exc)},
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
+    except ActivePipelineRunConflictError as exc:
+        active = PipelineRunTriggerResponseDto.from_model(exc.pipeline_run)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "active_pipeline_run_exists",
+                "message": str(exc),
+                "active_run": active.dict(),
+            },
+        ) from exc
+    except PipelineRunOperationConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
+    if not result.accepted:
+        response.status_code = status.HTTP_200_OK
+    return result.response
 
 
 @router.get(
@@ -60,25 +140,6 @@ def get_pipeline_run_status(run_id: UUID) -> PipelineRunResponseDto:
         raise HTTPException(status_code=404, detail="Pipeline run not found")
 
     return response
-
-
-@router.post(
-    "/pipeline-runs/{run_id}/cancel",
-    response_model=PipelineRunResponseDto,
-    summary="Cancel an active pipeline run",
-)
-def post_cancel_pipeline_run(run_id: UUID) -> PipelineRunResponseDto:
-    try:
-        return cancel_pipeline_run(run_id=run_id)
-    except PipelineRunNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except PipelineRunTerminalError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to cancel pipeline run: {exc}",
-        ) from exc
 
 
 @router.get(

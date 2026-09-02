@@ -24,6 +24,7 @@ from services.api.src.ai_pipeline.services import (
 )
 from services.api.src.pipelines.schemas import PipelineRunCreateRequestDto
 from services.api.src.pipelines.services import (
+    ActivePipelineRunConflictError,
     PipelineTriggerError,
     trigger_pipeline_run,
 )
@@ -118,6 +119,14 @@ def post_fetch_site(payload: FetchSiteRequest) -> FetchSiteResponse:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except PipelineTriggerError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ActivePipelineRunConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "active_pipeline_run_exists",
+                "active_run_id": str(exc.pipeline_run.id),
+            },
+        ) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -149,6 +158,14 @@ def post_project_evaluation_run(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ActivePipelineRunConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "active_pipeline_run_exists",
+                "active_run_id": str(exc.pipeline_run.id),
+            },
+        ) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
