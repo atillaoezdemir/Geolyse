@@ -60,6 +60,24 @@ def test_reconciler_mirrors_prefect_completion(db_session, mocker) -> None:
     assert pipeline_run.status == PipelineRunStatus.SUCCEEDED
 
 
+def test_reconciler_dispatches_completed_pipeline_notification(db_session, mocker) -> None:
+    pipeline_run = _running_pipeline(db_session)
+    mocker.patch(
+        "packages.core.pipeline_orchestration.reconciler.get_session",
+        side_effect=lambda: _session_context(db_session),
+    )
+    mocker.patch(
+        "packages.core.pipeline_orchestration.reconciler.read_flow_run",
+        return_value=_snapshot("COMPLETED"),
+    )
+    notification = mocker.patch(
+        "packages.core.pipeline_orchestration.reconciler.deliver_pipeline_completion_notification"
+    )
+
+    assert reconcile_pipeline_run(pipeline_run.id) is True
+    notification.assert_called_once_with(pipeline_run.id)
+
+
 def test_prefect_unreachable_preserves_active_state(db_session, mocker) -> None:
     pipeline_run = _running_pipeline(db_session)
     mocker.patch(

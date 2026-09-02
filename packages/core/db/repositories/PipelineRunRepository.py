@@ -15,6 +15,7 @@ from packages.core.db.models.PipelineRunStage import PipelineRunStage
 from packages.core.db.repositories.BaseRepository import BaseRepository
 from packages.core.pipeline_runs import (
     ACTIVE_PIPELINE_RUN_STATUSES,
+    CompletionNotificationStatus,
     PipelineRunCancellationReason,
     PipelineRunFailureCode,
     PipelineRunStatus,
@@ -352,6 +353,109 @@ class PipelineRunRepository(BaseRepository[PipelineRun]):
         return runs
 
     @staticmethod
+    def find_completion_notification_candidates(
+        session: Session,
+        *,
+        now: datetime | None = None,
+        limit: int = 100,
+    ) -> list[UUID]:
+        timestamp = now or _now()
+        stmt = (
+            select(PipelineRun.id)
+            .where(
+                PipelineRun.status == PipelineRunStatus.SUCCEEDED,
+                PipelineRun.completion_notification_status.in_(
+                    {
+                        CompletionNotificationStatus.PENDING,
+                        CompletionNotificationStatus.SENDING,
+                        CompletionNotificationStatus.FAILED,
+                    }
+                ),
+                or_(
+                    PipelineRun.completion_notification_lease_until.is_(None),
+                    PipelineRun.completion_notification_lease_until <= timestamp,
+                ),
+            )
+            .order_by(PipelineRun.completed_at, PipelineRun.updated_at)
+            .limit(max(1, min(limit, 500)))
+        )
+        return list(session.scalars(stmt).all())
+
+    @staticmethod
+    def claim_completion_notification(
+        session: Session,
+        pipeline_run: PipelineRun,
+        *,
+        now: datetime | None = None,
+        lease_seconds: int = 120,
+        max_attempts: int = 3,
+    ) -> bool:
+        timestamp = now or _now()
+        if pipeline_run.status != PipelineRunStatus.SUCCEEDED:
+            return False
+        if pipeline_run.completion_notification_status not in {
+            CompletionNotificationStatus.PENDING,
+            CompletionNotificationStatus.SENDING,
+            CompletionNotificationStatus.FAILED,
+        }:
+            return False
+        lease_until = _as_utc(pipeline_run.completion_notification_lease_until)
+        if lease_until and lease_until > timestamp:
+            return False
+        if pipeline_run.completion_notification_attempts >= max_attempts:
+            return False
+        pipeline_run.completion_notification_status = CompletionNotificationStatus.SENDING
+        pipeline_run.completion_notification_attempts += 1
+        pipeline_run.completion_notification_lease_until = timestamp + timedelta(
+            seconds=lease_seconds
+        )
+        pipeline_run.updated_at = timestamp
+        return True
+
+    @staticmethod
+    def mark_completion_notification_sent(
+        session: Session,
+        pipeline_run: PipelineRun,
+        *,
+        now: datetime | None = None,
+    ) -> None:
+        timestamp = now or _now()
+        pipeline_run.completion_notification_status = CompletionNotificationStatus.SENT
+        pipeline_run.completion_notification_sent_at = timestamp
+        pipeline_run.completion_notification_lease_until = None
+        pipeline_run.completion_notification_last_error = None
+        pipeline_run.updated_at = timestamp
+
+    @staticmethod
+    def mark_completion_notification_skipped(
+        session: Session,
+        pipeline_run: PipelineRun,
+        *,
+        now: datetime | None = None,
+    ) -> None:
+        timestamp = now or _now()
+        pipeline_run.completion_notification_status = CompletionNotificationStatus.SKIPPED
+        pipeline_run.completion_notification_lease_until = None
+        pipeline_run.completion_notification_last_error = None
+        pipeline_run.updated_at = timestamp
+
+    @staticmethod
+    def record_completion_notification_failure(
+        session: Session,
+        pipeline_run: PipelineRun,
+        error_message: str | None,
+        *,
+        now: datetime | None = None,
+    ) -> None:
+        timestamp = now or _now()
+        pipeline_run.completion_notification_status = CompletionNotificationStatus.FAILED
+        pipeline_run.completion_notification_lease_until = None
+        pipeline_run.completion_notification_last_error = sanitize_pipeline_error_message(
+            error_message
+        )
+        pipeline_run.updated_at = timestamp
+
+    @staticmethod
     def record_prefect_observation(
         session: Session,
         pipeline_run: PipelineRun,
@@ -596,6 +700,13 @@ def _apply_status_transition(
         pipeline_run.completed_at = timestamp
         pipeline_run.submission_lease_until = None
         pipeline_run.reconcile_lease_until = None
+
+    if new_status == PipelineRunStatus.SUCCEEDED:
+        pipeline_run.completion_notification_status = CompletionNotificationStatus.PENDING
+        pipeline_run.completion_notification_attempts = 0
+        pipeline_run.completion_notification_lease_until = None
+        pipeline_run.completion_notification_sent_at = None
+        pipeline_run.completion_notification_last_error = None
 
     return PipelineRunTransitionResult.CHANGED
 

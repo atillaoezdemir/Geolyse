@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr, validator
 
 
 class AccessTokenResponse(BaseModel):
@@ -14,4 +14,12 @@ class AccessTokenResponse(BaseModel):
 class AdminResponse(BaseModel):
     id: UUID
     username: str
+    email: str | None
 
+
+class AdminProfileUpdateRequest(BaseModel):
+    email: EmailStr
+
+    @validator("email")
+    def normalize_email(cls, value: EmailStr) -> str:
+        return str(value).strip().casefold()

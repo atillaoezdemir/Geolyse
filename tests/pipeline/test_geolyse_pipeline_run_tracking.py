@@ -59,6 +59,32 @@ def _create_project(db_session) -> Project:
 
 
 class TestGeolysePipelineRunTracking:
+    def test_worker_success_dispatches_completion_notification_after_status_persists(
+        self, db_session, mocker
+    ) -> None:
+        project = _create_project(db_session)
+        pipeline_run = PipelineRunRepository.create_queued(
+            session=db_session,
+            pipeline_name="project-analysis",
+            project_id=project.id,
+        )
+        db_session.flush()
+        mocker.patch(
+            "flows.geolyse_pipeline_flow.get_session",
+            side_effect=lambda: _session_context(db_session),
+        )
+        mocker.patch("flows.geolyse_pipeline_flow.get_run_logger", return_value=mocker.Mock())
+        notification = mocker.patch(
+            "flows.geolyse_pipeline_flow.deliver_pipeline_completion_notification"
+        )
+
+        tracker = PipelineRunTracker(pipeline_run.id, "project-analysis", None)
+        tracker.mark_running()
+        tracker.mark_succeeded()
+
+        assert pipeline_run.status == PipelineRunStatus.SUCCEEDED
+        notification.assert_called_once_with(pipeline_run.id)
+
     def test_worker_start_preserves_cancelling_state(self, db_session, mocker) -> None:
         project = _create_project(db_session)
         pipeline_run = PipelineRunRepository.create_queued(
