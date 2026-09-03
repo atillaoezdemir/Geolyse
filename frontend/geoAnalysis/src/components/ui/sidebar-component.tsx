@@ -17,12 +17,14 @@ import {
   Search,
   Settings,
   Sun,
+  UserCircle,
   Wrench,
   X,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useTranslations } from "next-intl";
 import { useTheme } from "next-themes";
 
 import type { Project } from "@/api/types";
@@ -37,6 +39,7 @@ export default function Sidebar({ locale }: { locale: string }) {
   const pathname = usePathname();
   const router = useRouter();
   const { theme, setTheme } = useTheme();
+  const accountTranslations = useTranslations("account");
   const projects = useProjects();
   const [mounted, setMounted] = useState(false);
   const [rememberedProjectId, setRememberedProjectId] = useState<string | null>(null);
@@ -138,7 +141,15 @@ export default function Sidebar({ locale }: { locale: string }) {
         {workspace.map((item) => <WorkspaceLink key={item.segment} label={item.label} icon={item.icon} active={pathname === `/${locale}/projects/${selectedProjectId}/${item.segment}` || (item.segment === "research" && pathname.startsWith(`/${locale}/projects/${selectedProjectId}/research/`))} onClick={() => goToWorkspace(item.segment)} />)}
       </nav>
 
-      <div className="space-y-3 border-t border-sidebar-border pt-4"><div className="flex items-center gap-2"><button type="button" aria-label={labels.theme} onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className="flex size-10 items-center justify-center rounded-xl bg-sidebar-accent text-sidebar-foreground/70 hover:text-primary">{mounted && theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button><div className="flex flex-1 rounded-xl bg-sidebar-accent p-1 text-xs"><Language locale={locale} pathname={pathname} targetLocale="de">DE</Language><Language locale={locale} pathname={pathname} targetLocale="en">EN</Language></div><button type="button" aria-label={labels.logout} onClick={() => void signOut()} className="flex size-10 items-center justify-center rounded-xl text-sidebar-foreground/65 hover:bg-destructive/10 hover:text-destructive"><LogOut size={17} /></button></div></div>
+      <div className="space-y-3 border-t border-sidebar-border pt-4">
+        <SidebarLink
+          href={`/${locale}/account`}
+          label={accountTranslations("navigation_label")}
+          icon={UserCircle}
+          active={pathname === `/${locale}/account`}
+        />
+        <div className="flex items-center gap-2"><button type="button" aria-label={labels.theme} onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className="flex size-10 items-center justify-center rounded-xl bg-sidebar-accent text-sidebar-foreground/70 hover:text-primary">{mounted && theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button><div className="flex flex-1 rounded-xl bg-sidebar-accent p-1 text-xs"><Language locale={locale} pathname={pathname} targetLocale="de">DE</Language><Language locale={locale} pathname={pathname} targetLocale="en">EN</Language></div><button type="button" aria-label={labels.logout} onClick={() => void signOut()} className="flex size-10 items-center justify-center rounded-xl text-sidebar-foreground/65 hover:bg-destructive/10 hover:text-destructive"><LogOut size={17} /></button></div>
+      </div>
 
       {pendingSegment ? <ProjectPickerDialog projects={projects.data ?? []} loading={projects.isLoading} target={workspace.find((item) => item.segment === pendingSegment)?.label ?? pendingSegment} labels={labels} onCancel={() => setPendingSegment(null)} onSelect={(project) => selectProject(project.id, pendingSegment)} /> : null}
       {selectedProject ? <span className="sr-only">{selectedProject.name}</span> : null}

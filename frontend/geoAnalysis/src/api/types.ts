@@ -10,6 +10,24 @@ export type PageWorkflowStatus =
   | "dismissed"
   | "failed";
 
+export interface AdminProfile {
+  id: string;
+  username: string;
+  email: string | null;
+  created_at: string;
+}
+
+export interface AdminProfileUpdate {
+  username?: string;
+  email?: string;
+}
+
+export interface PasswordChange {
+  current_password: string;
+  new_password: string;
+  new_password_confirmation: string;
+}
+
 export interface Project {
   id: string;
   name: string;

@@ -12,12 +12,15 @@ from services.api.src.auth.schemas import (
     AccessTokenResponse,
     AdminProfileUpdateRequest,
     AdminResponse,
+    PasswordChangeRequest,
 )
 from services.api.src.auth.services import AuthenticationError
+from services.api.src.auth.services import PasswordChangeError
+from services.api.src.auth.services import change_password
 from services.api.src.auth.services import login as login_admin
 from services.api.src.auth.services import logout as logout_admin
 from services.api.src.auth.services import refresh as refresh_admin
-from services.api.src.auth.services import update_email
+from services.api.src.auth.services import update_profile
 
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -107,7 +110,31 @@ def update_me(
     admin_user: AdminUser = Depends(get_current_admin),
     session: Session = Depends(get_db_session),
 ) -> AdminResponse:
-    return _admin_response(update_email(session, admin_user, str(payload.email)))
+    values = payload.dict(exclude_unset=True)
+    return _admin_response(update_profile(session, admin_user, **values))
+
+
+@router.post(
+    "/me/password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+)
+def update_password(
+    payload: PasswordChangeRequest,
+    response: Response,
+    admin_user: AdminUser = Depends(get_current_admin),
+    session: Session = Depends(get_db_session),
+) -> None:
+    try:
+        change_password(
+            session,
+            admin_user,
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+        )
+    except PasswordChangeError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    _clear_refresh_cookie(response, get_auth_settings())
 
 
 def _admin_response(admin_user: AdminUser) -> AdminResponse:
@@ -115,6 +142,7 @@ def _admin_response(admin_user: AdminUser) -> AdminResponse:
         id=admin_user.id,
         username=admin_user.username,
         email=admin_user.email,
+        created_at=admin_user.created_at,
     )
 
 
