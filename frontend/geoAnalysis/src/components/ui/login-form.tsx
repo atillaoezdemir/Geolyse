@@ -210,7 +210,15 @@ export function SmokeyBackground({
 /**
  * A glassmorphism-style login form component with animated labels and Google login.
  */
-export function LoginForm({ dict, locale }: { dict: any, locale: string }) {
+export function LoginForm({
+  dict,
+  locale,
+  passwordChanged = false,
+}: {
+  dict: any;
+  locale: string;
+  passwordChanged?: boolean;
+}) {
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -241,6 +249,11 @@ export function LoginForm({ dict, locale }: { dict: any, locale: string }) {
         <h2 className="text-3xl font-bold text-foreground">{dict.login_title}</h2>
         <p className="mt-2 text-sm text-muted-foreground">{dict.login_sub}</p>
       </div>
+      {passwordChanged ? (
+        <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-300" role="status">
+          {dict.password_updated}
+        </p>
+      ) : null}
       <form className="space-y-8" onSubmit={handleSubmit}>
         {/* Email Input with Animated Label */}
         <div className="relative z-0">

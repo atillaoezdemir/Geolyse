@@ -15,11 +15,16 @@ from services.api.src.auth.security import (
     create_token,
     decode_token,
     hash_jti,
+    hash_password,
     verify_password,
 )
 
 
 class AuthenticationError(ValueError):
+    pass
+
+
+class PasswordChangeError(ValueError):
     pass
 
 
@@ -101,10 +106,41 @@ def logout(session: Session, refresh_token: str, settings: AuthSettings) -> None
         auth_session.revoked_at = datetime.now(timezone.utc)
 
 
-def update_email(session: Session, admin_user: AdminUser, email: str) -> AdminUser:
-    admin_user.email = email.strip().casefold()
+def update_profile(
+    session: Session,
+    admin_user: AdminUser,
+    *,
+    username: str | None = None,
+    email: str | None = None,
+) -> AdminUser:
+    if username is not None:
+        admin_user.username = username.strip()
+    if email is not None:
+        admin_user.email = email.strip().casefold()
     session.flush()
     return admin_user
+
+
+def change_password(
+    session: Session,
+    admin_user: AdminUser,
+    *,
+    current_password: str,
+    new_password: str,
+) -> None:
+    if not verify_password(current_password, admin_user.password_hash):
+        raise PasswordChangeError("Current password is incorrect.")
+    if verify_password(new_password, admin_user.password_hash):
+        raise PasswordChangeError("New password must be different from the current password.")
+
+    admin_user.password_hash = hash_password(new_password)
+    admin_user.token_version += 1
+    AuthRepository.revoke_all_sessions(
+        session,
+        admin_user.id,
+        datetime.now(timezone.utc),
+    )
+    session.flush()
 
 
 def _issue_tokens(

@@ -11,6 +11,7 @@ from packages.core.pipeline_orchestration.completion_notifications import (
     deliver_pipeline_completion_notification,
 )
 from packages.core.pipeline_runs import CompletionNotificationStatus, PipelineRunStatus
+from services.api.src.auth.services import update_profile
 
 
 @contextmanager
@@ -78,6 +79,28 @@ def test_completion_notification_sends_once(db_session, mocker, monkeypatch) -> 
     assert "Project: Example project" in sender.messages[0].body
     assert pipeline_run.completion_notification_status == CompletionNotificationStatus.SENT
     assert pipeline_run.status == PipelineRunStatus.SUCCEEDED
+
+
+def test_completion_notification_uses_latest_profile_email(db_session, mocker, monkeypatch) -> None:
+    pipeline_run = _completed_run(db_session)
+    admin_user = AdminUser(
+        username="admin",
+        email="old@example.com",
+        password_hash="hash",
+        singleton_key=1,
+    )
+    db_session.add(admin_user)
+    db_session.flush()
+    update_profile(db_session, admin_user, email="NEW@Example.COM")
+    monkeypatch.setenv("PIPELINE_EMAIL_NOTIFICATIONS_ENABLED", "true")
+    mocker.patch(
+        "packages.core.pipeline_orchestration.completion_notifications.get_session",
+        side_effect=lambda: _session_context(db_session),
+    )
+    sender = FakeEmailService()
+
+    assert deliver_pipeline_completion_notification(pipeline_run.id, email_service=sender) is True
+    assert [message.recipient for message in sender.messages] == ["new@example.com"]
 
 
 def test_completion_notification_skips_missing_email(db_session, mocker, monkeypatch) -> None:
