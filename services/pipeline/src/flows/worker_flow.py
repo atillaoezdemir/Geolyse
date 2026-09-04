@@ -10,6 +10,8 @@ from crawler.worker import Worker
 from flows.thws_project import get_or_create_thws_project_id
 from infra.db.session import get_session
 from packages.core.db.repositories.URLRepository import URLRepository
+from packages.core.db.repositories.ProjectUrlScopeRuleRepository import ProjectUrlScopeRuleRepository
+from packages.core.db.models.ProjectUrlScopeRule import ProjectUrlScopeRuleType
 
 
 DEFAULT_WORKER_LIMIT = 20
@@ -34,15 +36,18 @@ async def process_task(url_id: UUID) -> bool:
 async def worker_flow(
     project_id: UUID | None = None,
     limit: int = DEFAULT_WORKER_LIMIT,
+    url_ids: list[UUID] | None = None,
 ) -> dict[str, int]:
     resolved_project_id = project_id or get_or_create_thws_project_id()
 
     with get_session() as session:
-        pending_url_ids = URLRepository.find_pending_url_ids(
-            session=session,
-            project_id=resolved_project_id,
-            limit=limit,
-        )
+        if url_ids is not None:
+            pending_url_ids = [url.id for url in (URLRepository.find_by_id(session, item) for item in url_ids) if url is not None and url.project_id == resolved_project_id]
+        else:
+            included_urls = {rule.url for rule in ProjectUrlScopeRuleRepository.find_by_project(session, resolved_project_id) if rule.rule_type == ProjectUrlScopeRuleType.INCLUDE}
+            pending = URLRepository.find_pending_urls(session=session, project_id=resolved_project_id, limit=None)
+            pending.sort(key=lambda item: (item.url not in included_urls, item.created_at))
+            pending_url_ids = [item.id for item in pending[:limit]]
 
     processed_count = 0
     failed_count = 0

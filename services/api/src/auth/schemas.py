@@ -16,12 +16,16 @@ class AdminResponse(BaseModel):
     id: UUID
     username: str
     email: str | None
+    first_name: str | None = None
+    last_name: str | None = None
     created_at: datetime
 
 
 class AdminProfileUpdateRequest(BaseModel):
     username: str | None = None
     email: EmailStr | None = None
+    first_name: str | None = None
+    last_name: str | None = None
 
     @root_validator(pre=True)
     def require_non_null_update(cls, values: dict[str, object]) -> dict[str, object]:
@@ -48,6 +52,15 @@ class AdminProfileUpdateRequest(BaseModel):
         normalized = str(value).strip().casefold()
         if len(normalized) > 320:
             raise ValueError("Email must contain at most 320 characters.")
+        return normalized
+
+    @validator("first_name", "last_name")
+    def normalize_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if len(normalized) > 100:
+            raise ValueError("Name must contain at most 100 characters.")
         return normalized
 
     class Config:

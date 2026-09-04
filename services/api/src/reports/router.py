@@ -23,7 +23,7 @@ from services.api.src.reports.formal_services import (
     get_formal_report,
     list_formal_reports,
 )
-from packages.core.db.models.FormalReport import FormalReport, FormalReportLanguage
+from packages.core.db.models.FormalReport import FormalReport, FormalReportLanguage, FormalReportStatus
 from services.api.src.reports.services import (
     get_project_pdf_document_detail,
     get_project_pdf_documents,
@@ -124,7 +124,8 @@ def preview_formal_report(project_id: UUID, report_id: UUID) -> Response:
 def _formal_report_dto(project_id: UUID, report: FormalReport) -> FormalReportDto:
     url = None
     preview_url = None
-    if report.status.value == "completed" and report.pdf_content:
+    status_val = getattr(report.status, "value", report.status)
+    if status_val in {FormalReportStatus.COMPLETED.value, "completed"} and (getattr(report, "pdf_sha256", None) or getattr(report, "file_name", None)):
         url = f"/reports/projects/{project_id}/formal-reports/{report.id}/download"
         preview_url = f"/reports/projects/{project_id}/formal-reports/{report.id}/preview"
     return FormalReportDto.from_model(report, download_url=url, preview_url=preview_url)

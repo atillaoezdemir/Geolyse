@@ -142,11 +142,17 @@ def test_profile_patch_is_partial_and_normalizes_values(auth_client: TestClient)
     username_response = auth_client.patch(
         "/auth/me",
         headers=headers,
-        json={"username": "  geolyse-admin  "},
+        json={
+            "username": "  geolyse-admin  ",
+            "first_name": "  Yusuf Eren  ",
+            "last_name": "  Colak  ",
+        },
     )
     assert username_response.status_code == 200
     assert username_response.json()["username"] == "geolyse-admin"
     assert username_response.json()["email"] == "admin@example.com"
+    assert username_response.json()["first_name"] == "Yusuf Eren"
+    assert username_response.json()["last_name"] == "Colak"
 
 
 @pytest.mark.parametrize(

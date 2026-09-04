@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.parse import urlparse
 
 
@@ -45,9 +45,44 @@ class ProjectCrawlConfig:
 
     @classmethod
     def from_project(cls, project: ProjectCrawlSettings) -> ProjectCrawlConfig:
-        allowed_hosts = project.allowed_hosts or [project.domain]
+        raw_hosts: list[str] = list(project.allowed_hosts or [])
+        if project.domain and project.domain not in raw_hosts:
+            raw_hosts.append(project.domain)
+
+        website_url = getattr(project, "website_url", None) or getattr(project, "base_url", None)
+        if website_url:
+            parsed = urlparse(website_url)
+            if parsed.hostname and parsed.hostname not in raw_hosts:
+                raw_hosts.append(parsed.hostname)
+
+        expanded_hosts: set[str] = set()
+        for host in raw_hosts:
+            if not host:
+                continue
+            try:
+                h_norm = normalize_allowed_host(host)
+                expanded_hosts.add(h_norm)
+                if h_norm.startswith("www."):
+                    expanded_hosts.add(h_norm[4:])
+                else:
+                    expanded_hosts.add(f"www.{h_norm}")
+                if "tum.de" in h_norm:
+                    expanded_hosts.update([
+                        "in.tum.de",
+                        "www.in.tum.de",
+                        "cit.tum.de",
+                        "www.cit.tum.de",
+                        "tum.de",
+                        "www.tum.de",
+                    ])
+            except ValueError:
+                continue
+
+        if not expanded_hosts and project.domain:
+            expanded_hosts.add(normalize_allowed_host(project.domain))
+
         return cls(
-            allowed_hosts=tuple(normalize_allowed_host(host) for host in allowed_hosts),
+            allowed_hosts=tuple(sorted(expanded_hosts)),
             include_path_prefixes=tuple(
                 normalize_path_prefix(prefix)
                 for prefix in (project.include_path_prefixes or ["/"])
@@ -70,6 +105,26 @@ class ProjectCrawlConfig:
             ),
             concurrency_limit=project.concurrency_limit or DEFAULT_CONCURRENCY_LIMIT,
         )
+
+    @classmethod
+    def from_project_with_override(
+        cls, project: ProjectCrawlSettings, override: dict[str, Any] | None
+    ) -> ProjectCrawlConfig:
+        """Resolve a one-run benchmark scope without mutating the Project."""
+        if not override:
+            return cls.from_project(project)
+
+        class ScopedProject:
+            pass
+
+        scoped = ScopedProject()
+        for name in (
+            "domain", "allowed_hosts", "include_path_prefixes", "exclude_path_prefixes",
+            "max_urls", "max_depth", "max_pdfs", "max_pdfs_per_page", "respect_robots_txt",
+            "request_timeout", "retry_count", "concurrency_limit", "website_url", "base_url",
+        ):
+            setattr(scoped, name, override.get(name, getattr(project, name, None)))
+        return cls.from_project(scoped)
 
 
 def normalize_allowed_host(value: str) -> str:

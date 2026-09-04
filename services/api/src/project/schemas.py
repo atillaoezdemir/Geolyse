@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Self
+from typing import Literal, Self
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, validator
@@ -16,6 +16,7 @@ from packages.core.crawl_config import (
     normalize_path_prefix,
 )
 from packages.core.db.models.Project import Project, ProjectStatus
+from packages.core.db.models.ProjectUrlScopeRule import ProjectUrlScopeRule, ProjectUrlScopeRuleType
 from packages.core.pipeline_runs import PipelineRunStatus
 
 
@@ -90,6 +91,8 @@ class ProjectCreateDto(_ProjectWritableDto):
     max_depth: int = Field(default=DEFAULT_MAX_DEPTH, ge=0, le=100)
     max_pdfs: int = Field(default=DEFAULT_MAX_PDFS, ge=0, le=10_000)
     max_pdfs_per_page: int = Field(default=DEFAULT_MAX_PDFS_PER_PAGE, ge=0, le=1_000)
+    worker_limit: int = Field(default=20, ge=1, le=100_000)
+    ai_limit: int = Field(default=20, ge=1, le=100)
     respect_robots_txt: bool = True
     request_timeout: int = Field(default=DEFAULT_REQUEST_TIMEOUT_SECONDS, ge=1, le=120)
     retry_count: int = Field(default=DEFAULT_RETRY_COUNT, ge=0, le=10)
@@ -102,6 +105,7 @@ class ProjectUpdateDto(_ProjectWritableDto):
 
 class ProjectResponseDto(BaseModel):
     id: str
+    created_at: datetime
     name: str
     domain: str
     base_url: str
@@ -116,6 +120,8 @@ class ProjectResponseDto(BaseModel):
     max_depth: int
     max_pdfs: int
     max_pdfs_per_page: int
+    worker_limit: int
+    ai_limit: int
     respect_robots_txt: bool
     request_timeout: int
     retry_count: int
@@ -128,7 +134,7 @@ class ProjectResponseDto(BaseModel):
     def to_dto(cls, project: Project, last_scan_at: datetime | None = None) -> Self:
         effective_last_scan = last_scan_at if last_scan_at is not None else project.last_scan_at
         return cls(
-            id=str(project.id), name=project.name, domain=project.domain,
+            id=str(project.id), created_at=project.created_at, name=project.name, domain=project.domain,
             base_url=project.base_url, website_url=project.website_url,
             sitemap_url=project.sitemap_url, keywords=project.keywords or [],
             data_sources=project.data_sources or [],
@@ -143,6 +149,8 @@ class ProjectResponseDto(BaseModel):
                 if project.max_pdfs_per_page is not None
                 else DEFAULT_MAX_PDFS_PER_PAGE
             ),
+            worker_limit=project.worker_limit or 20,
+            ai_limit=project.ai_limit or 20,
             respect_robots_txt=(
                 project.respect_robots_txt if project.respect_robots_txt is not None else True
             ),
@@ -213,6 +221,8 @@ class ProjectCrawlConfigUpdateDto(BaseModel):
     max_depth: int = Field(ge=0, le=100)
     max_pdfs: int = Field(ge=0, le=10_000)
     max_pdfs_per_page: int = Field(ge=0, le=1_000)
+    worker_limit: int = Field(ge=1, le=100_000)
+    ai_limit: int = Field(ge=1, le=100)
     respect_robots_txt: bool
     request_timeout: int = Field(ge=1, le=120)
     retry_count: int = Field(ge=0, le=10)
@@ -224,3 +234,35 @@ class ProjectCrawlConfigUpdateDto(BaseModel):
     _validate_paths = validator(
         "include_path_prefixes", "exclude_path_prefixes", each_item=True, allow_reuse=True
     )(normalize_path_prefix)
+
+
+class ProjectUrlScopeRuleDto(BaseModel):
+    id: str
+    url: str
+    rule_type: ProjectUrlScopeRuleType
+    created_at: datetime
+
+    @classmethod
+    def from_model(cls, rule: ProjectUrlScopeRule) -> Self:
+        return cls(id=str(rule.id), url=rule.url, rule_type=rule.rule_type, created_at=rule.created_at)
+
+
+class ProjectUrlScopeDto(BaseModel):
+    rules: list[ProjectUrlScopeRuleDto]
+
+
+class ProjectUrlScopeAddDto(BaseModel):
+    url: str
+    mode: Literal["now", "queue"] = "queue"
+
+    @validator("url")
+    def validate_url(cls, value: str) -> str:
+        parsed = urlparse(value.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("URL must use HTTP or HTTPS and include a hostname")
+        return value.strip()
+
+
+class ProjectUrlScopeMutationDto(BaseModel):
+    scope: ProjectUrlScopeDto
+    pipeline_run_id: str | None = None

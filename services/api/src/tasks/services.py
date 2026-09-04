@@ -3,9 +3,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, load_only
 
 from infra.db.session import get_session
@@ -99,47 +100,143 @@ def get_project_tasks(
                 .order_by(URL.updated_at.desc())
             ).all()
         )
+        url_ids = [page.id for page in pages]
         snapshots = URLContentSnapshotRepository.find_latest_by_url_ids(
             session=session,
-            url_ids=[page.id for page in pages],
+            url_ids=url_ids,
+            load_content=False,
         )
         latest_evaluations = _latest_evaluations(session, project_id)
-        recommendations = list(
-            session.scalars(
-                select(RecommendationTask)
-                .where(RecommendationTask.project_id == project_id)
-                .where(RecommendationTask.is_current.is_(True))
-            ).all()
-        )
         active_page_ids = _active_analysis_page_ids(session, project_id)
 
-        recommendations_by_page: dict[UUID, list[RecommendationTask]] = {}
-        for recommendation in recommendations:
-            recommendations_by_page.setdefault(recommendation.url_id, []).append(recommendation)
-
-        page_dtos = [
-            _page_to_dto(
-                page=page,
-                snapshot=snapshots.get(page.id),
-                latest_evaluation=latest_evaluations.get(page.id),
-                recommendations=recommendations_by_page.get(page.id, []),
-                analysis_queued=page.id in active_page_ids,
+        # Single aggregate query for all recommendation counts & priorities across the project
+        rec_stats_rows = session.execute(
+            select(
+                RecommendationTask.url_id,
+                func.count(RecommendationTask.id).label("total"),
+                func.count(RecommendationTask.id)
+                .filter(RecommendationTask.status == RecommendationStatus.OPEN)
+                .label("open_count"),
+                func.count(RecommendationTask.id)
+                .filter(
+                    RecommendationTask.status == RecommendationStatus.OPEN,
+                    RecommendationTask.priority == RecommendationPriority.HIGH,
+                )
+                .label("high_open_count"),
+                func.count(RecommendationTask.id)
+                .filter(RecommendationTask.status == RecommendationStatus.DONE)
+                .label("done_count"),
+                func.count(RecommendationTask.id)
+                .filter(RecommendationTask.status == RecommendationStatus.DISMISSED)
+                .label("dismissed_count"),
+                func.max(
+                    case(
+                        (RecommendationTask.priority == RecommendationPriority.HIGH, 3),
+                        (RecommendationTask.priority == RecommendationPriority.MEDIUM, 2),
+                        (RecommendationTask.priority == RecommendationPriority.LOW, 1),
+                        else_=0,
+                    )
+                )
+                .filter(RecommendationTask.status == RecommendationStatus.OPEN)
+                .label("highest_priority_val"),
             )
-            for page in pages
-        ]
+            .where(
+                RecommendationTask.project_id == project_id,
+                RecommendationTask.is_current.is_(True),
+            )
+            .group_by(RecommendationTask.url_id)
+        ).all()
 
-    summary = _build_summary(page_dtos)
-    filtered = _filter_pages(page_dtos, task_filter=task_filter, search=search)
-    sorted_pages = _sort_pages(filtered, sort=sort)
-    normalized_limit = max(1, min(limit, 100))
-    normalized_offset = max(0, offset)
+        rec_stats: dict[UUID, Any] = {row.url_id: row for row in rec_stats_rows}
+        priority_map = {
+            3: RecommendationPriority.HIGH,
+            2: RecommendationPriority.MEDIUM,
+            1: RecommendationPriority.LOW,
+        }
+
+        page_dtos: list[PageTaskDto] = []
+        for page in pages:
+            snapshot = snapshots.get(page.id)
+            eval_entry = latest_evaluations.get(page.id)
+            stats = rec_stats.get(page.id)
+
+            rec_count = stats.total if stats else 0
+            open_count = stats.open_count if stats else 0
+            done_count = stats.done_count if stats else 0
+            dismissed_count = stats.dismissed_count if stats else 0
+            highest_pri = priority_map.get(stats.highest_priority_val) if stats else None
+
+            analysis_status = _analysis_status(eval_entry, page.id in active_page_ids)
+            workflow_status = _workflow_status_from_counts(
+                analysis_status=analysis_status,
+                recommendation_count=rec_count,
+                open_count=open_count,
+                dismissed_count=dismissed_count,
+            )
+
+            page_dtos.append(
+                PageTaskDto(
+                    page_id=page.id,
+                    title=(snapshot.h1 or snapshot.title) if snapshot else None,
+                    url=page.url,
+                    crawl_status=getattr(page.status, "value", str(page.status)),
+                    analysis_status=analysis_status,
+                    workflow_status=workflow_status,
+                    content_type=(
+                        eval_entry.content_type.name
+                        if eval_entry and eval_entry.content_type
+                        else None
+                    ),
+                    recommendation_count=rec_count,
+                    open_recommendation_count=open_count,
+                    done_recommendation_count=done_count,
+                    dismissed_recommendation_count=dismissed_count,
+                    highest_priority=highest_pri,
+                    last_analyzed_at=(
+                        eval_entry.evaluation.finished_at if eval_entry else None
+                    ),
+                    last_crawled_at=page.last_crawled,
+                    analysis_error=(
+                        eval_entry.evaluation.error_message if eval_entry else None
+                    ),
+                    recommendations=[],
+                )
+            )
+
+        total_high_priority_open = sum(row.high_open_count for row in rec_stats_rows)
+        summary = _build_summary(page_dtos, total_high_priority_open=total_high_priority_open)
+        filtered = _filter_pages(page_dtos, task_filter=task_filter, search=search)
+        sorted_pages = _sort_pages(filtered, sort=sort)
+        normalized_limit = max(1, min(limit, 100))
+        normalized_offset = max(0, offset)
+        paged_pages = sorted_pages[normalized_offset : normalized_offset + normalized_limit]
+
+        paged_page_ids = [p.page_id for p in paged_pages]
+        if paged_page_ids:
+            paged_recs = list(
+                session.scalars(
+                    select(RecommendationTask)
+                    .where(
+                        RecommendationTask.project_id == project_id,
+                        RecommendationTask.is_current.is_(True),
+                        RecommendationTask.url_id.in_(paged_page_ids),
+                    )
+                    .order_by(RecommendationTask.created_at)
+                ).all()
+            )
+            recs_by_page: dict[UUID, list[RecommendationTaskDto]] = {}
+            for rec in paged_recs:
+                recs_by_page.setdefault(rec.url_id, []).append(_recommendation_to_dto(rec))
+            for p in paged_pages:
+                p.recommendations = recs_by_page.get(p.page_id, [])
+
     return ProjectTaskListDto(
         project_id=project_id,
         summary=summary,
         total=len(sorted_pages),
         limit=normalized_limit,
         offset=normalized_offset,
-        pages=sorted_pages[normalized_offset : normalized_offset + normalized_limit],
+        pages=paged_pages,
     )
 
 
@@ -389,9 +486,11 @@ def _analysis_status(
     return PageAnalysisStatus.FAILED
 
 
-def _workflow_status(
+def _workflow_status_from_counts(
     analysis_status: PageAnalysisStatus,
-    recommendations: list[RecommendationTaskDto],
+    recommendation_count: int,
+    open_count: int,
+    dismissed_count: int,
 ) -> PageWorkflowStatus:
     if analysis_status == PageAnalysisStatus.NOT_ANALYZED:
         return PageWorkflowStatus.NOT_ANALYZED
@@ -399,13 +498,25 @@ def _workflow_status(
         return PageWorkflowStatus.ANALYZING
     if analysis_status == PageAnalysisStatus.FAILED:
         return PageWorkflowStatus.FAILED
-    if any(task.status == RecommendationStatus.OPEN for task in recommendations):
+    if open_count > 0:
         return PageWorkflowStatus.NEEDS_ATTENTION
-    if recommendations and all(
-        task.status == RecommendationStatus.DISMISSED for task in recommendations
-    ):
+    if recommendation_count > 0 and dismissed_count == recommendation_count:
         return PageWorkflowStatus.DISMISSED
     return PageWorkflowStatus.COMPLETED
+
+
+def _workflow_status(
+    analysis_status: PageAnalysisStatus,
+    recommendations: list[RecommendationTaskDto],
+) -> PageWorkflowStatus:
+    open_count = sum(task.status == RecommendationStatus.OPEN for task in recommendations)
+    dismissed_count = sum(task.status == RecommendationStatus.DISMISSED for task in recommendations)
+    return _workflow_status_from_counts(
+        analysis_status=analysis_status,
+        recommendation_count=len(recommendations),
+        open_count=open_count,
+        dismissed_count=dismissed_count,
+    )
 
 
 def _highest_priority(
@@ -424,27 +535,26 @@ def _highest_priority(
     )
 
 
-def _build_summary(pages: list[PageTaskDto]) -> TaskSummaryDto:
-    recommendations = [task for page in pages for task in page.recommendations]
+def _build_summary(
+    pages: list[PageTaskDto],
+    total_high_priority_open: int | None = None,
+) -> TaskSummaryDto:
+    if total_high_priority_open is None:
+        recommendations = [task for page in pages for task in page.recommendations]
+        total_high_priority_open = sum(
+            task.status == RecommendationStatus.OPEN
+            and task.priority == RecommendationPriority.HIGH
+            for task in recommendations
+        )
     return TaskSummaryDto(
         total_pages=len(pages),
         pages_requiring_action=sum(
             page.workflow_status == PageWorkflowStatus.NEEDS_ATTENTION for page in pages
         ),
-        open_recommendations=sum(
-            task.status == RecommendationStatus.OPEN for task in recommendations
-        ),
-        high_priority_recommendations=sum(
-            task.status == RecommendationStatus.OPEN
-            and task.priority == RecommendationPriority.HIGH
-            for task in recommendations
-        ),
-        completed_recommendations=sum(
-            task.status == RecommendationStatus.DONE for task in recommendations
-        ),
-        dismissed_recommendations=sum(
-            task.status == RecommendationStatus.DISMISSED for task in recommendations
-        ),
+        open_recommendations=sum(page.open_recommendation_count for page in pages),
+        high_priority_recommendations=total_high_priority_open,
+        completed_recommendations=sum(page.done_recommendation_count for page in pages),
+        dismissed_recommendations=sum(page.dismissed_recommendation_count for page in pages),
     )
 
 

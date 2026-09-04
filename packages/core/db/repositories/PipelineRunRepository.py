@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import Select, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.PipelineRunStage import PipelineRunStage
@@ -502,6 +502,7 @@ class PipelineRunRepository(BaseRepository[PipelineRun]):
     ) -> list[PipelineRun]:
         stmt = (
             select(PipelineRun)
+            .options(selectinload(PipelineRun.stages))
             .where(PipelineRun.project_id == project_id)
             .order_by(PipelineRun.created_at.desc())
             .limit(max(1, min(limit, 100)))

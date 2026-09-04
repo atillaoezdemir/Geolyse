@@ -41,6 +41,7 @@ import type {
 } from "@/api/types";
 import { ResourceState, formatTimestamp } from "@/components/project/resource-state";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { AppSelect } from "@/components/ui/app-select";
 import { useProjectAnalysis } from "@/hooks/use-project-data";
 import { useResource } from "@/hooks/use-resource";
 import { cn } from "@/lib/utils";
@@ -84,6 +85,24 @@ export default function ProjectRecommendationsPage() {
   const tasks = useResource(loadTasks, Boolean(id));
 
   const allPages = useMemo(() => tasks.data?.pages || [], [tasks.data?.pages]);
+  const quickWinPageCount = useMemo(
+    () =>
+      allPages.filter((page) =>
+        page.recommendations.some(
+          (recommendation) =>
+            recommendation.status === "open" && isHighPriorityRecommendation(recommendation),
+        ),
+      ).length,
+    [allPages],
+  );
+  const highPriorityRecommendationCount = useMemo(
+    () =>
+      allPages.flatMap((page) => page.recommendations).filter(
+        (recommendation) =>
+          recommendation.status === "open" && isHighPriorityRecommendation(recommendation),
+      ).length,
+    [allPages],
+  );
 
   // Categorize pages & tasks according to active tab and filters
   const filteredPages = useMemo(() => {
@@ -91,7 +110,8 @@ export default function ProjectRecommendationsPage() {
       // Tab filtering
       if (activeTab === "quick_wins") {
         const hasHighPriority = page.recommendations.some(
-          (r) => r.status === "open" && (r.priority === "high" || inferPriority(r.description, r.reason) === "high"),
+          (recommendation) =>
+            recommendation.status === "open" && isHighPriorityRecommendation(recommendation),
         );
         if (!hasHighPriority) return false;
       } else if (activeTab === "needs_attention") {
@@ -189,13 +209,65 @@ export default function ProjectRecommendationsPage() {
   ) {
     setPendingAction(task.id);
     setNotice(null);
+
+    // Optimistic UI update: instantly reflect status, priority and summary counts
+    tasks.mutate((prev) => {
+      if (!prev) return prev;
+      let deltaOpen = 0;
+      let deltaDone = 0;
+      let deltaDismissed = 0;
+      let deltaHighOpen = 0;
+
+      if (values.status && values.status !== task.status) {
+        if (task.status === "open") deltaOpen -= 1;
+        if (task.status === "done") deltaDone -= 1;
+        if (task.status === "dismissed") deltaDismissed -= 1;
+
+        if (values.status === "open") deltaOpen += 1;
+        if (values.status === "done") deltaDone += 1;
+        if (values.status === "dismissed") deltaDismissed += 1;
+
+        const isHigh = (values.priority || task.priority) === "high";
+        if (isHigh) {
+          if (task.status === "open" && values.status !== "open") deltaHighOpen -= 1;
+          if (task.status !== "open" && values.status === "open") deltaHighOpen += 1;
+        }
+      }
+
+      const updatedPages = prev.pages.map((p) => {
+        if (!p.recommendations.some((r) => r.id === task.id)) return p;
+        const updatedRecs = p.recommendations.map((r) =>
+          r.id === task.id ? { ...r, ...values } : r,
+        );
+        return {
+          ...p,
+          recommendations: updatedRecs,
+          open_recommendation_count: updatedRecs.filter((r) => r.status === "open").length,
+          done_recommendation_count: updatedRecs.filter((r) => r.status === "done").length,
+          dismissed_recommendation_count: updatedRecs.filter((r) => r.status === "dismissed").length,
+        };
+      });
+
+      return {
+        ...prev,
+        summary: {
+          ...prev.summary,
+          open_recommendations: Math.max(0, prev.summary.open_recommendations + deltaOpen),
+          completed_recommendations: Math.max(0, prev.summary.completed_recommendations + deltaDone),
+          dismissed_recommendations: Math.max(0, prev.summary.dismissed_recommendations + deltaDismissed),
+          high_priority_recommendations: Math.max(0, prev.summary.high_priority_recommendations + deltaHighOpen),
+        },
+        pages: updatedPages,
+      };
+    });
+
     try {
       await updateRecommendationTask(id, task.id, values);
-      await tasks.reload();
-      setNotice({ message: t("update_error"), type: "info" });
-      setTimeout(() => setNotice(null), 4000);
+      tasks.reload();
     } catch {
+      tasks.reload();
       setNotice({ message: t("update_error"), type: "error" });
+      setTimeout(() => setNotice(null), 5000);
     } finally {
       setPendingAction(null);
       setDismissTargetTask(null);
@@ -344,8 +416,8 @@ export default function ProjectRecommendationsPage() {
             icon={AlertTriangle}
             label={t("open_tasks")}
             value={summary.open_recommendations}
-            subtext={`${summary.high_priority_recommendations} ${t("high_priority")}`}
-            tone={summary.high_priority_recommendations > 0 ? "danger" : "default"}
+            subtext={`${highPriorityRecommendationCount} ${t("high_priority")}`}
+            tone={highPriorityRecommendationCount > 0 ? "danger" : "default"}
           />
           <KpiCard
             icon={Layers}
@@ -395,7 +467,7 @@ export default function ProjectRecommendationsPage() {
           label={t("quick_wins")}
           icon={Zap}
           highlight
-          count={summary.high_priority_recommendations}
+          count={quickWinPageCount}
         />
         <TabButton
           active={activeTab === "needs_attention"}
@@ -432,43 +504,14 @@ export default function ProjectRecommendationsPage() {
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <Filter size={14} className="text-muted-foreground" />
-            <select
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              className="rounded-xl border border-input bg-background px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-            >
-              <option value="all">{t("filter_all_categories")}</option>
-              <option value="schema">{t("category_schema")}</option>
-              <option value="citations">{t("category_citation")}</option>
-              <option value="content">{t("category_content")}</option>
-              <option value="structure">{t("category_structure")}</option>
-            </select>
+            <AppSelect value={selectedCategory} onValueChange={setSelectedCategory} buttonClassName="py-2 text-xs font-semibold" options={[{ value: "all", label: t("filter_all_categories") }, { value: "schema", label: t("category_schema") }, { value: "citations", label: t("category_citation") }, { value: "content", label: t("category_content") }, { value: "structure", label: t("category_structure") }]} />
           </div>
 
-          <select
-            value={selectedPriority}
-            onChange={(e) => setSelectedPriority(e.target.value)}
-            className="rounded-xl border border-input bg-background px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-          >
-            <option value="all">{t("priority")}: {t("all")}</option>
-            <option value="high">{t("priority")}: {t("high")}</option>
-            <option value="medium">{t("priority")}: {t("medium")}</option>
-            <option value="low">{t("priority")}: {t("low")}</option>
-          </select>
+          <AppSelect value={selectedPriority} onValueChange={setSelectedPriority} buttonClassName="py-2 text-xs font-semibold" options={[{ value: "all", label: `${t("priority")}: ${t("all")}` }, { value: "high", label: `${t("priority")}: ${t("high")}` }, { value: "medium", label: `${t("priority")}: ${t("medium")}` }, { value: "low", label: `${t("priority")}: ${t("low")}` }]} />
 
           <div className="flex items-center gap-2">
             <ArrowUpDown size={14} className="text-muted-foreground" />
-            <select
-              value={sort}
-              onChange={(event) => setSort(event.target.value)}
-              className="rounded-xl border border-input bg-background px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-            >
-              <option value="priority">{t("sort_priority")}</option>
-              <option value="recommendations">{t("sort_recommendations")}</option>
-              <option value="newest_analysis">{t("sort_newest")}</option>
-              <option value="oldest_unresolved">{t("sort_oldest")}</option>
-              <option value="title">{t("sort_title")}</option>
-            </select>
+            <AppSelect value={sort} onValueChange={setSort} buttonClassName="py-2 text-xs font-semibold" options={[{ value: "priority", label: t("sort_priority") }, { value: "recommendations", label: t("sort_recommendations") }, { value: "newest_analysis", label: t("sort_newest") }, { value: "oldest_unresolved", label: t("sort_oldest") }, { value: "title", label: t("sort_title") }]} />
           </div>
         </div>
       </section>
@@ -509,7 +552,7 @@ export default function ProjectRecommendationsPage() {
                 <article
                   key={page.page_id}
                   id={`page-card-${page.page_id}`}
-                  className="transition-colors hover:bg-muted/20 w-full min-w-0 overflow-hidden"
+                  className="transition-colors hover:bg-muted/20 w-full min-w-0"
                 >
                   {/* Page Summary Header Row */}
                   <div className="flex flex-col gap-4 p-6 lg:flex-row lg:items-center lg:justify-between w-full min-w-0">
@@ -589,7 +632,7 @@ export default function ProjectRecommendationsPage() {
 
                   {/* Expanded Recommendation Cards (Exclusive Single Accordion) */}
                   {isExpanded && (
-                    <div className="border-t bg-muted/15 p-4 sm:p-6 space-y-4 w-full min-w-0 overflow-hidden">
+                    <div className="border-t bg-muted/15 p-4 sm:p-6 space-y-4 w-full min-w-0">
                       {page.recommendations.length ? (
                         <div className="grid gap-4 w-full min-w-0">
                           {page.recommendations.map((rec) => {
@@ -604,7 +647,7 @@ export default function ProjectRecommendationsPage() {
                                 key={rec.id}
                                 id={`task-card-${rec.id}`}
                                 className={cn(
-                                  "w-full min-w-0 max-w-full rounded-2xl border bg-card p-5 shadow-sm space-y-4 transition-all overflow-hidden",
+                                  "w-full min-w-0 max-w-full rounded-2xl border bg-card p-5 shadow-sm space-y-4 transition-all",
                                   rec.status === "done" && "border-emerald-500/20 bg-emerald-500/5 opacity-80",
                                   rec.status === "dismissed" && "opacity-60 bg-muted/40",
                                   effectivePriority === "high" && rec.status === "open" && "border-red-500/30",
@@ -641,21 +684,7 @@ export default function ProjectRecommendationsPage() {
 
                                   {/* Task Status Actions */}
                                   <div className="flex flex-wrap items-center gap-2 self-start shrink-0 pt-1">
-                                    <select
-                                      aria-label={t("priority")}
-                                      value={effectivePriority}
-                                      disabled={pendingAction === rec.id}
-                                      onChange={(event) =>
-                                        void updateTask(rec, {
-                                          priority: event.target.value as RecommendationPriority,
-                                        })
-                                      }
-                                      className="rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer disabled:opacity-50"
-                                    >
-                                      <option value="high">{t("high")}</option>
-                                      <option value="medium">{t("medium")}</option>
-                                      <option value="low">{t("low")}</option>
-                                    </select>
+                                    <AppSelect ariaLabel={t("priority")} value={effectivePriority} disabled={pendingAction === rec.id} onValueChange={(priority) => void updateTask(rec, { priority: priority as RecommendationPriority })} buttonClassName="rounded-lg px-2.5 py-1.5 text-xs font-semibold" options={[{ value: "high", label: t("high") }, { value: "medium", label: t("medium") }, { value: "low", label: t("low") }]} />
 
                                     {pendingAction === rec.id ? (
                                       <div className="p-2">
@@ -1017,6 +1046,13 @@ function inferPriority(desc: string, reason?: string | null): RecommendationPrio
   if (lowSignals.some((k) => text.includes(k))) return "low";
 
   return "medium";
+}
+
+function isHighPriorityRecommendation(recommendation: RecommendationTask): boolean {
+  return (
+    recommendation.priority === "high" ||
+    inferPriority(recommendation.description, recommendation.reason) === "high"
+  );
 }
 
 function inferCategory(desc: string, reason?: string | null): "schema" | "citations" | "content" | "structure" {

@@ -119,7 +119,7 @@ def resolve_analysis_scope(
             .exists()
         )
         .order_by(URL.last_crawled.desc().nullslast(), URL.updated_at.desc())
-        .limit(max(1, min(limit, 100)))
+        .limit(max(1, min(limit, 100)) if url_ids is None else max(len(url_ids), 1))
     )
     if url_ids is not None:
         stmt = stmt.where(URL.id.in_(url_ids))

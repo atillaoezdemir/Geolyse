@@ -114,12 +114,19 @@ class HistoricalCategoryScoreDto(BaseModel):
     score: float
 
 
+class HistoricalScoreBandDto(BaseModel):
+    label: str
+    count: int
+
+
 class HistoricalScorePointDto(BaseModel):
     analysis_at: datetime
     evaluation_run_id: str
     pipeline_run_id: str | None
     overall_score: float | None
     categories: list[HistoricalCategoryScoreDto]
+    page_count: int = 0
+    score_bands: list[HistoricalScoreBandDto] = Field(default_factory=list)
 
 
 class ProjectScoreHistoryDto(BaseModel):
@@ -218,6 +225,8 @@ class ProjectDashboardAnalyticsDto(BaseModel):
     previous_open_recommendations: int | None
     score_bands: list[DashboardScoreBandDto]
     page_movers: list[DashboardPageMoverDto]
+    estimated_cost: float | None = None
+    cost_currency: str | None = "USD"
 
 
 class WorkspaceProjectRunPointDto(BaseModel):
@@ -246,6 +255,7 @@ class WorkspaceProjectSummaryDto(BaseModel):
     latest_run_stage: str | None
     latest_run_at: datetime | None
     history: list[WorkspaceProjectRunPointDto]
+    estimated_cost: float | None = None
 
 
 class WorkspaceOverviewDto(BaseModel):
@@ -259,6 +269,8 @@ class WorkspaceOverviewDto(BaseModel):
     open_actions: int
     high_priority_actions: int
     projects: list[WorkspaceProjectSummaryDto]
+    total_spend: float | None = None
+    cost_currency: str = "USD"
 
 
 class ReportCriterionDetailDto(BaseModel):
@@ -343,6 +355,7 @@ class ReportPageDetailDto(ReportPageRowDto):
     linked_pdf_evaluations: list[ReportPdfEvaluationDto] = Field(default_factory=list)
     page_audit: ReportPageAuditDto | None = None
     score_provenance: ReportScoreProvenanceDto
+    source_pipeline_run_id: str | None = None
     actions: list[ReportActionDto] = Field(default_factory=list)
 
 

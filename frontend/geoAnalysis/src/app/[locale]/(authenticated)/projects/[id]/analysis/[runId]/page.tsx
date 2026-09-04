@@ -135,7 +135,9 @@ export default function AnalysisProgressPage() {
                     : locale === "de" ? "Analyse läuft…" : "Analysis in progress"}
             </h1>
             <p className="mt-2 text-sm text-muted-foreground">
-              {locale === "de"
+              {run.status === "CANCELLED"
+                ? t("cancelled_summary")
+                : locale === "de"
                 ? "Diese Ansicht aktualisiert sich automatisch, während die Analyse läuft."
                 : "The workspace refreshes automatically while this analysis is running."}
             </p>
@@ -211,7 +213,23 @@ export default function AnalysisProgressPage() {
         <div className="overflow-x-auto">
           <ol className="min-w-[980px] divide-y">
             {run.stages.map((stage, index) => (
-              <StageRow key={stage.id} stage={stage} index={index} running={!completed} />
+              <StageRow
+                key={stage.id}
+                stage={stage}
+                index={index}
+                runStatus={run.status}
+                runCompletedAt={run.completed_at}
+                running={!completed}
+                labels={{
+                  succeeded: t("stage_completed"),
+                  running: t("stage_running"),
+                  skipped: t("stage_skipped"),
+                  failed: t("stage_failed"),
+                  cancelled: t("stage_cancelled"),
+                  waiting: t("stage_waiting"),
+                  endedWithRun: (time) => t("stage_ended_with_run", { time }),
+                }}
+              />
             ))}
           </ol>
         </div>
@@ -254,12 +272,83 @@ export default function AnalysisProgressPage() {
   );
 }
 
-function StageRow({ stage, index, running }: { stage: PipelineRunStage; index: number; running: boolean }) { const metrics = stageMetrics(stage); const reused = numberMetric(stage.metrics, "reused_snapshot_pdf_count") + numberMetric(stage.metrics, "reused_count"); return <li className="grid grid-cols-[2.2rem_minmax(12rem,1.4fr)_9rem_12rem_minmax(20rem,1.2fr)] gap-4 px-6 py-5 md:px-7"><div className="pt-0.5"><StatusIcon status={stage.status} /></div><div><p className="font-semibold capitalize">{index + 1}. {stage.name.replaceAll("_", " ")}</p><p className="mt-1 text-xs text-muted-foreground">{stage.failure_reason || stageLabel(stage.status)}</p></div><div><p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Duration</p><p className="mt-1 inline-flex items-center gap-1 text-sm font-semibold"><Timer size={14} className="text-primary" />{duration(stage.started_at, stage.completed_at, running && stage.status === "RUNNING")}</p></div><div><p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Time window</p><p className="mt-1 text-xs font-medium">{formatTimestamp(stage.started_at)}</p><p className="mt-1 text-xs text-muted-foreground">{stage.completed_at ? `Finished ${formatTimestamp(stage.completed_at)}` : "Not finished"}</p></div><div className="flex flex-wrap content-start gap-2">{metrics.map(([label, value]) => <span key={label} className="rounded-lg bg-muted px-2.5 py-1.5 text-xs"><span className="text-muted-foreground">{label}</span> <strong className="ml-1">{value}</strong></span>)}{reused ? <span className="rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">{reused} reused</span> : null}{stage.error_count ? <span className="rounded-lg bg-destructive/10 px-2.5 py-1.5 text-xs font-semibold text-destructive">{stage.error_count} errors</span> : null}<span className={cn("rounded-lg px-2.5 py-1.5 text-xs font-semibold", statusTone(stage.status))}>{stage.status}</span></div></li>; }
+type StageLabels = {
+  succeeded: string;
+  running: string;
+  skipped: string;
+  failed: string;
+  cancelled: string;
+  waiting: string;
+  endedWithRun: (time: string) => string;
+};
+
+function StageRow({
+  stage,
+  index,
+  runStatus,
+  runCompletedAt,
+  running,
+  labels,
+}: {
+  stage: PipelineRunStage;
+  index: number;
+  runStatus: PipelineRun["status"];
+  runCompletedAt: string | null;
+  running: boolean;
+  labels: StageLabels;
+}) {
+  const displayStatus = terminalStageStatus(stage.status, runStatus);
+  const endedWithRun = displayStatus !== stage.status;
+  const displayCompletedAt = stage.completed_at ?? (endedWithRun ? runCompletedAt : null);
+  const metrics = stageMetrics(stage);
+  const reused =
+    numberMetric(stage.metrics, "reused_snapshot_pdf_count") + numberMetric(stage.metrics, "reused_count");
+
+  return (
+    <li className="grid grid-cols-[2.2rem_minmax(12rem,1.4fr)_9rem_12rem_minmax(20rem,1.2fr)] gap-4 px-6 py-5 md:px-7">
+      <div className="pt-0.5"><StatusIcon status={displayStatus} /></div>
+      <div>
+        <p className="font-semibold capitalize">{index + 1}. {stage.name.replaceAll("_", " ")}</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {stage.failure_reason || stageLabel(displayStatus, labels)}
+        </p>
+      </div>
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Duration</p>
+        <p className="mt-1 inline-flex items-center gap-1 text-sm font-semibold">
+          <Timer size={14} className="text-primary" />
+          {duration(stage.started_at, displayCompletedAt, running && displayStatus === "RUNNING")}
+        </p>
+      </div>
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Time window</p>
+        <p className="mt-1 text-xs font-medium">{formatTimestamp(stage.started_at)}</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {endedWithRun && displayCompletedAt
+            ? labels.endedWithRun(formatTimestamp(displayCompletedAt))
+            : stage.completed_at ? `Finished ${formatTimestamp(stage.completed_at)}` : "Not finished"}
+        </p>
+      </div>
+      <div className="flex flex-wrap content-start gap-2">
+        {metrics.map(([label, value]) => <span key={label} className="rounded-lg bg-muted px-2.5 py-1.5 text-xs"><span className="text-muted-foreground">{label}</span> <strong className="ml-1">{value}</strong></span>)}
+        {reused ? <span className="rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">{reused} reused</span> : null}
+        {stage.error_count ? <span className="rounded-lg bg-destructive/10 px-2.5 py-1.5 text-xs font-semibold text-destructive">{stage.error_count} errors</span> : null}
+        <span className={cn("rounded-lg px-2.5 py-1.5 text-xs font-semibold", statusTone(displayStatus))}>{displayStatus}</span>
+      </div>
+    </li>
+  );
+}
 
 function stageMetrics(stage: PipelineRunStage) { const pairs: Array<[string, string]> = []; const add = (key: string, label: string) => { const value = numberMetric(stage.metrics, key); if (value) pairs.push([label, String(value)]); }; if (stage.name === "pdf_processing") { add("discovered_pdf_count", "discovered"); add("newly_parsed_pdf_count", "new"); add("failed_pdf_count", "failed"); add("skipped_pdf_count", "skipped"); } else if (stage.name === "llm_evaluation") { add("selected_page_count", "selected"); add("completed_page_count", "completed"); add("partial_page_count", "partial"); } else if (stage.name === "page_content_aggregation") { add("page_count", "pages"); add("completed_page_count", "completed"); add("waiting_page_count", "waiting"); } else if (stage.name === "project_content_aggregation") { add("page_count", "source pages"); } else { add("discovered_url_count", "discovered"); add("processed_url_count", "processed"); } return pairs; }
 function numberMetric(metrics: Record<string, unknown>, key: string) { const value = metrics[key]; return typeof value === "number" ? value : Number(value || 0); }
 function duration(start: string | null, end: string | null, active = false) { if (!start) return "Not started"; const seconds = Math.max(0, Math.round(((end ? new Date(end) : active ? new Date() : new Date(start)).getTime() - new Date(start).getTime()) / 1000)); if (seconds < 60) return `${seconds}s`; const minutes = Math.floor(seconds / 60); const remainder = seconds % 60; return `${minutes}m ${remainder}s`; }
-function stageLabel(status: string) { return status === "SUCCEEDED" ? "Completed successfully" : status === "RUNNING" ? "Currently processing" : status === "SKIPPED" ? "Skipped for this run" : status === "FAILED" ? "Stage needs attention" : "Waiting to start"; }
+function terminalStageStatus(
+  stageStatus: PipelineRunStage["status"],
+  runStatus: PipelineRun["status"],
+): PipelineRunStage["status"] {
+  return stageStatus === "RUNNING" && isTerminalPipelineStatus(runStatus) ? runStatus : stageStatus;
+}
+function stageLabel(status: PipelineRunStage["status"], labels: StageLabels) { return status === "SUCCEEDED" ? labels.succeeded : status === "RUNNING" ? labels.running : status === "SKIPPED" ? labels.skipped : status === "FAILED" ? labels.failed : status === "CANCELLED" ? labels.cancelled : labels.waiting; }
 function Metric({ icon: Icon, label, value, highlight = false }: { icon: typeof Route; label: string; value: number; highlight?: boolean }) { return <div className={cn("rounded-2xl border bg-muted/45 p-4", highlight && "border-emerald-500/30 bg-emerald-500/5")}><Icon size={16} className={highlight ? "text-emerald-600" : "text-primary"} /><p className="mt-3 text-xs text-muted-foreground">{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p></div>; }
 function RunBadge({ status, locale = "en" }: { status: string; locale?: string }) {
   const failed = status === "FAILED" || status === "CANCELLED";
@@ -300,5 +389,5 @@ function RunBadge({ status, locale = "en" }: { status: string; locale?: string }
     </span>
   );
 }
-function StatusIcon({ status }: { status: string }) { return status === "SUCCEEDED" ? <CheckCircle2 className="text-emerald-600" size={20} /> : status === "FAILED" ? <CircleAlert className="text-destructive" size={20} /> : ["PENDING_SUBMISSION", "RUNNING", "CANCELLING"].includes(status) ? <LoaderCircle className="animate-spin text-primary" size={20} /> : status === "SKIPPED" ? <Route className="text-muted-foreground" size={20} /> : <Clock3 className="text-muted-foreground" size={20} />; }
-function statusTone(status: string) { return status === "SUCCEEDED" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : status === "FAILED" ? "bg-destructive/10 text-destructive" : status === "RUNNING" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"; }
+function StatusIcon({ status }: { status: string }) { return status === "SUCCEEDED" ? <CheckCircle2 className="text-emerald-600" size={20} /> : ["FAILED", "CANCELLED"].includes(status) ? <CircleAlert className="text-destructive" size={20} /> : ["PENDING_SUBMISSION", "RUNNING", "CANCELLING"].includes(status) ? <LoaderCircle className="animate-spin text-primary" size={20} /> : status === "SKIPPED" ? <Route className="text-muted-foreground" size={20} /> : <Clock3 className="text-muted-foreground" size={20} />; }
+function statusTone(status: string) { return status === "SUCCEEDED" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : ["FAILED", "CANCELLED"].includes(status) ? "bg-destructive/10 text-destructive" : status === "RUNNING" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"; }

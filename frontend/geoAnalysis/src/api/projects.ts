@@ -8,6 +8,7 @@ import type {
   ProjectDashboardAnalytics,
   ProjectUpdate,
   ProjectCrawlConfig,
+  ProjectUrlScope, ProjectUrlScopeMutation,
 } from "@/api/types";
 
 export function listProjects(): Promise<Project[]> {
@@ -67,3 +68,7 @@ export function deleteProject(projectId: string): Promise<void> {
   });
 }
 
+export function getProjectUrlScope(projectId: string): Promise<ProjectUrlScope> { return apiJson(`/projects/${projectId}/url-scope`); }
+export function addProjectUrl(projectId: string, url: string, mode: "now" | "queue"): Promise<ProjectUrlScopeMutation> { return apiJson(`/projects/${projectId}/url-scope/urls`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, mode }) }); }
+export function removeProjectUrl(projectId: string, urlId: string): Promise<ProjectUrlScopeMutation> { return apiJson(`/projects/${projectId}/url-scope/urls/${urlId}`, { method: "DELETE" }); }
+export function restoreProjectUrlExclusion(projectId: string, ruleId: string): Promise<ProjectUrlScopeMutation> { return apiJson(`/projects/${projectId}/url-scope/exclusions/${ruleId}`, { method: "DELETE" }); }

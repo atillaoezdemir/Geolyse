@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from typing import TYPE_CHECKING
-from sqlalchemy import ForeignKey, Integer, String
+from sqlalchemy import ForeignKey, Integer, JSON, String, Text
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -41,6 +41,18 @@ class BenchmarkClusterProject(BaseModel):
         default=0,
         nullable=False,
     )
+
+    # These values intentionally belong to the benchmark membership, not the
+    # shared Project. A university can therefore be analysed with a different
+    # faculty/path scope in more than one benchmark cluster.
+    website_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sitemap_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    allowed_hosts: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    include_path_prefixes: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    exclude_path_prefixes: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    max_urls: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_depth: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_pdfs: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     cluster: Mapped[BenchmarkCluster] = relationship(
         "BenchmarkCluster",

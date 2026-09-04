@@ -3,7 +3,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from packages.core.db.models.FormalReport import FormalReport
 
@@ -18,6 +18,11 @@ class FormalReportRepository:
         return list(
             session.scalars(
                 select(FormalReport)
+                .options(
+                    defer(FormalReport.pdf_content),
+                    defer(FormalReport.source_snapshot),
+                    defer(FormalReport.narrative),
+                )
                 .where(FormalReport.project_id == project_id)
                 .order_by(FormalReport.created_at.desc())
             ).all()

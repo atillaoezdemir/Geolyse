@@ -13,6 +13,10 @@ from packages.core.db.models.PdfContentSnapshot import PdfContentSnapshot
 from packages.core.db.models.PdfDocument import PdfDocument, PdfDocumentStatus
 from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.URL import URL
+from packages.core.db.models.ProjectUrlScopeRule import ProjectUrlScopeRuleType
+from packages.core.crawl_config import ProjectCrawlConfig
+from packages.core.db.repositories.ProjectUrlScopeRuleRepository import ProjectUrlScopeRuleRepository
+from packages.core.db.repositories.URLRepository import URLRepository, _normalize_url_for_storage
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from packages.core.db.repositories.PdfDocumentRepository import PdfDocumentRepository
 from services.api.src.project.schemas import (
@@ -25,7 +29,13 @@ from services.api.src.project.schemas import (
     ProjectUpdateDto,
     ProjectCrawlConfigUpdateDto,
     ProjectUrlCountsDto,
+    ProjectUrlScopeAddDto,
+    ProjectUrlScopeDto,
+    ProjectUrlScopeMutationDto,
+    ProjectUrlScopeRuleDto,
 )
+from services.api.src.pipelines.schemas import PipelineRunCreateRequestDto
+from services.api.src.pipelines.services import trigger_pipeline_run
 
 
 class DuplicateProjectError(ValueError):
@@ -33,6 +43,10 @@ class DuplicateProjectError(ValueError):
 
 
 class ProjectIdentityChangeError(ValueError):
+    pass
+
+
+class ProjectUrlScopeError(ValueError):
     pass
 
 
@@ -153,31 +167,65 @@ def get_project_analysis_summary(project_id: UUID) -> ProjectAnalysisSummaryDto 
             .order_by(PipelineRun.created_at.desc())
             .limit(1)
         )
-
         return ProjectAnalysisSummaryDto(
             project=ProjectResponseDto.to_dto(project),
-            urls=ProjectUrlCountsDto(
-                total=sum(url_counts.values()),
-                **url_counts,
-            ),
-            pdfs=ProjectPdfCountsDto(
-                total=int(pdf_total),
-                parsed=int(pdf_parsed),
-                failed=int(pdf_failed),
-            ),
+            urls=ProjectUrlCountsDto(total=sum(url_counts.values()), **url_counts),
+            pdfs=ProjectPdfCountsDto(total=int(pdf_total), parsed=int(pdf_parsed), failed=int(pdf_failed)),
             evaluations=ProjectEvaluationCountsDto(evaluated_pages=int(evaluated_pages)),
-            last_crawled_at=session.scalar(
-                select(func.max(URL.last_crawled)).where(URL.project_id == project_id)
-            ),
-            last_pdf_fetched_at=session.scalar(
-                select(func.max(PdfContentSnapshot.fetched_at))
-                .join(PdfDocument, PdfDocument.id == PdfContentSnapshot.pdf_document_id)
-                .where(PdfDocument.project_id == project_id)
-                .where(PdfDocument.is_within_project_limit.is_(True))
-            ),
+            last_crawled_at=session.scalar(select(func.max(URL.last_crawled)).where(URL.project_id == project_id)),
+            last_pdf_fetched_at=session.scalar(select(func.max(PdfContentSnapshot.fetched_at)).join(PdfDocument, PdfDocument.id == PdfContentSnapshot.pdf_document_id).where(PdfDocument.project_id == project_id).where(PdfDocument.is_within_project_limit.is_(True))),
             latest_run=_latest_run_to_dto(latest_run),
         )
 
+
+def get_project_url_scope(project_id: UUID) -> ProjectUrlScopeDto | None:
+    with get_session() as session:
+        if ProjectRepository.find_by_id(session, project_id) is None:
+            return None
+        return ProjectUrlScopeDto(rules=[ProjectUrlScopeRuleDto.from_model(rule) for rule in ProjectUrlScopeRuleRepository.find_by_project(session, project_id)])
+
+
+def add_project_url_scope_url(project_id: UUID, payload: ProjectUrlScopeAddDto) -> ProjectUrlScopeMutationDto:
+    with get_session() as session:
+        project = ProjectRepository.find_by_id(session, project_id)
+        if project is None:
+            raise ProjectUrlScopeError("Project not found")
+        normalized_url = _normalize_url_for_storage(payload.url)
+        hostname = (urlparse(normalized_url).hostname or "").lower()
+        crawl_config = ProjectCrawlConfig.from_project(project)
+        if not normalized_url or hostname not in set(crawl_config.allowed_hosts):
+            raise ProjectUrlScopeError("URL must belong to one of the project's allowed hosts")
+        ProjectUrlScopeRuleRepository.upsert(session, project_id, normalized_url, ProjectUrlScopeRuleType.INCLUDE)
+        url_obj = URLRepository.upsert(session, project_id, normalized_url, force_pending=True)
+        url_id = url_obj.id
+        scope = ProjectUrlScopeDto(rules=[ProjectUrlScopeRuleDto.from_model(rule) for rule in ProjectUrlScopeRuleRepository.find_by_project(session, project_id)])
+    pipeline_run_id: str | None = None
+    if payload.mode == "now":
+        triggered = trigger_pipeline_run("project-analysis", PipelineRunCreateRequestDto(project_id=project_id, url_ids=[url_id], targeted_url_ids=[url_id]))
+        pipeline_run_id = triggered.id
+    return ProjectUrlScopeMutationDto(scope=scope, pipeline_run_id=pipeline_run_id)
+
+
+def remove_project_url(project_id: UUID, url_id: UUID) -> ProjectUrlScopeMutationDto:
+    with get_session() as session:
+        url_obj = URLRepository.find_by_id(session, url_id)
+        if url_obj is None or url_obj.project_id != project_id:
+            raise ProjectUrlScopeError("URL not found")
+        ProjectUrlScopeRuleRepository.upsert(session, project_id, url_obj.url, ProjectUrlScopeRuleType.EXCLUDE)
+        session.delete(url_obj)
+        session.flush()
+        scope = ProjectUrlScopeDto(rules=[ProjectUrlScopeRuleDto.from_model(rule) for rule in ProjectUrlScopeRuleRepository.find_by_project(session, project_id)])
+        return ProjectUrlScopeMutationDto(scope=scope)
+
+
+def restore_project_url_exclusion(project_id: UUID, rule_id: UUID) -> ProjectUrlScopeMutationDto:
+    with get_session() as session:
+        rule = next((item for item in ProjectUrlScopeRuleRepository.find_by_project(session, project_id) if item.id == rule_id), None)
+        if rule is None or rule.rule_type != ProjectUrlScopeRuleType.EXCLUDE:
+            raise ProjectUrlScopeError("Excluded URL rule not found")
+        session.delete(rule)
+        session.flush()
+        return ProjectUrlScopeMutationDto(scope=ProjectUrlScopeDto(rules=[ProjectUrlScopeRuleDto.from_model(item) for item in ProjectUrlScopeRuleRepository.find_by_project(session, project_id)]))
 
 def _latest_run_to_dto(pipeline_run: PipelineRun | None) -> ProjectLatestRunDto | None:
     if pipeline_run is None:
@@ -223,6 +271,8 @@ def create_project(payload: ProjectCreateDto) -> ProjectResponseDto:
             max_depth=payload.max_depth,
             max_pdfs=payload.max_pdfs,
             max_pdfs_per_page=payload.max_pdfs_per_page,
+            worker_limit=payload.worker_limit,
+            ai_limit=payload.ai_limit,
             respect_robots_txt=payload.respect_robots_txt,
             request_timeout=payload.request_timeout,
             retry_count=payload.retry_count,
@@ -274,6 +324,14 @@ def delete_project(project_id: UUID) -> bool:
         project = ProjectRepository.find_by_id(session, project_id)
         if project is None:
             return False
+
+        from sqlalchemy import delete
+        from packages.core.db.models.BenchmarkClusterProject import BenchmarkClusterProject
+
+        session.execute(
+            delete(BenchmarkClusterProject).where(BenchmarkClusterProject.project_id == project_id)
+        )
+
         ProjectRepository.delete(session, project)
         session.flush()
     return True

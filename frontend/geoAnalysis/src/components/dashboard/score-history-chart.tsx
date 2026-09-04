@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, ChevronDown, LoaderCircle, RotateCcw } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import {
@@ -15,6 +15,7 @@ import {
 
 import type { ProjectScoreHistory } from "@/api/types";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { AppSelect } from "@/components/ui/app-select";
 import {
   filterScoreChartData,
   type HistoryRange,
@@ -81,6 +82,7 @@ function ScoreHistoryContent({ history }: { history: ProjectScoreHistory }) {
   const [visibleCategories, setVisibleCategories] = useState<Set<string>>(
     () => new Set(chart.categories.slice(0, 3).map((category) => category.code)),
   );
+  const categoryMenuRef = useRef<HTMLDetailsElement>(null);
   const points = useMemo(() => filterScoreChartData(chart.points, range), [chart.points, range]);
   const dateFormatter = useMemo(
     () => new Intl.DateTimeFormat(locale, { day: "2-digit", month: "short", year: "2-digit" }),
@@ -96,6 +98,16 @@ function ScoreHistoryContent({ history }: { history: ProjectScoreHistory }) {
     });
   }
 
+  useEffect(() => {
+    const closeOnOutsidePointer = (event: MouseEvent) => {
+      if (categoryMenuRef.current && !categoryMenuRef.current.contains(event.target as Node)) {
+        categoryMenuRef.current.open = false;
+      }
+    };
+    document.addEventListener("mousedown", closeOnOutsidePointer);
+    return () => document.removeEventListener("mousedown", closeOnOutsidePointer);
+  }, []);
+
   return (
     <div>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -109,13 +121,13 @@ function ScoreHistoryContent({ history }: { history: ProjectScoreHistory }) {
         </div>
         <div className="flex items-center gap-2">
           {chart.categories.length > 0 && (
-            <details className="relative">
-              <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md border bg-background px-3 py-2 text-sm">
+            <details ref={categoryMenuRef} className="relative">
+              <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl border bg-background px-3.5 py-2.5 text-sm font-medium transition hover:border-primary/50">
                 {t("categories")} <ChevronDown size={14} />
               </summary>
-              <div className="absolute right-0 z-20 mt-2 max-h-64 min-w-64 overflow-auto rounded-lg border bg-popover p-2 text-popover-foreground shadow-lg">
+              <div className="absolute right-0 z-20 mt-1.5 max-h-64 min-w-64 overflow-auto rounded-2xl border bg-popover p-1.5 text-popover-foreground shadow-xl">
                 {chart.categories.map((category) => (
-                  <label className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-muted" key={category.code}>
+                  <label className="flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2.5 text-sm hover:bg-muted" key={category.code}>
                     <input checked={visibleCategories.has(category.code)} onChange={() => toggleCategory(category.code)} type="checkbox" />
                     {category.name}
                   </label>
@@ -123,12 +135,7 @@ function ScoreHistoryContent({ history }: { history: ProjectScoreHistory }) {
               </div>
             </details>
           )}
-          <select className="rounded-md border bg-background px-3 py-2 text-sm" onChange={(event) => setRange(event.target.value as HistoryRange)} value={range}>
-            <option value="30d">{t("range_30")}</option>
-            <option value="90d">{t("range_90")}</option>
-            <option value="365d">{t("range_365")}</option>
-            <option value="all">{t("range_all")}</option>
-          </select>
+          <AppSelect value={range} onValueChange={(value) => setRange(value as HistoryRange)} buttonClassName="rounded-md py-2" options={[{ value: "30d", label: t("range_30") }, { value: "90d", label: t("range_90") }, { value: "365d", label: t("range_365") }, { value: "all", label: t("range_all") }]} />
         </div>
       </div>
 

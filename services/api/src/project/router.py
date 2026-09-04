@@ -8,6 +8,7 @@ from services.api.src.project.schemas import (
     ProjectResponseDto,
     ProjectUpdateDto,
     ProjectCrawlConfigUpdateDto,
+    ProjectUrlScopeAddDto, ProjectUrlScopeDto, ProjectUrlScopeMutationDto,
 )
 from services.api.src.project.services import (
     DuplicateProjectError,
@@ -19,6 +20,7 @@ from services.api.src.project.services import (
     get_project_by_id,
     update_project,
     update_project_crawl_config,
+    get_project_url_scope, add_project_url_scope_url, remove_project_url, restore_project_url_exclusion, ProjectUrlScopeError,
 )
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
@@ -79,3 +81,35 @@ def put_project_crawl_config(
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
     return project
+
+
+@router.get("/{project_id}/url-scope", response_model=ProjectUrlScopeDto)
+def get_url_scope(project_id: UUID) -> ProjectUrlScopeDto:
+    scope = get_project_url_scope(project_id)
+    if scope is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return scope
+
+
+@router.post("/{project_id}/url-scope/urls", response_model=ProjectUrlScopeMutationDto)
+def add_url_scope(project_id: UUID, payload: ProjectUrlScopeAddDto) -> ProjectUrlScopeMutationDto:
+    try:
+        return add_project_url_scope_url(project_id, payload)
+    except ProjectUrlScopeError as exc:
+        raise HTTPException(status_code=404 if str(exc) == "Project not found" else 422, detail=str(exc)) from exc
+
+
+@router.delete("/{project_id}/url-scope/urls/{url_id}", response_model=ProjectUrlScopeMutationDto)
+def remove_url_scope(project_id: UUID, url_id: UUID) -> ProjectUrlScopeMutationDto:
+    try:
+        return remove_project_url(project_id, url_id)
+    except ProjectUrlScopeError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/{project_id}/url-scope/exclusions/{rule_id}", response_model=ProjectUrlScopeMutationDto)
+def restore_url_scope(project_id: UUID, rule_id: UUID) -> ProjectUrlScopeMutationDto:
+    try:
+        return restore_project_url_exclusion(project_id, rule_id)
+    except ProjectUrlScopeError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

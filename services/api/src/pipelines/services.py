@@ -113,8 +113,15 @@ def trigger_pipeline_run(
         raise InvalidPipelineRequestError("project_id is required for project analysis")
 
     with get_session() as session:
-        if ProjectRepository.find_by_id(session=session, entity_id=request.project_id) is None:
+        project = ProjectRepository.find_by_id(session=session, entity_id=request.project_id)
+        if project is None:
             raise InvalidPipelineRequestError("Project not found")
+        request = request.copy(
+            update={
+                "worker_limit": request.worker_limit or project.worker_limit,
+                "ai_limit": request.ai_limit or project.ai_limit,
+            }
+        )
         creation = create_pipeline_run_in_session(
             session=session,
             pipeline=pipeline,
@@ -305,7 +312,7 @@ def get_project_pipeline_runs(
         return [
             PipelineRunResponseDto.from_model(
                 pipeline_run,
-                stages=PipelineRunRepository.find_stages(session, pipeline_run.id),
+                stages=pipeline_run.stages,
             )
             for pipeline_run in runs
         ]
@@ -366,6 +373,8 @@ def _build_flow_parameters(
         "pdf_batch_size": request.pdf_batch_size,
         "llm_only": True if request.llm_only else None,
         "url_ids": [str(url_id) for url_id in request.url_ids] if request.url_ids else None,
+        "targeted_url_ids": [str(url_id) for url_id in request.targeted_url_ids] if request.targeted_url_ids else None,
+        "crawl_config_override": request.crawl_config_override,
     }
     parameters.update({key: value for key, value in optional_values.items() if value is not None})
     return parameters

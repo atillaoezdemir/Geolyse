@@ -7,5 +7,5 @@ import { useResource } from "@/hooks/use-resource";
 
 export function useProfile() {
   const loader = useCallback(() => getCurrentProfile(), []);
-  return useResource(loader);
+  return useResource(loader, true, "admin-profile");
 }

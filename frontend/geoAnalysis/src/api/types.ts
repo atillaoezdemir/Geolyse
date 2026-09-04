@@ -14,12 +14,16 @@ export interface AdminProfile {
   id: string;
   username: string;
   email: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
   created_at: string;
 }
 
 export interface AdminProfileUpdate {
   username?: string;
   email?: string;
+  first_name?: string | null;
+  last_name?: string | null;
 }
 
 export interface PasswordChange {
@@ -30,6 +34,7 @@ export interface PasswordChange {
 
 export interface Project {
   id: string;
+  created_at: string;
   name: string;
   domain: string;
   base_url: string;
@@ -44,6 +49,8 @@ export interface Project {
   max_depth: number;
   max_pdfs: number;
   max_pdfs_per_page: number;
+  worker_limit: number;
+  ai_limit: number;
   respect_robots_txt: boolean;
   request_timeout: number;
   retry_count: number;
@@ -65,6 +72,8 @@ export interface ProjectCreate {
   max_depth?: number;
   max_pdfs?: number;
   max_pdfs_per_page?: number;
+  worker_limit?: number;
+  ai_limit?: number;
   respect_robots_txt?: boolean;
   request_timeout?: number;
   retry_count?: number;
@@ -92,6 +101,11 @@ export interface ProjectAnalysisSummary {
   last_pdf_fetched_at: string | null;
   latest_run: PipelineRunSummary | null;
 }
+
+export type ProjectUrlScopeRuleType = "include" | "exclude";
+export interface ProjectUrlScopeRule { id: string; url: string; rule_type: ProjectUrlScopeRuleType; created_at: string; }
+export interface ProjectUrlScope { rules: ProjectUrlScopeRule[]; }
+export interface ProjectUrlScopeMutation { scope: ProjectUrlScope; pipeline_run_id: string | null; }
 
 export type PipelineRunStatus =
   | "PENDING_SUBMISSION"
@@ -207,6 +221,8 @@ export interface HistoricalScorePoint {
   pipeline_run_id: string | null;
   overall_score: number | null;
   categories: HistoricalCategoryScore[];
+  page_count: number;
+  score_bands: Array<{ label: string; count: number }>;
 }
 
 export interface ProjectScoreHistory {
@@ -233,6 +249,8 @@ export interface ProjectDashboardAnalytics {
   previous_open_recommendations: number | null;
   score_bands: Array<{ label: string; count: number }>;
   page_movers: Array<{ page_id: string; title: string | null; url: string; previous_score: number | null; current_score: number | null; delta: number | null }>;
+  estimated_cost?: number | null;
+  cost_currency?: string | null;
 }
 
 export interface WorkspaceProjectRunPoint {
@@ -261,6 +279,7 @@ export interface WorkspaceProjectSummary {
   latest_run_stage: string | null;
   latest_run_at: string | null;
   history: WorkspaceProjectRunPoint[];
+  estimated_cost?: number | null;
 }
 
 export interface WorkspaceOverview {
@@ -274,6 +293,8 @@ export interface WorkspaceOverview {
   open_actions: number;
   high_priority_actions: number;
   projects: WorkspaceProjectSummary[];
+  total_spend?: number | null;
+  cost_currency?: string | null;
 }
 
 export type ProjectUpdate = Partial<
@@ -292,6 +313,8 @@ export type ProjectCrawlConfig = Pick<
   | "max_depth"
   | "max_pdfs"
   | "max_pdfs_per_page"
+  | "worker_limit"
+  | "ai_limit"
   | "respect_robots_txt"
   | "request_timeout"
   | "retry_count"
@@ -569,6 +592,7 @@ export interface ReportPageDetail extends ReportPage {
     total_criteria_count: number;
     explanation: string;
   };
+  source_pipeline_run_id: string | null;
   actions: Array<{
     id: string;
     source: string;
@@ -644,6 +668,13 @@ export interface BenchmarkClusterMember {
   website_url: string;
   role: "primary" | "competitor";
   sort_order: number;
+  include_path_prefixes?: string[];
+  allowed_hosts?: string[];
+  max_urls?: number;
+  max_pdfs?: number;
+  max_depth?: number;
+  exclude_path_prefixes?: string[];
+  sitemap_url?: string | null;
 }
 
 export interface BenchmarkCluster {
@@ -651,6 +682,7 @@ export interface BenchmarkCluster {
   name: string;
   description: string | null;
   preset_key: string | null;
+  discipline: string;
   members: BenchmarkClusterMember[];
   created_at: string;
   updated_at: string;
@@ -662,13 +694,33 @@ export interface BenchmarkPresetUniversity {
   website_url: string;
   sitemap_url?: string;
   role: "primary" | "competitor";
+  faculty_name?: string;
+  include_path_prefixes?: string[];
+  exclude_path_prefixes?: string[];
+  allowed_hosts?: string[];
+  max_urls?: number;
+  max_depth?: number;
+  max_pdfs?: number;
+}
+
+export interface BenchmarkMemberConfigUpdateInput {
+  website_url?: string;
+  include_path_prefixes?: string[];
+  exclude_path_prefixes?: string[];
+  allowed_hosts?: string[];
+  max_urls?: number;
+  max_depth?: number;
+  max_pdfs?: number;
 }
 
 export interface BenchmarkPresetTemplate {
+  id?: string | null;
   preset_key: string;
   title: string;
   description: string;
   category: string;
+  discipline: string;
+  source?: "system" | "workspace";
   suggested_projects: BenchmarkPresetUniversity[];
 }
 
@@ -688,18 +740,19 @@ export interface BenchmarkLeaderboardItem {
   error_message?: string | null;
   criteria: Record<string, number>;
   categories: Record<string, { name: string; score: number; count: number }>;
+  estimated_cost?: number | null;
 }
 
 export interface BenchmarkRadarOverlay {
   criterion_code: string;
   criterion_name: string;
-  scores: Record<string, number>;
+  scores: Record<string, number | null>;
 }
 
 export interface BenchmarkCategoryComparison {
   category_code: string;
   category_name: string;
-  project_scores: Record<string, { score: number; count: number }>;
+  project_scores: Record<string, { score: number | null; count: number }>;
 }
 
 export interface BenchmarkPageDuel {
@@ -718,6 +771,7 @@ export interface BenchmarkPageDuel {
     title: string;
     score: number;
   };
+  competitor_name: string;
   winner: "primary" | "competitor";
   notes: string | null;
 }
@@ -731,4 +785,65 @@ export interface BenchmarkClusterAnalytics {
   radar_overlay: BenchmarkRadarOverlay[];
   category_benchmarks: BenchmarkCategoryComparison[];
   page_duels: BenchmarkPageDuel[];
+}
+
+export interface CurriculumSignal {
+  degree: string;
+  standard_semesters: number;
+  ects: number;
+  praxissemester_info: string;
+  has_mandatory_internship: boolean;
+  internship_weeks?: string | null;
+  vorpraxis_info: string;
+  admission_status: string;
+  is_nc_free: boolean;
+  application_window: string;
+  intakes: string[];
+  study_model: string;
+  twin_or_international: string;
+  semester_fee: string;
+  campus_location: string;
+  accreditation: string;
+  career_profiles: string[];
+  geo_positioning_summary: string;
+  evidence_source_url?: string | null;
+  last_verified_date: string;
+}
+
+export interface CurriculumProgramComparison {
+  project_id: string;
+  name: string;
+  domain: string;
+  website_url: string;
+  role: "primary" | "competitor";
+  sort_order: number;
+  signal: CurriculumSignal;
+}
+
+export interface CurriculumMatrixResponse {
+  cluster_id: string;
+  discipline: string;
+  available_disciplines: string[];
+  primary_institution?: CurriculumProgramComparison | null;
+  competitors: CurriculumProgramComparison[];
+  all_members: CurriculumProgramComparison[];
+}
+
+export interface CurriculumSignalUpdateInput {
+  degree?: string;
+  standard_semesters?: number;
+  ects?: number;
+  praxissemester_info?: string;
+  has_mandatory_internship?: boolean;
+  internship_weeks?: string;
+  vorpraxis_info?: string;
+  admission_status?: string;
+  is_nc_free?: boolean;
+  application_window?: string;
+  study_model?: string;
+  twin_or_international?: string;
+  semester_fee?: string;
+  campus_location?: string;
+  accreditation?: string;
+  geo_positioning_summary?: string;
 }

@@ -142,6 +142,8 @@ def _admin_response(admin_user: AdminUser) -> AdminResponse:
         id=admin_user.id,
         username=admin_user.username,
         email=admin_user.email,
+        first_name=admin_user.first_name,
+        last_name=admin_user.last_name,
         created_at=admin_user.created_at,
     )
 
