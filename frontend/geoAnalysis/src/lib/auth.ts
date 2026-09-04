@@ -32,6 +32,10 @@ export async function ensureAuthenticated(): Promise<void> {
   }
 }
 
+export function hasAccessToken(): boolean {
+  return accessToken !== null;
+}
+
 export async function logout(): Promise<void> {
   try {
     await fetch(`${apiBaseUrl}/auth/logout`, {

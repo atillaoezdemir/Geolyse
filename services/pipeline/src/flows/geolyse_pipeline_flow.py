@@ -26,6 +26,8 @@ from flows.worker_flow import worker_flow
 from infra.db.session import get_session
 from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.Project import Project
+from packages.core.db.models.PageContentEvaluationRun import PageContentEvaluationRun
+from packages.core.db.models.URL import URL
 from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepository
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from packages.core.pipeline_orchestration.completion_notifications import (
@@ -62,6 +64,8 @@ async def geolyse_pipeline_flow(
     page_aggregation_batch_size: int | None = None,
     llm_only: bool = False,
     url_ids: list[UUID | str] | None = None,
+    targeted_url_ids: list[UUID | str] | None = None,
+    crawl_config_override: dict[str, Any] | None = None,
 ) -> None:
     logger = get_run_logger()
     pipeline_run_tracker = PipelineRunTracker(
@@ -96,21 +100,26 @@ async def geolyse_pipeline_flow(
             },
         )
 
+        resolved_target_url_ids = [UUID(value) if isinstance(value, str) else value for value in targeted_url_ids] if targeted_url_ids else None
         if not llm_only:
-            await pipeline_run_tracker.run_stage(
-                PipelineStageName.DISCOVERY,
-                lambda: sitemap_flow(
+            if resolved_target_url_ids:
+                pipeline_run_tracker.mark_stage_skipped(PipelineStageName.DISCOVERY, reason="Skipped for targeted URL analysis")
+            else:
+                await pipeline_run_tracker.run_stage(
+                    PipelineStageName.DISCOVERY,
+                    lambda: sitemap_flow(
                     project_id=resolved_project_id,
                     sitemap_url=resolved_sitemap_url or None,
                     seed_url=resolved_seed_url,
                     max_discovered_urls=discovery_limit,
                     process_pdfs=False,
-                ),
-            )
+                    crawl_config_override=crawl_config_override,
+                    ),
+                )
 
             await pipeline_run_tracker.run_stage(
                 PipelineStageName.HTML_CRAWL,
-                lambda: worker_flow(project_id=resolved_project_id, limit=worker_limit),
+                lambda: worker_flow(project_id=resolved_project_id, limit=worker_limit, url_ids=resolved_target_url_ids),
             )
 
             if process_pdfs:
@@ -121,6 +130,8 @@ async def geolyse_pipeline_flow(
                         seed_url=resolved_seed_url,
                         max_pdf_documents=max_pdf_documents,
                         pdf_batch_size=pdf_batch_size,
+                        crawl_config_override=crawl_config_override,
+                        url_ids=resolved_target_url_ids,
                     ),
                 )
             else:
@@ -134,6 +145,7 @@ async def geolyse_pipeline_flow(
                 lambda: page_audit_flow(
                     project_id=resolved_project_id,
                     pipeline_run_id=pipeline_run_tracker.pipeline_run_id,
+                    url_ids=resolved_target_url_ids,
                 ),
             )
 
@@ -149,12 +161,13 @@ async def geolyse_pipeline_flow(
                     reason="Skipped for LLM-only run",
                 )
 
+        requested_scope_url_ids = resolved_target_url_ids
+        if requested_scope_url_ids is None and url_ids is not None:
+            requested_scope_url_ids = [UUID(value) if isinstance(value, str) else value for value in url_ids]
         scoped_url_ids = _resolve_analysis_scope(
             project_id=resolved_project_id,
             limit=ai_limit,
-            url_ids=[UUID(value) if isinstance(value, str) else value for value in url_ids]
-            if url_ids is not None
-            else None,
+            url_ids=requested_scope_url_ids,
         )
 
         if run_ai:
@@ -210,7 +223,7 @@ async def geolyse_pipeline_flow(
                         page_aggregation_batch_size=page_aggregation_batch_size,
                     ),
                 )
-                page_evaluation_ids = _evaluation_ids(page_aggregation)
+                page_evaluation_ids = _latest_project_page_evaluation_ids(resolved_project_id) if resolved_target_url_ids else _evaluation_ids(page_aggregation)
                 project_aggregation = await pipeline_run_tracker.run_stage(
                     PipelineStageName.PROJECT_CONTENT_AGGREGATION,
                     lambda: project_content_aggregation_flow(
@@ -821,6 +834,22 @@ def _resolve_analysis_scope(
             limit=limit,
             url_ids=url_ids,
         )
+
+
+def _latest_project_page_evaluation_ids(project_id: UUID) -> list[UUID]:
+    """Keep a targeted refresh from narrowing the project-level score to one page."""
+    with get_session() as session:
+        rows = session.scalars(
+            select(PageContentEvaluationRun)
+            .join(URL, URL.id == PageContentEvaluationRun.url_id)
+            .where(PageContentEvaluationRun.project_id == project_id)
+            .where(PageContentEvaluationRun.status.in_(("completed", "partial")))
+            .order_by(PageContentEvaluationRun.url_id, PageContentEvaluationRun.finished_at.desc().nullslast(), PageContentEvaluationRun.updated_at.desc())
+        ).all()
+        latest_by_url: dict[UUID, UUID] = {}
+        for row in rows:
+            latest_by_url.setdefault(row.url_id, row.id)
+        return list(latest_by_url.values())
 
 
 def _evaluation_ids(result: Any) -> list[UUID]:

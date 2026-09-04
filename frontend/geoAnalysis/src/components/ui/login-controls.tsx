@@ -1,77 +1,103 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { Moon, Sun, ChevronDown } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Moon, Sun } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
-import { useRouter, usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
-export function LoginControls({ locale, dict }: { locale: string; dict: any }) {
-  const { theme, setTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
+export function LoginControls({
+  locale,
+  dict,
+}: {
+  locale: string;
+  dict: Record<string, string>;
+}) {
   const router = useRouter();
-  const pathname = usePathname();
+  const { resolvedTheme, setTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
+  const [activeLocale, setActiveLocale] = useState(locale);
 
   useEffect(() => {
     setMounted(true);
-  }, []);
+    setActiveLocale(locale);
+  }, [locale]);
 
-  const languages = [
-    { code: "en", flag: "🇺🇸", label: "English" },
-    { code: "de", flag: "🇩🇪", label: "Deutsch" },
-  ];
+  useEffect(() => {
+    const alternateLocale = locale === "de" ? "en" : "de";
+    router.prefetch(`/${alternateLocale}/auth/login`);
+  }, [locale, router]);
 
-  const currentLang = languages.find(l => l.code === locale) || languages[0];
+  function switchLocale(nextLocale: "de" | "en") {
+    if (nextLocale === activeLocale) return;
 
-  if (!mounted) return null;
+    setActiveLocale(nextLocale);
+    router.replace(`/${nextLocale}/auth/login`);
+  }
+
+  if (!mounted) return <div className="h-9 w-[7.5rem]" aria-hidden="true" />;
+
+  const isDark = resolvedTheme === "dark";
+
+  const handleToggleTheme = () => {
+    const next = isDark ? "light" : "dark";
+    setTheme(next);
+    document.cookie = `geolyse_theme=${next}; path=/; max-age=31536000; SameSite=Lax`;
+    document.cookie = `theme=${next}; path=/; max-age=31536000; SameSite=Lax`;
+    if (next === "dark") {
+      document.documentElement.classList.add("dark");
+      document.documentElement.style.colorScheme = "dark";
+      document.documentElement.style.backgroundColor = "#101820";
+    } else {
+      document.documentElement.classList.remove("dark");
+      document.documentElement.style.colorScheme = "light";
+      document.documentElement.style.backgroundColor = "#f3f6f9";
+    }
+  };
 
   return (
-    <div className="flex items-center gap-3 bg-card/40 backdrop-blur-xl p-2 rounded-2xl border border-white/10 shadow-2xl animate-in slide-in-from-top-4 duration-1000">
-      {/* Theme Toggle */}
+    <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 p-1 shadow-sm backdrop-blur dark:border-white/10 dark:bg-[#20272e]/95">
       <button
-        onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-        className="size-10 flex items-center justify-center rounded-xl bg-background/50 text-foreground hover:bg-primary/20 hover:text-primary transition-all duration-300"
-        title={mounted ? (theme === "dark" ? dict.light_mode : dict.dark_mode) : dict.light_mode}
+        type="button"
+        onClick={handleToggleTheme}
+        className="flex size-8 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white"
+        aria-label={isDark ? dict.theme_light : dict.theme_dark}
+        title={isDark ? dict.theme_light : dict.theme_dark}
       >
-        {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+        {isDark ? <Sun className="size-4" aria-hidden="true" /> : <Moon className="size-4" aria-hidden="true" />}
       </button>
 
-      {/* Vertical Divider */}
-      <div className="w-px h-6 bg-white/10" />
+      <span className="h-5 w-px bg-slate-200 dark:bg-white/10" aria-hidden="true" />
 
-      {/* Language Dropdown */}
-      <div className="relative group/lang">
-        <button className="h-10 px-3 flex items-center gap-2 rounded-xl bg-background/50 text-foreground hover:bg-white/10 transition-all duration-300">
-          <span className="text-xl">{currentLang.flag}</span>
-          <span className="text-xs font-black uppercase tracking-widest">{currentLang.code}</span>
-          <ChevronDown size={14} className="opacity-50 group-hover/lang:rotate-180 transition-transform duration-300" />
-        </button>
-
-        {/* Dropdown Menu */}
-        <div className="absolute top-full right-0 mt-2 min-w-[140px] bg-card/90 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-2xl overflow-hidden opacity-0 invisible group-hover/lang:opacity-100 group-hover/lang:visible translate-y-2 group-hover/lang:translate-y-0 transition-all duration-300 z-50">
-          {languages.map((lang) => (
+      <div className="relative inline-grid grid-cols-2 rounded-lg bg-slate-100 p-0.5 dark:bg-black/20">
+        <span
+          className={cn(
+            "pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-slate-950 shadow-sm transition-transform duration-300 ease-out dark:bg-white",
+            activeLocale === "en" && "translate-x-full",
+          )}
+          aria-hidden="true"
+        />
+        {(["de", "en"] as const).map((language) => {
+          const active = activeLocale === language;
+          return (
             <button
-              key={lang.code}
-              onClick={() => {
-                const newPath = pathname.replace(`/${locale}`, `/${lang.code}`);
-                router.push(newPath);
-              }}
+              key={language}
+              type="button"
+              onMouseEnter={() => router.prefetch(`/${language}/auth/login`)}
+              onFocus={() => router.prefetch(`/${language}/auth/login`)}
+              onClick={() => switchLocale(language)}
               className={cn(
-                "w-full flex items-center gap-3 p-3 text-left transition-all duration-300",
-                locale === lang.code 
-                  ? "bg-primary/10 text-primary" 
-                  : "hover:bg-white/5 text-muted-foreground hover:text-foreground"
+                "relative z-10 rounded-md px-2.5 py-1 text-[11px] font-semibold tracking-wide transition-colors",
+                active
+                  ? "text-white dark:text-slate-950"
+                  : "text-slate-500 hover:text-slate-950 dark:text-slate-400 dark:hover:text-white",
               )}
+              aria-pressed={active}
             >
-              <span className="text-xl">{lang.flag}</span>
-              <div className="flex flex-col">
-                <span className="text-[10px] font-black uppercase tracking-tighter leading-none">{lang.code}</span>
-                <span className="text-[11px] font-bold opacity-70 mt-0.5">{lang.label}</span>
-              </div>
-              {locale === lang.code && <div className="ml-auto size-1.5 rounded-full bg-primary shadow-[0_0_8px_rgba(61,154,139,0.5)]" />}
+              {language.toUpperCase()}
             </button>
-          ))}
-        </div>
+          );
+        })}
       </div>
     </div>
   );

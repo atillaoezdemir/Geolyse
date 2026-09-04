@@ -5,14 +5,17 @@ import { useParams, useRouter } from "next/navigation";
 import {
   ArrowRight,
   Award,
-  Building2,
   Calendar,
+  ChevronDown,
   Layers,
   Plus,
   Scale,
+  Search,
+  Settings,
   Sparkles,
   Trash2,
   Zap,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 
@@ -23,7 +26,7 @@ import {
   listBenchmarkPresets,
 } from "@/api/benchmarks";
 import type { BenchmarkCluster, BenchmarkPresetTemplate } from "@/api/types";
-import { ResourceState } from "@/components/project/resource-state";
+import { ResourceState, formatTimestamp } from "@/components/project/resource-state";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useResource } from "@/hooks/use-resource";
 import { cn } from "@/lib/utils";
@@ -33,12 +36,14 @@ export default function BenchmarksHubPage() {
   const router = useRouter();
   const isDe = locale === "de";
 
-  const clustersResource = useResource(listBenchmarkClusters, true);
-  const presetsResource = useResource(listBenchmarkPresets, true);
+  const clustersResource = useResource(listBenchmarkClusters, true, "benchmark-clusters-list");
+  const presetsResource = useResource(listBenchmarkPresets, true, "benchmark-presets-list");
 
   const [clusterToDelete, setClusterToDelete] = useState<BenchmarkCluster | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isLaunchingPreset, setIsLaunchingPreset] = useState<string | null>(null);
+  const [showPresets, setShowPresets] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
 
   const handleDelete = async (cluster: BenchmarkCluster) => {
     setIsDeleting(true);
@@ -81,9 +86,21 @@ export default function BenchmarksHubPage() {
 
   const clusters = clustersResource.data?.clusters || [];
   const presets = presetsResource.data || [];
+  const normalizedQuery = searchQuery.trim().toLocaleLowerCase(locale);
+  const filteredClusters = normalizedQuery
+    ? clusters.filter((cluster) => {
+      const clusterText = `${cluster.name} ${cluster.description ?? ""} ${cluster.preset_key ?? ""}`
+        .toLocaleLowerCase(locale);
+      const memberText = cluster.members
+        .map((member) => `${member.name ?? ""} ${member.domain ?? ""}`)
+        .join(" ")
+        .toLocaleLowerCase(locale);
+      return `${clusterText} ${memberText}`.includes(normalizedQuery);
+    })
+    : clusters;
 
   return (
-    <div className="w-full max-w-full space-y-8 pb-12">
+    <div className="w-full max-w-full space-y-7 pb-12">
       {/* Delete Confirmation Modal */}
       <ConfirmDialog
         isOpen={Boolean(clusterToDelete)}
@@ -103,231 +120,279 @@ export default function BenchmarksHubPage() {
         tone="danger"
       />
 
-      {/* Hero Header Banner */}
-      <header className="rounded-3xl border bg-card p-6 shadow-sm md:p-8">
-        <div className="flex flex-wrap items-start justify-between gap-5">
-          <div>
-            <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-              <Scale size={13} />
-              <span>{isDe ? "Multi-Universitäts-Vergleich" : "Multi-University GEO Benchmarks"}</span>
-            </div>
-            <h1 className="mt-2 text-3xl font-bold tracking-tight text-foreground">
-              {isDe ? "Benchmark-Cluster" : "Benchmark Clusters"}
-            </h1>
-            <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-              {isDe
-                ? "Vergleichen Sie Hochschulen direkt im direkten Duell. Messen Sie 6D-GEO-Scores, Inhaltskategorien und amtierende Kernseiten nebeneinander."
-                : "Benchmark university websites side-by-side. Compare 6D GEO criteria, content categories, and equivalent degree program pages in a unified executive leaderboard."}
-            </p>
-          </div>
+      {/* Clean Header — matching Projects page */}
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-sm font-medium text-primary">
+            {isDe ? "Multi-Universitäts-Vergleich" : "Multi-University Comparison"}
+          </p>
+          <h1 className="mt-1 text-3xl font-semibold text-foreground">
+            {isDe ? "Benchmark-Cluster" : "Benchmark Clusters"}
+          </h1>
+          <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
+            {isDe
+              ? "Vergleichen Sie Hochschulen direkt im Duell. Messen Sie 6D-GEO-Scores, Inhaltskategorien und Kernseiten nebeneinander."
+              : "Benchmark university websites side-by-side. Compare 6D GEO criteria, content categories, and pages in a unified leaderboard."}
+          </p>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              href={`/${locale}/benchmarks/new`}
-              className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground shadow-sm hover:opacity-90 transition"
+        <div className="flex items-center gap-2.5">
+          {presets.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowPresets((p) => !p)}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition cursor-pointer select-none",
+                showPresets
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                  : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
             >
-              <Plus size={14} />
-              <span>{isDe ? "Neues Benchmark-Cluster" : "New Benchmark Cluster"}</span>
-            </Link>
-          </div>
+              <Sparkles size={14} />
+              <span>{isDe ? "Vorlagen" : "Presets"}</span>
+              <ChevronDown
+                size={13}
+                className={cn("transition-transform duration-200", showPresets && "rotate-180")}
+              />
+            </button>
+          )}
+          <Link
+            href={`/${locale}/benchmarks/new`}
+            className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90 shadow-sm transition"
+          >
+            <Plus size={14} />
+            <span>{isDe ? "Neues Cluster" : "New Cluster"}</span>
+          </Link>
         </div>
       </header>
 
-      {/* 1-Click University Presets Section */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="space-y-0.5">
-            <h2 className="text-base font-semibold text-foreground flex items-center gap-2">
-              <Sparkles size={16} className="text-primary" />
-              <span>{isDe ? "Schnellstart-Vorlagen (Presets)" : "1-Click Handover Presets"}</span>
+      <div className="relative">
+        <Search
+          size={17}
+          aria-hidden="true"
+          className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground"
+        />
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder={isDe ? "Cluster, Hochschule oder Domain durchsuchen…" : "Search clusters, universities, or domains…"}
+          aria-label={isDe ? "Benchmark-Cluster durchsuchen" : "Search benchmark clusters"}
+          className="h-11 w-full rounded-2xl border bg-card py-2 pl-11 pr-11 text-sm text-foreground outline-none transition placeholder:text-muted-foreground focus:border-primary focus:ring-4 focus:ring-primary/10"
+        />
+        {searchQuery && (
+          <button
+            type="button"
+            onClick={() => setSearchQuery("")}
+            className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+            title={isDe ? "Suche löschen" : "Clear search"}
+          >
+            <X size={15} />
+          </button>
+        )}
+      </div>
+
+      {/* Collapsible Presets Section */}
+      {showPresets && presets.length > 0 && (
+        <section className="space-y-3 animate-in fade-in-0 slide-in-from-top-2 duration-200">
+          <div className="flex items-center gap-2">
+            <Sparkles size={14} className="text-amber-500" />
+            <h2 className="text-sm font-semibold text-foreground">
+              {isDe ? "Schnellstart-Vorlagen" : "1-Click Presets"}
             </h2>
-            <p className="text-xs text-muted-foreground">
-              {isDe
-                ? "Vorkonfigurierte Hochschul-Vergleiche mit einem Klick initialisieren."
-                : "Pre-configured university benchmarks ready to run in one click."}
-            </p>
+            <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+              {presets.length}
+            </span>
           </div>
-        </div>
 
-        <div className="grid gap-4 md:grid-cols-3">
-          {presets.map((preset) => {
-            const isLaunching = isLaunchingPreset === preset.preset_key;
-            return (
-              <div
-                key={preset.preset_key}
-                className="group relative flex flex-col justify-between rounded-2xl border bg-card p-5 shadow-sm hover:border-primary/40 hover:shadow-md transition duration-200"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
-                      {preset.category}
-                    </span>
-                    <Award size={16} className="text-amber-500 opacity-80" />
-                  </div>
+          <div className="grid gap-4 md:grid-cols-3">
+            {presets.map((preset) => {
+              const isLaunching = isLaunchingPreset === preset.preset_key;
+              return (
+                <article
+                  key={preset.preset_key}
+                  className="group flex flex-col justify-between rounded-3xl border bg-card p-5 shadow-sm hover:border-primary/40 hover:shadow-md transition duration-200"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="rounded-full bg-muted px-2.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                        {preset.category}
+                      </span>
+                      <Award size={16} className="text-amber-500 opacity-80" />
+                    </div>
 
-                  <div>
-                    <h3 className="text-sm font-semibold text-foreground group-hover:text-primary transition-colors">
-                      {preset.title}
-                    </h3>
-                    <p className="mt-1 text-xs text-muted-foreground line-clamp-2 leading-relaxed">
-                      {preset.description}
-                    </p>
-                  </div>
+                    <div>
+                      <h3 className="text-sm font-semibold text-foreground group-hover:text-primary transition-colors">
+                        {preset.title}
+                      </h3>
+                      <p className="mt-1 text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                        {preset.description}
+                      </p>
+                    </div>
 
-                  {/* University Members preview */}
-                  <div className="space-y-1.5 pt-1">
-                    <p className="text-[11px] font-medium text-foreground/80">
-                      {isDe ? "Verglichene Hochschulen:" : "Compared Universities:"}
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-1.5 pt-1">
                       {preset.suggested_projects.map((u) => (
                         <span
                           key={u.domain}
                           className={cn(
-                            "rounded-md border px-2 py-0.5 text-[10px] font-medium",
+                            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium",
                             u.role === "primary"
-                              ? "border-primary/40 bg-primary/10 text-primary font-semibold"
+                              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-semibold"
                               : "border-border bg-background text-muted-foreground",
                           )}
                         >
-                          {u.role === "primary" ? "⭐ " : ""}
+                          {u.role === "primary" && <span className="size-1.5 rounded-full bg-emerald-500" />}
                           {u.domain}
                         </span>
                       ))}
                     </div>
                   </div>
-                </div>
 
-                <div className="pt-5 border-t mt-4 flex items-center justify-between">
-                  <button
-                    type="button"
-                    disabled={isLaunching}
-                    onClick={() => void handleQuickLaunchPreset(preset)}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary/10 border border-primary/20 py-2 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition disabled:opacity-50 cursor-pointer shadow-sm"
-                  >
-                    <Zap size={13} className="fill-current" />
-                    <span>
-                      {isLaunching
-                        ? isDe
-                          ? "Wird erstellt…"
-                          : "Launching…"
-                        : isDe
-                          ? "Cluster sofort starten"
-                          : "Launch Benchmark"}
-                    </span>
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+                  <div className="pt-4 mt-4 border-t">
+                    <button
+                      type="button"
+                      disabled={isLaunching}
+                      onClick={() => void handleQuickLaunchPreset(preset)}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary/10 border border-primary/20 py-2.5 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition disabled:opacity-50 cursor-pointer shadow-sm"
+                    >
+                      <Zap size={13} className="fill-current" />
+                      <span>
+                        {isLaunching
+                          ? isDe ? "Wird erstellt…" : "Launching…"
+                          : isDe ? "Cluster starten" : "Launch Benchmark"}
+                      </span>
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
-      {/* Active Benchmark Clusters List */}
+      {/* Active Benchmark Clusters */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
-          <div className="space-y-0.5">
-            <h2 className="text-base font-semibold text-foreground flex items-center gap-2">
-              <Layers size={16} className="text-primary" />
-              <span>{isDe ? "Aktive Benchmark-Cluster" : "Active Benchmark Clusters"}</span>
+          <div className="flex items-center gap-2">
+            <Layers size={15} className="text-primary" />
+            <h2 className="text-sm font-semibold text-foreground">
+              {isDe ? "Aktive Cluster" : "Active Clusters"}
             </h2>
-            <p className="text-xs text-muted-foreground">
-              {isDe
-                ? "Bestehende Gruppen und vergleichende Leaderboard-Analysen."
-                : "Configured multi-university benchmark workspaces and reports."}
-            </p>
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+              {filteredClusters.length}
+            </span>
+            {normalizedQuery && (
+              <span className="text-xs text-muted-foreground">{isDe ? `von ${clusters.length}` : `of ${clusters.length}`}</span>
+            )}
           </div>
-          <span className="text-xs font-medium text-muted-foreground">
-            {clusters.length} {isDe ? "Cluster konfiguriert" : "Clusters"}
-          </span>
         </div>
 
-        {clusters.length ? (
-          <div className="grid gap-4 md:grid-cols-2">
-            {clusters.map((cluster) => {
+        {filteredClusters.length ? (
+          <div className="grid gap-4 lg:grid-cols-2">
+            {filteredClusters.map((cluster) => {
+              const primaryCount = cluster.members.filter((m) => m.role === "primary").length;
+              const competitorCount = cluster.members.length - primaryCount;
               return (
                 <article
                   key={cluster.id}
-                  className="rounded-3xl border bg-card p-6 shadow-sm hover:border-border/80 transition space-y-4"
+                  className="rounded-3xl border bg-card p-6 shadow-sm flex flex-col justify-between space-y-4 transition hover:border-primary/30 hover:shadow-md"
                 >
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="space-y-1">
-                      <h3 className="text-base font-semibold text-foreground">
-                        {cluster.name}
-                      </h3>
-                      {cluster.description && (
-                        <p className="text-xs text-muted-foreground line-clamp-2">
-                          {cluster.description}
-                        </p>
-                      )}
+                  <div className="space-y-4">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <h3 className="text-lg font-semibold text-foreground tracking-tight truncate">
+                          {cluster.name}
+                        </h3>
+                        {cluster.description && (
+                          <p className="text-xs text-muted-foreground line-clamp-2">
+                            {cluster.description}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setClusterToDelete(cluster)}
+                        className="rounded-xl p-1.5 text-muted-foreground/60 hover:bg-destructive/10 hover:text-destructive transition cursor-pointer"
+                        title={isDe ? "Cluster löschen" : "Delete cluster"}
+                      >
+                        <Trash2 size={15} />
+                      </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setClusterToDelete(cluster)}
-                      className="rounded-lg p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition cursor-pointer"
-                      title={isDe ? "Cluster löschen" : "Delete cluster"}
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
-
-                  {/* University Members List */}
-                  <div className="rounded-2xl border bg-muted/20 p-4 space-y-2">
-                    <div className="flex items-center justify-between text-xs font-semibold text-foreground">
-                      <span className="flex items-center gap-1.5 text-primary">
-                        <Building2 size={13} />
-                        <span>{isDe ? "Verglichene Hochschulen:" : "Compared Members:"}</span>
-                      </span>
-                      <span className="text-[11px] text-muted-foreground">
-                        {cluster.members.length} {isDe ? "Hochschulen" : "Universities"}
-                      </span>
+                    {/* Stats Row */}
+                    <div className="grid grid-cols-3 gap-3 rounded-2xl bg-muted/50 p-4 text-sm">
+                      <div>
+                        <p className="text-xs text-muted-foreground">{isDe ? "Mitglieder" : "Members"}</p>
+                        <p className="mt-1 font-bold text-foreground tabular-nums">{cluster.members.length}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-muted-foreground">{isDe ? "Haupt" : "Primary"}</p>
+                        <p className="mt-1 font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">{primaryCount}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-muted-foreground">{isDe ? "Mitbewerber" : "Competitors"}</p>
+                        <p className="mt-1 font-bold text-foreground tabular-nums">{competitorCount}</p>
+                      </div>
                     </div>
 
-                    <div className="space-y-1.5 pt-1">
+                    {/* Member Chips */}
+                    <div className="flex flex-wrap gap-1.5">
                       {cluster.members.map((m) => (
-                        <div
+                        <span
                           key={m.project_id}
-                          className="flex items-center justify-between text-xs rounded-xl bg-background border px-3 py-1.5"
+                          className={cn(
+                            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium",
+                            m.role === "primary"
+                              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-semibold"
+                              : "border-border bg-background text-muted-foreground",
+                          )}
                         >
-                          <div className="flex items-center gap-2 min-w-0">
-                            {m.role === "primary" ? (
-                              <span className="rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 text-[10px] font-bold shrink-0">
-                                {isDe ? "Hauptprojekt" : "Primary"}
-                              </span>
-                            ) : (
-                              <span className="rounded-md bg-muted text-muted-foreground px-1.5 py-0.5 text-[10px] font-medium shrink-0">
-                                {isDe ? "Mitbewerber" : "Competitor"}
-                              </span>
-                            )}
-                            <span className="font-semibold text-foreground truncate">{m.name}</span>
-                          </div>
-                          <span className="text-[11px] text-muted-foreground font-mono shrink-0 ml-2">
-                            {m.domain}
-                          </span>
-                        </div>
+                          <span className={cn(
+                            "size-1.5 rounded-full shrink-0",
+                            m.role === "primary" ? "bg-emerald-500" : "bg-muted-foreground/50",
+                          )} />
+                          <span className="truncate max-w-[140px]">{m.name || m.domain}</span>
+                        </span>
                       ))}
                     </div>
                   </div>
 
-                  {/* Card Footer Link */}
-                  <div className="pt-2 flex items-center justify-between">
-                    <span className="text-[11px] text-muted-foreground flex items-center gap-1">
-                      <Calendar size={12} />
-                      <span>{new Date(cluster.created_at).toLocaleDateString(locale)}</span>
-                    </span>
-
+                  {/* Card Footer */}
+                  <div className="flex items-center justify-between border-t pt-4">
+                    <div className="flex min-w-0 items-center gap-3 text-xs text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                        <Calendar size={13} />
+                        <span>{formatTimestamp(cluster.created_at, locale)}</span>
+                      </span>
+                      <Link
+                        href={`/${locale}/benchmarks/${cluster.id}/settings`}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground transition hover:text-foreground"
+                      >
+                        <Settings size={14} />
+                        <span>{isDe ? "Einstellungen" : "Settings"}</span>
+                      </Link>
+                    </div>
                     <Link
                       href={`/${locale}/benchmarks/${cluster.id}`}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 shadow-sm transition"
+                      className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline"
                     >
-                      <span>{isDe ? "Benchmark-Bericht öffnen" : "View Comparison"}</span>
-                      <ArrowRight size={13} />
+                      {isDe ? "Vergleich öffnen" : "View Comparison"}
+                      <ArrowRight size={14} />
                     </Link>
                   </div>
                 </article>
               );
             })}
+          </div>
+        ) : normalizedQuery ? (
+          <div className="rounded-3xl border border-dashed bg-card p-12 text-center shadow-sm">
+            <Search size={24} className="mx-auto text-muted-foreground" />
+            <h3 className="mt-3 text-base font-semibold text-foreground">
+              {isDe ? "Keine passenden Cluster gefunden" : "No matching clusters found"}
+            </h3>
+            <p className="mx-auto mt-1 max-w-md text-xs text-muted-foreground">
+              {isDe ? "Versuchen Sie es mit einem Cluster-, Hochschul- oder Domainnamen." : "Try a cluster, university, or domain name."}
+            </p>
           </div>
         ) : (
           <div className="p-16 text-center rounded-3xl border bg-card shadow-sm space-y-3">
@@ -335,12 +400,12 @@ export default function BenchmarksHubPage() {
               <Scale size={24} />
             </div>
             <h3 className="text-base font-semibold text-foreground">
-              {isDe ? "Noch keine Benchmark-Cluster vorhanden" : "No benchmark clusters created yet"}
+              {isDe ? "Noch keine Benchmark-Cluster" : "No benchmark clusters yet"}
             </h3>
             <p className="max-w-md mx-auto text-xs text-muted-foreground">
               {isDe
-                ? "Starten Sie mit einer der obigen Vorlagen oder erstellen Sie eine individuelle Vergleichsgruppe."
-                : "Get started by launching one of the 1-click presets above or create a custom comparison cluster."}
+                ? "Starten Sie mit einer der Vorlagen oder erstellen Sie eine individuelle Vergleichsgruppe."
+                : "Get started with a preset template or create a custom comparison cluster."}
             </p>
           </div>
         )}

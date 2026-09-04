@@ -3,12 +3,13 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+import os
 import re
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Select, and_, case, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from infra.db.session import get_session
 from packages.core.db.models.LLMContentType import LLMContentType
@@ -40,6 +41,7 @@ from services.api.src.reports.schemas import (
     ReportPageAuditDto,
     ReportPageSignalDto,
     HistoricalCategoryScoreDto,
+    HistoricalScoreBandDto,
     HistoricalScorePointDto,
     ProjectScoreHistoryDto,
     ReportCriterionDetailDto,
@@ -222,6 +224,74 @@ def get_workspace_overview() -> WorkspaceOverviewDto:
         ).all()
         pdf_scores = {project_id: round(float(score), 1) for project_id, score in pdf_score_rows if score is not None}
 
+        # Multi-source cost aggregation: PipelineRun + ProjectContentEvaluationRun
+        pr_cost_rows = session.execute(
+            select(
+                PipelineRun.project_id,
+                func.sum(PipelineRun.estimated_cost),
+            )
+            .where(PipelineRun.project_id.in_(project_ids))
+            .where(PipelineRun.estimated_cost.is_not(None))
+            .group_by(PipelineRun.project_id)
+        ).all()
+        pce_cost_rows = session.execute(
+            select(
+                ProjectContentEvaluationRun.project_id,
+                func.sum(ProjectContentEvaluationRun.estimated_cost),
+            )
+            .where(ProjectContentEvaluationRun.project_id.in_(project_ids))
+            .where(ProjectContentEvaluationRun.estimated_cost.is_not(None))
+            .group_by(ProjectContentEvaluationRun.project_id)
+        ).all()
+
+        costs_by_project: dict[UUID, float] = {}
+        for pid, cost in pr_cost_rows:
+            if cost is not None:
+                costs_by_project[pid] = round(float(cost), 4)
+        for pid, cost in pce_cost_rows:
+            if cost is not None:
+                costs_by_project[pid] = max(costs_by_project.get(pid, 0.0), round(float(cost), 4))
+
+        # Real Gemini token calculation ($0.25 / 1M input tokens, $1.50 / 1M output tokens)
+        page_token_rows = session.execute(
+            select(
+                PageContentEvaluationRun.project_id,
+                func.sum(PageContentEvaluationRun.input_tokens),
+                func.sum(PageContentEvaluationRun.output_tokens),
+            )
+            .where(PageContentEvaluationRun.project_id.in_(project_ids))
+            .group_by(PageContentEvaluationRun.project_id)
+        ).all()
+        pce_token_rows = session.execute(
+            select(
+                ProjectContentEvaluationRun.project_id,
+                func.sum(ProjectContentEvaluationRun.input_tokens),
+                func.sum(ProjectContentEvaluationRun.output_tokens),
+            )
+            .where(ProjectContentEvaluationRun.project_id.in_(project_ids))
+            .group_by(ProjectContentEvaluationRun.project_id)
+        ).all()
+        pdf_token_rows = session.execute(
+            select(
+                PdfLlmEvaluationRun.project_id,
+                func.sum(PdfLlmEvaluationRun.input_tokens + PdfLlmEvaluationRun.aggregation_input_tokens),
+                func.sum(PdfLlmEvaluationRun.output_tokens + PdfLlmEvaluationRun.aggregation_output_tokens),
+            )
+            .where(PdfLlmEvaluationRun.project_id.in_(project_ids))
+            .where(PdfLlmEvaluationRun.status == "completed")
+            .group_by(PdfLlmEvaluationRun.project_id)
+        ).all()
+
+        input_rate = float(os.getenv("GEMINI_INPUT_USD_PER_MILLION_TOKENS", "0.25"))
+        output_rate = float(os.getenv("GEMINI_OUTPUT_USD_PER_MILLION_TOKENS", "1.50"))
+
+        for pid, inp, out in list(page_token_rows) + list(pce_token_rows) + list(pdf_token_rows):
+            total_inp = inp or 0
+            total_out = out or 0
+            if total_inp > 0 or total_out > 0:
+                calc_cost = round((total_inp * input_rate + total_out * output_rate) / 1_000_000, 4)
+                costs_by_project[pid] = max(costs_by_project.get(pid, 0.0), calc_cost)
+
         result_projects: list[WorkspaceProjectSummaryDto] = []
         for project in projects:
             evaluations = evaluations_by_project[project.id]
@@ -241,6 +311,8 @@ def get_workspace_overview() -> WorkspaceOverviewDto:
                 )
                 for row in reversed(evaluations)
             ]
+            project_cost = costs_by_project.get(project.id, 0.0)
+
             result_projects.append(WorkspaceProjectSummaryDto(
                 project=_project_to_dto(project), score=score, previous_score=previous_score,
                 score_delta=(round(score - previous_score, 1) if score is not None and previous_score is not None else None),
@@ -254,6 +326,7 @@ def get_workspace_overview() -> WorkspaceOverviewDto:
                 latest_run_stage=(run["current_stage"] if run else None),
                 latest_run_at=((run["completed_at"] or run["started_at"] or run["created_at"]) if run else None),
                 history=history,
+                estimated_cost=project_cost,
             ))
 
         result_projects.sort(key=lambda item: (item.score is None, -(item.score or 0), item.project.name.lower()))
@@ -269,6 +342,8 @@ def get_workspace_overview() -> WorkspaceOverviewDto:
             open_actions=sum(item.open_actions for item in result_projects),
             high_priority_actions=sum(item.high_priority_actions for item in result_projects),
             projects=result_projects,
+            total_spend=round(sum(costs_by_project.values()), 2) if costs_by_project else 0.0,
+            cost_currency="USD",
         )
 
 
@@ -418,27 +493,47 @@ def get_project_score_history(project_id: str) -> ProjectScoreHistoryDto | None:
                 )
             ).all()
         )
-        pipeline_runs = list(
-            session.scalars(
-                select(PipelineRun)
-                .where(PipelineRun.project_id == resolved_project_id)
-                .where(PipelineRun.status == PipelineRunStatus.SUCCEEDED)
-                .order_by(
-                    PipelineRun.completed_at.asc().nullslast(),
-                    PipelineRun.created_at.asc(),
-                )
-            ).all()
-        )
         page_evaluation_ids = {
             page_evaluation_id
             for evaluation in evaluations
             for value in evaluation.page_evaluation_run_ids
             if (page_evaluation_id := _safe_uuid(value)) is not None
         }
+
+        # Resolve PageContentEvaluationRun IDs to their corresponding LLMPageEvaluationRun IDs
+        content_to_html: dict[UUID, UUID] = {}
+        if page_evaluation_ids:
+            page_content_rows = session.execute(
+                select(
+                    PageContentEvaluationRun.id,
+                    PageContentEvaluationRun.html_evaluation_run_id,
+                ).where(PageContentEvaluationRun.id.in_(page_evaluation_ids))
+            ).tuples().all()
+            content_to_html = {
+                content_id: html_id
+                for content_id, html_id in page_content_rows
+                if html_id is not None
+            }
+
+        all_eval_ids = page_evaluation_ids | set(content_to_html.values())
+
+        page_scores_by_content: dict[UUID, float] = {}
+        if page_evaluation_ids:
+            page_score_rows = session.execute(
+                select(PageContentEvaluationRun.id, PageContentEvaluationRun.final_score)
+                .where(PageContentEvaluationRun.id.in_(page_evaluation_ids))
+                .where(PageContentEvaluationRun.final_score.is_not(None))
+            ).tuples().all()
+            page_scores_by_content = {
+                content_id: float(final_score)
+                for content_id, final_score in page_score_rows
+                if final_score is not None
+            }
+
         category_rows: Sequence[
             tuple[UUID | None, str, str | None, float | None, float | None]
         ] = ()
-        if page_evaluation_ids:
+        if all_eval_ids:
             category_rows = session.execute(
                 select(
                     LLMStepRun.page_evaluation_run_id,
@@ -450,7 +545,7 @@ def get_project_score_history(project_id: str) -> ProjectScoreHistoryDto | None:
                 .join(LLMStepResult, LLMStepResult.step_run_id == LLMStepRun.id)
                 .join(LLMCriterion, LLMCriterion.id == LLMStepRun.criterion_id)
                 .where(LLMStepRun.project_id == resolved_project_id)
-                .where(LLMStepRun.page_evaluation_run_id.in_(page_evaluation_ids))
+                .where(LLMStepRun.page_evaluation_run_id.in_(all_eval_ids))
                 .where(LLMStepResult.score.is_not(None))
                 .order_by(LLMCriterion.sort_order, LLMCriterion.code)
             ).tuples().all()
@@ -462,77 +557,60 @@ def get_project_score_history(project_id: str) -> ProjectScoreHistoryDto | None:
                 continue
             scores_by_page.setdefault(page_id, []).append((code, name or code, normalized))
 
+        # A score point exists only when a project-content evaluation has completed.  Pipeline
+        # runs also cover formal-report/PDF generation and must never create or re-date a score.
         points = []
-        eval_by_pipe = {
-            evaluation.pipeline_run_id: evaluation
-            for evaluation in evaluations
-            if evaluation.pipeline_run_id
-        }
-
-        # If we have pipeline runs, map each succeeded pipeline run to its evaluation
-        if pipeline_runs:
-            for p_run in pipeline_runs:
-                evaluation = eval_by_pipe.get(p_run.id) or (evaluations[-1] if evaluations else None)
-                if evaluation is None:
+        for evaluation in evaluations:
+            grouped: dict[str, tuple[str, list[float]]] = {}
+            for value in evaluation.page_evaluation_run_ids:
+                page_id = _safe_uuid(value)
+                if page_id is None:
                     continue
-                grouped: dict[str, tuple[str, list[float]]] = {}
-                for value in evaluation.page_evaluation_run_ids:
-                    page_id = _safe_uuid(value)
-                    if page_id is None:
-                        continue
-                    for code, name, score in scores_by_page.get(page_id, []):
-                        category_name, values = grouped.setdefault(code, (name, []))
-                        values.append(score)
-                        grouped[code] = (category_name, values)
+                target_html_id = content_to_html.get(page_id, page_id)
+                page_scores = scores_by_page.get(target_html_id) or scores_by_page.get(page_id, [])
+                for code, name, score in page_scores:
+                    category_name, values = grouped.setdefault(code, (name, []))
+                    values.append(score)
+                    grouped[code] = (category_name, values)
 
-                points.append(
-                    HistoricalScorePointDto(
-                        analysis_at=p_run.completed_at or p_run.started_at or p_run.created_at or evaluation.finished_at or evaluation.started_at,
-                        evaluation_run_id=str(evaluation.id),
-                        pipeline_run_id=str(p_run.id),
-                        overall_score=evaluation.final_score,
-                        categories=[
-                            HistoricalCategoryScoreDto(
-                                code=code,
-                                name=name,
-                                score=round(sum(values) / len(values), 1),
-                            )
-                            for code, (name, values) in grouped.items()
-                            if values
-                        ],
-                    )
-                )
-        else:
-            for evaluation in evaluations:
-                grouped = {}
-                for value in evaluation.page_evaluation_run_ids:
-                    page_id = _safe_uuid(value)
-                    if page_id is None:
-                        continue
-                    for code, name, score in scores_by_page.get(page_id, []):
-                        category_name, values = grouped.setdefault(code, (name, []))
-                        values.append(score)
-                        grouped[code] = (category_name, values)
+            content_scores = [
+                page_scores_by_content[page_id]
+                for value in evaluation.page_evaluation_run_ids
+                if (page_id := _safe_uuid(value)) is not None and page_id in page_scores_by_content
+            ]
+            score_bands = [
+                ("0–19", 0, 20),
+                ("20–39", 20, 40),
+                ("40–59", 40, 60),
+                ("60–79", 60, 80),
+                ("80–100", 80, 101),
+            ]
 
-                points.append(
-                    HistoricalScorePointDto(
-                        analysis_at=evaluation.finished_at or evaluation.started_at,
-                        evaluation_run_id=str(evaluation.id),
-                        pipeline_run_id=(
-                            str(evaluation.pipeline_run_id) if evaluation.pipeline_run_id else None
-                        ),
-                        overall_score=evaluation.final_score,
-                        categories=[
-                            HistoricalCategoryScoreDto(
-                                code=code,
-                                name=name,
-                                score=round(sum(values) / len(values), 1),
-                            )
-                            for code, (name, values) in grouped.items()
-                            if values
-                        ],
-                    )
+            points.append(
+                HistoricalScorePointDto(
+                    analysis_at=evaluation.finished_at or evaluation.started_at,
+                    evaluation_run_id=str(evaluation.id),
+                    pipeline_run_id=(str(evaluation.pipeline_run_id) if evaluation.pipeline_run_id else None),
+                    overall_score=evaluation.final_score,
+                    categories=[
+                        HistoricalCategoryScoreDto(
+                            code=code,
+                            name=name,
+                            score=round(sum(values) / len(values), 1),
+                        )
+                        for code, (name, values) in grouped.items()
+                        if values
+                    ],
+                    page_count=len(content_scores),
+                    score_bands=[
+                        HistoricalScoreBandDto(
+                            label=label,
+                            count=sum(1 for score in content_scores if low <= score < high),
+                        )
+                        for label, low, high in score_bands
+                    ],
                 )
+            )
 
         return ProjectScoreHistoryDto(project_id=str(project.id), points=points)
 
@@ -577,7 +655,7 @@ def get_project_dashboard_analytics(project_id: str) -> ProjectDashboardAnalytic
         score_bands = _dashboard_score_bands([row.final_score for row in current_pages.values()])
         page_ids = set(current_pages) | set(previous_pages)
         urls = {row.id: row for row in session.scalars(select(URL).where(URL.id.in_(page_ids))).all()} if page_ids else {}
-        snapshots = URLContentSnapshotRepository.find_latest_by_url_ids(session, list(page_ids)) if page_ids else {}
+        snapshots = URLContentSnapshotRepository.find_latest_by_url_ids(session, list(page_ids), load_content=False) if page_ids else {}
         movers = []
         for page_id in page_ids:
             current_page = current_pages.get(page_id)
@@ -596,6 +674,32 @@ def get_project_dashboard_analytics(project_id: str) -> ProjectDashboardAnalytic
                 delta=(round(current_score - previous_score, 1) if current_score is not None and previous_score is not None else None),
             ))
         movers.sort(key=lambda item: abs(item.delta or 0), reverse=True)
+
+        # Calculate exact Gemini token spend (HTML pages + evaluated PDFs + project aggregation)
+        page_tokens = session.execute(
+            select(func.sum(PageContentEvaluationRun.input_tokens), func.sum(PageContentEvaluationRun.output_tokens))
+            .where(PageContentEvaluationRun.project_id == resolved_project_id)
+        ).first()
+        pce_tokens = session.execute(
+            select(func.sum(ProjectContentEvaluationRun.input_tokens), func.sum(ProjectContentEvaluationRun.output_tokens))
+            .where(ProjectContentEvaluationRun.project_id == resolved_project_id)
+        ).first()
+        pdf_tokens = session.execute(
+            select(
+                func.sum(PdfLlmEvaluationRun.input_tokens + PdfLlmEvaluationRun.aggregation_input_tokens),
+                func.sum(PdfLlmEvaluationRun.output_tokens + PdfLlmEvaluationRun.aggregation_output_tokens),
+            )
+            .where(PdfLlmEvaluationRun.project_id == resolved_project_id)
+            .where(PdfLlmEvaluationRun.status == "completed")
+        ).first()
+
+        tot_inp = (page_tokens[0] or 0) + (pce_tokens[0] or 0) + (pdf_tokens[0] or 0) if (page_tokens and pce_tokens and pdf_tokens) else 0
+        tot_out = (page_tokens[1] or 0) + (pce_tokens[1] or 0) + (pdf_tokens[1] or 0) if (page_tokens and pce_tokens and pdf_tokens) else 0
+
+        input_rate = float(os.getenv("GEMINI_INPUT_USD_PER_MILLION_TOKENS", "0.25"))
+        output_rate = float(os.getenv("GEMINI_OUTPUT_USD_PER_MILLION_TOKENS", "1.50"))
+        project_cost = round((tot_inp * input_rate + tot_out * output_rate) / 1_000_000, 2) if (tot_inp > 0 or tot_out > 0) else 0.0
+
         return ProjectDashboardAnalyticsDto(
             project_id=str(project.id),
             current_evaluation_run_id=str(current.id) if current else None,
@@ -608,6 +712,7 @@ def get_project_dashboard_analytics(project_id: str) -> ProjectDashboardAnalytic
             current_pdf_count=len(current_pdf_scores), previous_pdf_count=len(previous_pdf_scores),
             current_open_recommendations=current_open, previous_open_recommendations=previous_open,
             score_bands=score_bands, page_movers=movers[:10],
+            estimated_cost=project_cost, cost_currency="USD",
         )
 
 
@@ -620,20 +725,30 @@ def _dashboard_page_evaluations(
     valid_ids = [value for value in ids if value is not None]
     if not valid_ids:
         return {}
-    rows = session.scalars(select(PageContentEvaluationRun).where(PageContentEvaluationRun.id.in_(valid_ids))).all()
+    rows = session.scalars(
+        select(PageContentEvaluationRun)
+        .options(
+            defer(PageContentEvaluationRun.prompt_template),
+            defer(PageContentEvaluationRun.rendered_prompt),
+            defer(PageContentEvaluationRun.raw_response),
+        )
+        .where(PageContentEvaluationRun.id.in_(valid_ids))
+    ).all()
     return {row.url_id: row for row in rows if row.status in {"completed", "partial"}}
 
 
 def _dashboard_pdf_scores(session: Session, project_id: UUID, pipeline_run_id: UUID | None) -> list[float]:
-    if pipeline_run_id is None:
-        return []
-    return [float(score) for score in session.scalars(
+    query = (
         select(PdfLlmEvaluationRun.final_score)
         .where(PdfLlmEvaluationRun.project_id == project_id)
-        .where(PdfLlmEvaluationRun.pipeline_run_id == pipeline_run_id)
         .where(PdfLlmEvaluationRun.status == "completed")
         .where(PdfLlmEvaluationRun.final_score.is_not(None))
-    ).all() if score is not None]
+    )
+    if pipeline_run_id is not None:
+        scores = [float(score) for score in session.scalars(query.where(PdfLlmEvaluationRun.pipeline_run_id == pipeline_run_id)).all() if score is not None]
+        if scores:
+            return scores
+    return [float(score) for score in session.scalars(query).all() if score is not None]
 
 
 def _dashboard_open_recommendations(session: Session, project_id: UUID, evaluation_ids: set[UUID]) -> int:
@@ -676,19 +791,19 @@ def get_project_report_pages(
         if project is None:
             return None
 
-        total_pages = _count_pages(
-            session=session,
-            project_id=resolved_project_id,
-            search=search,
-            status=status,
-        )
-        project_total_pages = _count_pages(
-            session=session,
-            project_id=resolved_project_id,
-            search=None,
-            status=None,
-        )
         status_counts = _build_status_counts(session=session, project_id=resolved_project_id)
+        if not search and not status:
+            total_pages = status_counts["total"]
+            project_total_pages = total_pages
+        else:
+            total_pages = _count_pages(
+                session=session,
+                project_id=resolved_project_id,
+                search=search,
+                status=status,
+            )
+            project_total_pages = status_counts["total"]
+
         scored_pages = session.scalar(_scored_pages_stmt(project_id=resolved_project_id)) or 0
         page_score_sum, page_score_count = _page_score_summary(
             session=session,
@@ -705,26 +820,32 @@ def get_project_report_pages(
             sort_by=sort_by,
             sort_direction=sort_direction,
         )
+        page_ids = [page.id for page in pages]
         latest_evaluations = _find_latest_evaluations(
             session=session,
             project_id=resolved_project_id,
-            url_ids=[page.id for page in pages],
+            url_ids=page_ids,
         )
         snapshots = URLContentSnapshotRepository.find_latest_by_url_ids(
             session=session,
-            url_ids=[page.id for page in pages],
+            url_ids=page_ids,
+            load_content=False,
         )
         page_aggregates = _find_latest_page_aggregates(
             session=session,
             project_id=resolved_project_id,
-            url_ids=[page.id for page in pages],
+            url_ids=page_ids,
         )
         project_aggregate = _find_latest_project_aggregate(
             session=session,
             project_id=resolved_project_id,
         )
 
-        recommendations = _recommendation_summary_by_page(session, resolved_project_id)
+        recommendations = _recommendation_summary_by_page(
+            session=session,
+            project_id=resolved_project_id,
+            url_ids=page_ids,
+        )
         rows = [
             _page_to_row_dto(
                 page=page,
@@ -795,15 +916,16 @@ def get_project_report_page_detail(
             url_ids=[page.id],
         ).get(page.id)
         snapshot = URLContentSnapshotRepository.find_latest_by_url_id(session=session, url_id=page.id)
+        page_aggregate = _find_latest_page_aggregates(
+            session=session,
+            project_id=resolved_project_id,
+            url_ids=[page.id],
+        ).get(page.id)
         row = _page_to_row_dto(
             page=page,
             snapshot=snapshot,
             latest_evaluation=latest_evaluation,
-            page_aggregate=_find_latest_page_aggregates(
-                session=session,
-                project_id=resolved_project_id,
-                url_ids=[page.id],
-            ).get(page.id),
+            page_aggregate=page_aggregate,
         )
 
         criteria: list[ReportCriterionDetailDto] = []
@@ -832,6 +954,7 @@ def get_project_report_page_detail(
             linked_pdf_evaluations=linked_pdfs,
             page_audit=audit,
             score_provenance=_score_provenance(row, criteria),
+            source_pipeline_run_id=(str(page_aggregate.pipeline_run_id) if page_aggregate and page_aggregate.pipeline_run_id else None),
             actions=_page_actions(
                 session=session, project_id=resolved_project_id, url_id=page.id,
                 criteria=criteria, row=row, linked_pdfs=linked_pdfs, audit=audit,
@@ -894,37 +1017,66 @@ def _find_pages(
     sort_direction: str = "asc",
 ) -> list[URL]:
     stmt = _page_filter_stmt(project_id=project_id, search=search, status=status)
-    latest_title = (
-        select(URLContentSnapshot.title)
-        .where(URLContentSnapshot.url_id == URL.id)
-        .order_by(URLContentSnapshot.fetched_at.desc().nullslast(), URLContentSnapshot.created_at.desc())
-        .limit(1)
-        .scalar_subquery()
-    )
-    latest_html_score = (
-        select(LLMPageEvaluationRun.final_score)
-        .where(LLMPageEvaluationRun.url_id == URL.id)
-        .where(LLMPageEvaluationRun.status.in_(["completed", "partial"]))
-        .order_by(LLMPageEvaluationRun.started_at.desc(), LLMPageEvaluationRun.created_at.desc())
-        .limit(1)
-        .scalar_subquery()
-    )
-    latest_combined_score = (
-        select(PageContentEvaluationRun.final_score)
-        .where(PageContentEvaluationRun.url_id == URL.id)
-        .where(PageContentEvaluationRun.status.in_(["completed", "partial"]))
-        .order_by(PageContentEvaluationRun.started_at.desc(), PageContentEvaluationRun.created_at.desc())
-        .limit(1)
-        .scalar_subquery()
-    )
-    pdf_count = select(func.count(PdfDocumentSource.id)).where(PdfDocumentSource.source_page_id == URL.id).scalar_subquery()
-    recommendation_count = select(func.count(RecommendationTask.id)).where(RecommendationTask.url_id == URL.id).where(RecommendationTask.is_current.is_(True)).where(RecommendationTask.status == RecommendationStatus.OPEN).scalar_subquery()
-    sort_fields = {
-        "title": func.coalesce(latest_title, URL.url), "url": URL.url, "score": func.coalesce(latest_combined_score, latest_html_score),
-        "crawl_status": URL.status, "pdf_count": pdf_count, "last_crawled": URL.last_crawled,
-        "open_recommendations": recommendation_count,
-    }
-    expression = sort_fields.get(sort_by, sort_fields["title"])
+    expression: Any
+
+    if sort_by == "score":
+        latest_page_content = _latest_page_content_rows(project_id=project_id)
+        latest_html = _latest_evaluation_rows(project_id=project_id)
+        usable_statuses = ["completed", "partial"]
+        stmt = (
+            stmt
+            .outerjoin(
+                latest_page_content,
+                and_(
+                    latest_page_content.c.url_id == URL.id,
+                    latest_page_content.c.evaluation_rank == 1,
+                ),
+            )
+            .outerjoin(
+                latest_html,
+                and_(
+                    latest_html.c.url_id == URL.id,
+                    latest_html.c.evaluation_rank == 1,
+                ),
+            )
+        )
+        expression = func.coalesce(
+            case((latest_page_content.c.status.in_(usable_statuses), latest_page_content.c.final_score), else_=None),
+            case((latest_html.c.status.in_(usable_statuses), latest_html.c.final_score), else_=None),
+        )
+    elif sort_by == "url":
+        expression = URL.url
+    elif sort_by == "crawl_status":
+        expression = URL.status
+    elif sort_by == "last_crawled":
+        expression = URL.last_crawled
+    elif sort_by == "pdf_count":
+        expression = (
+            select(func.count(PdfDocumentSource.id))
+            .where(PdfDocumentSource.source_page_id == URL.id)
+            .scalar_subquery()
+        )
+    elif sort_by == "open_recommendations":
+        expression = (
+            select(func.count(RecommendationTask.id))
+            .where(RecommendationTask.url_id == URL.id)
+            .where(RecommendationTask.is_current.is_(True))
+            .where(RecommendationTask.status == RecommendationStatus.OPEN)
+            .scalar_subquery()
+        )
+    else:
+        latest_title = (
+            select(URLContentSnapshot.title)
+            .where(URLContentSnapshot.url_id == URL.id)
+            .order_by(
+                URLContentSnapshot.fetched_at.desc().nullslast(),
+                URLContentSnapshot.created_at.desc(),
+            )
+            .limit(1)
+            .scalar_subquery()
+        )
+        expression = func.coalesce(latest_title, URL.url)
+
     order = expression.desc().nullslast() if sort_direction == "desc" else expression.asc().nullslast()
     stmt = stmt.order_by(order, URL.id.asc())
     stmt = stmt.limit(limit).offset(offset)
@@ -993,6 +1145,7 @@ def _find_latest_evaluations(
 
     rows = session.execute(
         select(LLMPageEvaluationRun, LLMContentType)
+        .options(defer(LLMPageEvaluationRun.content_snapshot))
         .outerjoin(LLMContentType, LLMContentType.id == LLMPageEvaluationRun.content_type_id)
         .where(LLMPageEvaluationRun.project_id == project_id)
         .where(LLMPageEvaluationRun.url_id.in_(url_ids))
@@ -1139,14 +1292,21 @@ def _page_to_row_dto(
 
 
 def _recommendation_summary_by_page(
-    session: Session, project_id: UUID
+    session: Session,
+    project_id: UUID,
+    url_ids: Sequence[UUID] | None = None,
 ) -> dict[UUID, tuple[int, str | None]]:
-    rows = session.execute(
+    if url_ids is not None and not url_ids:
+        return {}
+    stmt = (
         select(RecommendationTask.url_id, RecommendationTask.priority)
         .where(RecommendationTask.project_id == project_id)
         .where(RecommendationTask.is_current.is_(True))
         .where(RecommendationTask.status == RecommendationStatus.OPEN)
-    ).all()
+    )
+    if url_ids is not None:
+        stmt = stmt.where(RecommendationTask.url_id.in_(url_ids))
+    rows = session.execute(stmt).all()
     ranks = {RecommendationPriority.LOW: 1, RecommendationPriority.MEDIUM: 2, RecommendationPriority.HIGH: 3}
     result: dict[UUID, tuple[int, str | None]] = {}
     for page_id, priority in rows:
@@ -1194,6 +1354,11 @@ def _find_latest_page_aggregates(
     rows = list(
         session.scalars(
             select(PageContentEvaluationRun)
+            .options(
+                defer(PageContentEvaluationRun.prompt_template),
+                defer(PageContentEvaluationRun.rendered_prompt),
+                defer(PageContentEvaluationRun.raw_response),
+            )
             .where(PageContentEvaluationRun.project_id == project_id)
             .where(PageContentEvaluationRun.url_id.in_(url_ids))
             .order_by(

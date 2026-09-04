@@ -163,6 +163,22 @@ describe("AccountPage", () => {
     expect(mocks.changePassword).not.toHaveBeenCalled();
   });
 
+  it("updates password requirements while the user types", async () => {
+    render(<AccountPage />);
+    await userEvent.click(screen.getByRole("button", { name: "change_password" }));
+    const update = screen.getByRole("button", { name: "update_password" }) as HTMLButtonElement;
+    expect(update.disabled).toBe(true);
+
+    await userEvent.type(screen.getByLabelText("current_password"), "current password");
+    await userEvent.type(screen.getByLabelText("new_password"), "a brand new secure password");
+    await userEvent.type(screen.getByLabelText("confirm_password"), "a brand new secure password");
+
+    expect(screen.getAllByText("password_rule_length")).toHaveLength(1);
+    expect(screen.getAllByText("password_rule_different")).toHaveLength(1);
+    expect(screen.getAllByText("password_rule_match")).toHaveLength(1);
+    expect(update.disabled).toBe(false);
+  });
+
   it("signs out and redirects after changing the password", async () => {
     mocks.changePassword.mockResolvedValue(undefined);
     mocks.logout.mockResolvedValue(undefined);

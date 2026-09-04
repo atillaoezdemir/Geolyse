@@ -293,6 +293,7 @@ def test_report_page_detail_returns_page_content_steps_and_actions(mocker) -> No
     assert detail.criteria[0].normalized_score == 75
     assert detail.steps[0].raw_response == "TOTAL SCORE: 6 / 8"
     assert detail.recommended_actions == ["Add more international details."]
+    assert detail.source_pipeline_run_id is None
 
 
 def test_report_api_exposes_html_pdf_group_page_and_project_layers(mocker) -> None:
@@ -369,6 +370,7 @@ def test_report_api_exposes_html_pdf_group_page_and_project_layers(mocker) -> No
         page_aggregate = PageContentEvaluationRun(
             project_id=project.id,
             url_id=page.id,
+            pipeline_run_id=uuid4(),
             html_evaluation_run_id=html_evaluation.id,
             pdf_evaluation_run_ids=[str(pdf_evaluation.id)],
             input_hash="c" * 64,
@@ -419,6 +421,7 @@ def test_report_api_exposes_html_pdf_group_page_and_project_layers(mocker) -> No
         )
         session.add(page_aggregate)
         session.flush()
+        source_pipeline_run_id = page_aggregate.pipeline_run_id
         session.add(
             ProjectContentEvaluationRun(
                 project_id=project.id,
@@ -481,6 +484,7 @@ def test_report_api_exposes_html_pdf_group_page_and_project_layers(mocker) -> No
     assert detail.html_evaluation is not None
     assert detail.linked_pdf_evaluations[0].score == 82
     assert detail.page_content_evaluation is not None
+    assert detail.source_pipeline_run_id == str(source_pipeline_run_id)
     assert detail.page_content_evaluation.pdf_contributions == [
         "The PDF lists required documents"
     ]

@@ -112,11 +112,17 @@ def update_profile(
     *,
     username: str | None = None,
     email: str | None = None,
+    first_name: str | None = None,
+    last_name: str | None = None,
 ) -> AdminUser:
     if username is not None:
         admin_user.username = username.strip()
     if email is not None:
         admin_user.email = email.strip().casefold()
+    if first_name is not None:
+        admin_user.first_name = first_name.strip() or None
+    if last_name is not None:
+        admin_user.last_name = last_name.strip() or None
     session.flush()
     return admin_user
 

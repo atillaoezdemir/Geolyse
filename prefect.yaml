@@ -48,7 +48,6 @@ deployments:
       work_queue_name: default
       job_variables: {}
     schedules:
-      - schedule:
-          interval: 60.0
-          timezone: UTC
+      - interval: 60
+        timezone: UTC
         active: true

@@ -51,7 +51,7 @@ export function ResourceState({
 
 export function formatTimestamp(value: string | null, locale = "en"): string {
   if (!value) return "Not available";
-  const dateLocale = locale === "de" ? "de-DE" : "en-GB";
+  const dateLocale = locale.startsWith("de") ? "de-DE" : "en-GB";
   return new Intl.DateTimeFormat(dateLocale, { dateStyle: "medium", timeStyle: "short" }).format(
     new Date(value),
   );

@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --font-lexend: "Lexend", sans-serif;
   --color-background: var(--background);
@@ -32,6 +34,15 @@
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
+}
+
+@utility font-geolyse-geo {
+  font-family: "Avenir Next", "Helvetica Neue", Arial, sans-serif;
+}
+
+@utility font-geolyse-lyse {
+  font-family: "Iowan Old Style", Baskerville, "Times New Roman", serif;
+  font-style: italic;
 }
 
 :root {
@@ -99,6 +110,15 @@
 @layer base {
   * {
     @apply border-border;
+  }
+
+  html {
+    background-color: var(--background);
+  }
+
+  html.dark {
+    background-color: #101820;
+    color-scheme: dark;
   }
 
   body {

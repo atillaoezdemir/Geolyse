@@ -13,6 +13,8 @@ from packages.core.db.models.LLMStepResult import LLMStepResult
 from packages.core.db.models.LLMStepRun import LLMStepRun
 from packages.core.db.models.Project import Project
 from packages.core.db.models.ProjectContentEvaluationRun import ProjectContentEvaluationRun
+from packages.core.db.models.PipelineRun import PipelineRun
+from packages.core.pipeline_runs import PipelineRunStatus
 from services.api.src.reports.schemas import (
     HistoricalCategoryScoreDto,
     HistoricalScorePointDto,
@@ -83,6 +85,42 @@ def test_score_history_returns_empty_for_project_without_completed_analysis(
 
     assert history == ProjectScoreHistoryDto(project_id=str(project.id), points=[])
     assert get_project_score_history(str(uuid4())) is None
+
+
+def test_score_history_excludes_formal_report_pipeline_runs(
+    db_session: Session, monkeypatch
+) -> None:
+    project = _project("report-history.example")
+    db_session.add(project)
+    db_session.flush()
+
+    scored_at = datetime(2026, 8, 23, 14, tzinfo=timezone.utc)
+    formal_report_at = scored_at + timedelta(days=1)
+    evaluation = _aggregate(project.id, [], 78, scored_at)
+    db_session.add_all(
+        [
+            evaluation,
+            PipelineRun(
+                pipeline_name="formal-report",
+                project_id=project.id,
+                status=PipelineRunStatus.SUCCEEDED,
+                started_at=formal_report_at - timedelta(minutes=2),
+                completed_at=formal_report_at,
+            ),
+        ]
+    )
+    db_session.flush()
+    _use_session(monkeypatch, db_session)
+
+    history = get_project_score_history(str(project.id))
+
+    assert history is not None
+    assert len(history.points) == 1
+    assert history.points[0].overall_score == 78
+    assert history.points[0].analysis_at == scored_at
+    assert history.points[0].pipeline_run_id == str(evaluation.pipeline_run_id)
+    assert history.points[0].categories == []
+    assert [band.count for band in history.points[0].score_bands] == [0, 0, 0, 0, 0]
 
 
 def test_score_history_endpoint(client: TestClient, mocker) -> None:

@@ -7,6 +7,8 @@ from packages.core.db.models.AuthSession import AuthSession
 from packages.core.db.models.FormalReport import FormalReport, FormalReportLanguage, FormalReportStatus
 from packages.core.db.models.BenchmarkCluster import BenchmarkCluster
 from packages.core.db.models.BenchmarkClusterProject import BenchmarkClusterProject
+from packages.core.db.models.BenchmarkPreset import BenchmarkPreset
+from packages.core.db.models.BenchmarkPresetProject import BenchmarkPresetProject
 from packages.core.db.models.BenchmarkPageMatch import BenchmarkPageMatch
 from packages.core.db.models.LLMContentType import LLMContentType
 from packages.core.db.models.LLMContentTypeCriterion import LLMContentTypeCriterion
@@ -29,6 +31,7 @@ from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
 from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.PipelineRunStage import PipelineRunStage
 from packages.core.db.models.Project import Project, ProjectStatus
+from packages.core.db.models.ProjectUrlScopeRule import ProjectUrlScopeRule, ProjectUrlScopeRuleType
 from packages.core.db.models.RecommendationTask import (
     RecommendationPriority,
     RecommendationStatus,
@@ -51,6 +54,8 @@ __all__ = [
     "FormalReportStatus",
     "BenchmarkCluster",
     "BenchmarkClusterProject",
+    "BenchmarkPreset",
+    "BenchmarkPresetProject",
     "BenchmarkPageMatch",
     "LLMContentType",
     "LLMContentTypeCriterion",
@@ -83,6 +88,8 @@ __all__ = [
     "PipelineStageName",
     "Project",
     "ProjectStatus",
+    "ProjectUrlScopeRule",
+    "ProjectUrlScopeRuleType",
     "RecommendationPriority",
     "RecommendationStatus",
     "RecommendationTask",

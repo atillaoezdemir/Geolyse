@@ -5,11 +5,13 @@ import html
 import json
 import os
 import re
+from base64 import b64encode
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 from uuid import UUID
@@ -435,13 +437,20 @@ def _render_html(
     coverage = analysis["coverage"]
     pages = snapshot.get("pages", [])
     pdfs = snapshot.get("pdfs", [])
+    thws_logo = _brand_asset("thws-logo.png")
     body = [
-        "<section class='cover'><p class='eyebrow'>GEOlyse</p>",
-        f"<h1>{_e(labels['title'])}</h1><h2>{_e(project['name'])}</h2>",
-        f"<p>{_e(project['domain'])}</p><dl><dt>{_e(labels['document'])}</dt><dd>{_e(document_number)}</dd>",
-        f"<dt>{_e(labels['version'])}</dt><dd>{_e(archive_version)}</dd>",
-        f"<dt>{_e(labels['generated'])}</dt><dd>{_e(datetime.now(timezone.utc).strftime('%Y-%m-%d'))}</dd>",
-        f"<dt>{_e(labels['analysis_date'])}</dt><dd>{_e(str(analysis['completed_at']))}</dd></dl></section>",
+        "<section class='cover'><div class='cover-grid'><div class='brand-lockup'>"
+        + (f"<img class='thws-logo' src='{thws_logo}' alt='THWS' />" if thws_logo else "<span class='thws-wordmark'>THWS</span>")
+        + "<span class='brand-rule'></span><span class='geolyse-wordmark'>GEOlyse</span></div>"
+        f"<p class='eyebrow'>Institutional intelligence report · {archive_version:02d}</p>"
+        f"<h1>{_e(labels['title'])}</h1><div class='cover-project'>{_e(project['name'])}</div>"
+        f"<p class='cover-domain'>{_e(project['domain'])}</p>"
+        f"<div class='score-mark'><span>{_e(labels['project_score'])}</span><strong>{_e(_display(analysis['project_score']))}</strong><em>/ 100</em></div>"
+        "<div class='cover-meta'>"
+        f"<div><span>{_e(labels['document'])}</span><b>{_e(document_number)}</b></div>"
+        f"<div><span>{_e(labels['generated'])}</span><b>{_e(datetime.now(timezone.utc).strftime('%d.%m.%Y'))}</b></div>"
+        f"<div><span>{_e(labels['analysis_date'])}</span><b>{_e(str(analysis['completed_at']))}</b></div>"
+        "</div></div><div class='cover-folio'>CONFIDENTIAL · GEO CONTENT ANALYSIS</div></section>",
         f"<section class='contents'><h1>{_e(labels['contents'])}</h1><ol class='toc'>" + "".join(
             f"<li><span>{index:02d}</span>{_e(item)}</li>" for index, item in enumerate(labels["sections"], start=1)
         ) + "</ol></section>",
@@ -461,7 +470,15 @@ def _render_html(
         f"<section class='appendix'><h1>{_e(labels['appendix_pages'])}</h1>" + _source_table(pages, labels) + "</section>",
         f"<section class='appendix'><h1>{_e(labels['appendix_pdfs'])}</h1>" + _source_table(pdfs, labels) + "</section>",
     ]
-    return "<!doctype html><html><head><meta charset='utf-8'><style>" + _css() + "</style></head><body>" + "".join(body) + "</body></html>"
+    return (
+        "<!doctype html><html lang='"
+        + _e(language)
+        + "'><head><meta charset='utf-8'><style>"
+        + _css()
+        + "</style></head><body>"
+        + "".join(body)
+        + "</body></html>"
+    )
 
 
 def _source_table(rows: Any, labels: dict[str, Any]) -> str:
@@ -510,16 +527,18 @@ def _action_section(title: str, items: Any, labels: dict[str, Any]) -> str:
 
 def _css() -> str:
     return """
-      @page { size: A4; margin: 22mm 18mm 20mm; @top-left { content: 'GEOlyse'; color: #1a5a80; font-family: sans-serif; font-size: 8pt; font-weight: 700; letter-spacing: .08em; } @top-right { content: 'FORMAL ANALYSIS REPORT'; color: #526172; font-family: sans-serif; font-size: 7pt; letter-spacing: .08em; } @bottom-center { content: 'GEOlyse · ' counter(page) ' / ' counter(pages); font-size: 8pt; color: #526172; } }
-      @page:first { @top-left { content: none; } @top-right { content: none; } }
-      * { box-sizing: border-box; } body { color: #1e2937; font-family: 'DejaVu Serif', serif; font-size: 10pt; line-height: 1.58; }
-      .cover { page-break-after: always; padding-top: 51mm; border-top: 3pt solid #1a5a80; } .eyebrow { color:#1a5a80; font-family:sans-serif; font-size:9pt; font-weight:700; letter-spacing: .16em; text-transform:uppercase; }
-      h1 { color:#123d59; font-size: 19pt; margin: 26pt 0 11pt; page-break-after: avoid; } h2 { color:#24364a; font-size: 13pt; margin: 14pt 0 6pt; page-break-after: avoid; }
-      p { margin: 0 0 10pt; } article { border-left: 2pt solid #1a5a80; padding: 2pt 0 2pt 12pt; margin: 0 0 14pt; page-break-inside: avoid; }
-      table { border-collapse: collapse; width: 100%; margin: 11pt 0 17pt; font-size: 8.5pt; } th { background:#173f63; color:#fff; text-align:left; font-family:sans-serif; font-size:7.5pt; letter-spacing:.03em; text-transform:uppercase; } th, td { border: .35pt solid #b8c3cd; padding: 5.5pt; vertical-align: top; } tr { page-break-inside: avoid; } tr:nth-child(even) { background:#f4f7f9; }
-      .contents { page-break-after: always; } .toc { list-style:none; margin: 18pt 0; padding:0; } .toc li { border-bottom:.35pt solid #d7e0e7; display:flex; gap:13pt; margin:0; padding:7pt 0; } .toc span { color:#1a5a80; font-family:sans-serif; font-size:8pt; font-weight:bold; min-width:17pt; }
-      .appendix { break-before: page; } .appendix h1 { margin-top:0; } .sources { font-size: 7.4pt; } .sources th:nth-child(1) { width:13%; } .sources th:nth-child(2) { width:31%; } .sources th:nth-child(3) { width:14%; } .sources th:nth-child(4) { width:9%; } .sources th:nth-child(5) { width:33%; } .reference { color:#1a5a80; font-family:sans-serif; font-weight:bold; } .source-title { color:#173f63; display:block; font-family:sans-serif; font-size:7.8pt; font-weight:bold; text-decoration:none; } .url { color:#64748b; display:block; font-family:sans-serif; font-size:6.6pt; margin-top:2pt; overflow-wrap:anywhere; } a { color:#173f63; text-decoration:none; } .refs { color:#1a5a80; font-family: sans-serif; font-size:8pt; font-weight:bold; } dt { float:left; clear:left; width:42mm; font-weight:bold; } dd { margin-left:44mm; } 
+      @page { size:A4; margin:20mm 18mm 19mm; @top-left { content:'THWS · GEOlyse'; color:#fa6423; font-family:sans-serif; font-size:7.5pt; font-weight:700; letter-spacing:.12em; } @top-right { content:'INSTITUTIONAL CONTENT INTELLIGENCE'; color:#5d6c7e; font-family:sans-serif; font-size:7pt; letter-spacing:.08em; } @bottom-center { content:'THWS GEOlyse  ·  ' counter(page) ' / ' counter(pages); color:#6f7c8b; font-family:sans-serif; font-size:7.5pt; } } @page:first { margin:0; @top-left { content:none } @top-right { content:none } @bottom-center { content:none } }
+      *{box-sizing:border-box} body{color:#172331;font-family:'DejaVu Serif',serif;font-size:10pt;line-height:1.62} .cover{height:297mm;page-break-after:always;background:#fbfcfd;border-left:12mm solid #fa6423;position:relative;padding:25mm 25mm 20mm 22mm}.cover-grid{height:100%;display:flex;flex-direction:column}.brand-lockup{display:flex;align-items:center;gap:9pt}.thws-logo{width:44mm;height:auto;max-height:18mm;object-fit:contain;object-position:left center}.thws-wordmark,.geolyse-wordmark{font-family:sans-serif;font-size:16pt;font-weight:800;color:#fa6423}.geolyse-wordmark{color:#20384f;font-style:italic}.brand-rule{height:15pt;border-left:1pt solid #bdc8d1}.eyebrow{margin:43mm 0 10pt;color:#fa6423;font-family:sans-serif;font-size:8pt;font-weight:700;letter-spacing:.16em;text-transform:uppercase}.cover h1{max-width:130mm;margin:0;color:#172331;font-family:'DejaVu Serif',serif;font-size:30pt;line-height:1.13}.cover-project{margin-top:18pt;color:#fa6423;font-family:sans-serif;font-size:15pt;font-weight:700}.cover-domain{color:#617186;font-family:monospace;font-size:9pt}.score-mark{margin-top:26mm;display:flex;align-items:baseline;gap:6pt}.score-mark span{color:#64748b;font-family:sans-serif;font-size:8pt;letter-spacing:.1em;text-transform:uppercase}.score-mark strong{color:#172331;font-family:sans-serif;font-size:42pt;letter-spacing:-.06em}.score-mark em{color:#64748b;font-family:sans-serif;font-size:10pt;font-style:normal}.cover-meta{margin-top:auto;border-top:.75pt solid #cbd5df;display:grid;grid-template-columns:repeat(3,1fr);gap:12pt;padding-top:13pt}.cover-meta span{display:block;color:#708093;font-family:sans-serif;font-size:6.8pt;letter-spacing:.08em;text-transform:uppercase}.cover-meta b{display:block;margin-top:3pt;color:#263849;font-family:sans-serif;font-size:8pt}.cover-folio{position:absolute;right:10mm;bottom:12mm;color:#a8b3bc;font-family:sans-serif;font-size:6pt;letter-spacing:.14em;transform:rotate(-90deg);transform-origin:right bottom}
+      h1{margin:29pt 0 11pt;color:#18354e;font-family:'DejaVu Serif',serif;font-size:20pt;line-height:1.2;page-break-after:avoid}h1:before{content:'';display:block;width:22pt;border-top:2pt solid #fa6423;margin-bottom:9pt}h2{margin:15pt 0 6pt;color:#263f55;font-family:sans-serif;font-size:11pt;letter-spacing:.01em;page-break-after:avoid}p{margin:0 0 10pt}article{margin:0 0 14pt;padding:9pt 12pt;border:1pt solid #dce3e9;border-left:3pt solid #fa6423;background:#fff;page-break-inside:avoid}article h2{margin-top:0}table{width:100%;margin:12pt 0 18pt;border-collapse:collapse;font-size:8.5pt}th{padding:6pt;background:#20384f;color:#fff;font-family:sans-serif;font-size:7pt;letter-spacing:.07em;text-align:left;text-transform:uppercase}td{padding:6pt;border-bottom:.4pt solid #d8e0e6;vertical-align:top}tr{page-break-inside:avoid}tr:nth-child(even){background:#f6f8fa}.contents{page-break-after:always}.toc{margin:18pt 0;padding:0;list-style:none}.toc li{display:flex;gap:13pt;padding:8pt 0;border-bottom:.35pt solid #d8e0e6;font-family:sans-serif;font-size:10pt}.toc span{min-width:20pt;color:#fa6423;font-size:8pt;font-weight:800}.appendix{break-before:page}.appendix h1{margin-top:0}.sources{font-size:7.4pt}.sources th:nth-child(1){width:12%}.sources th:nth-child(2){width:32%}.sources th:nth-child(3){width:14%}.sources th:nth-child(4){width:9%}.sources th:nth-child(5){width:33%}.reference,.refs{color:#fa6423;font-family:sans-serif;font-size:8pt;font-weight:700}.source-title{display:block;color:#20384f;font-family:sans-serif;font-size:7.8pt;font-weight:700;text-decoration:none}.url{display:block;margin-top:2pt;color:#718096;font-family:sans-serif;font-size:6.5pt;overflow-wrap:anywhere}a{color:#fa6423;text-decoration:none}ul{padding-left:16pt}li{margin-bottom:5pt}
     """
+
+
+def _brand_asset(name: str) -> str | None:
+    path = Path(__file__).resolve().parents[2] / "frontend" / "geoAnalysis" / "public" / "brand" / name
+    try:
+        return f"data:image/png;base64,{b64encode(path.read_bytes()).decode('ascii')}"
+    except OSError:
+        return None
 
 
 def _labels(language: str) -> dict[str, Any]:

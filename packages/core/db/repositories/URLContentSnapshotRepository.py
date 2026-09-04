@@ -4,7 +4,7 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import Select, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
 from packages.core.db.repositories.BaseRepository import BaseRepository
@@ -31,10 +31,12 @@ class URLContentSnapshotRepository(BaseRepository[URLContentSnapshot]):
     def find_latest_by_url_ids(
         session: Session,
         url_ids: list[UUID],
+        *,
+        load_content: bool = True,
     ) -> dict[UUID, URLContentSnapshot]:
         if not url_ids:
             return {}
-        rows = session.scalars(
+        stmt = (
             select(URLContentSnapshot)
             .where(URLContentSnapshot.url_id.in_(url_ids))
             .order_by(
@@ -42,7 +44,19 @@ class URLContentSnapshotRepository(BaseRepository[URLContentSnapshot]):
                 URLContentSnapshot.fetched_at.desc().nullslast(),
                 URLContentSnapshot.created_at.desc(),
             )
-        ).all()
+        )
+        if not load_content:
+            stmt = stmt.options(
+                load_only(
+                    URLContentSnapshot.id,
+                    URLContentSnapshot.url_id,
+                    URLContentSnapshot.h1,
+                    URLContentSnapshot.title,
+                    URLContentSnapshot.fetched_at,
+                    URLContentSnapshot.created_at,
+                )
+            )
+        rows = session.scalars(stmt).all()
         latest: dict[UUID, URLContentSnapshot] = {}
         for snapshot in rows:
             latest.setdefault(snapshot.url_id, snapshot)

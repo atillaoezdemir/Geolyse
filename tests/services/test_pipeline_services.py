@@ -83,8 +83,30 @@ class TestPipelineServices:
             "pipeline_run_id": response.id,
             "project_id": str(project.id),
             "discovery_limit": 5,
+            "worker_limit": 20,
+            "ai_limit": 20,
         }
         assert "classification_limit" not in parameters
+
+    def test_trigger_pipeline_run_uses_project_analysis_limits(self, db_session, mocker) -> None:
+        project = _create_project(db_session)
+        project.worker_limit = 40
+        project.ai_limit = 25
+        db_session.flush()
+        mocker.patch(
+            "services.api.src.pipelines.services.get_session",
+            side_effect=lambda: _session_context(db_session),
+        )
+        trigger_deployment = mocker.Mock(return_value=SimpleNamespace(id="prefect-run-id"))
+
+        trigger_pipeline_run(
+            pipeline_name="project-analysis",
+            request=PipelineRunCreateRequestDto(project_id=project.id),
+            trigger_deployment=trigger_deployment,
+        )
+
+        assert trigger_deployment.call_args.kwargs["parameters"]["worker_limit"] == 40
+        assert trigger_deployment.call_args.kwargs["parameters"]["ai_limit"] == 25
 
     def test_trigger_pipeline_run_keeps_durable_pending_run_when_prefect_trigger_fails(
         self,

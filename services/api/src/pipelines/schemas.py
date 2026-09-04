@@ -30,6 +30,8 @@ class PipelineRunCreateRequestDto(BaseModel):
     pdf_batch_size: int | None = Field(default=None, ge=1, le=50)
     llm_only: bool = False
     url_ids: list[UUID] | None = None
+    targeted_url_ids: list[UUID] | None = None
+    crawl_config_override: dict[str, Any] | None = None
 
 
 class PipelineRunStageResponseDto(BaseModel):

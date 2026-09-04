@@ -46,6 +46,8 @@ from packages.core.db.repositories.PdfDocumentRepository import (
 )
 from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from packages.core.db.repositories.URLRepository import URLRepository
+from packages.core.db.repositories.ProjectUrlScopeRuleRepository import ProjectUrlScopeRuleRepository
+from packages.core.db.models.ProjectUrlScopeRule import ProjectUrlScopeRuleType
 from packages.core.db.repositories.URLContentSnapshotRepository import URLContentSnapshotRepository
 from packages.core.logging import get_logger
 from packages.core.logging.formatter import JsonFormatter
@@ -118,6 +120,7 @@ def sitemap_flow(
     max_pdfs_per_page: int | None = None,
     pdf_batch_size: int = DEFAULT_PDF_BATCH_SIZE,
     verbose_pdf_logging: bool = False,
+    crawl_config_override: dict[str, Any] | None = None,
 ) -> dict[str, int]:
     _ensure_application_logging_configured(verbose_pdf_logging=verbose_pdf_logging)
     flow_logger = _get_flow_logger()
@@ -132,9 +135,14 @@ def sitemap_flow(
         if project is None:
             raise ValueError(f"Project not found: {resolved_project_id}")
 
-        crawl_config = ProjectCrawlConfig.from_project(project)
-        resolved_sitemap_url = sitemap_url if sitemap_url is not None else project.sitemap_url
-        resolved_seed_url = seed_url or project.website_url or project.base_url
+        crawl_config = ProjectCrawlConfig.from_project_with_override(project, crawl_config_override)
+        scope_rules = ProjectUrlScopeRuleRepository.find_by_project(session, resolved_project_id)
+        excluded_urls = {rule.url for rule in scope_rules if rule.rule_type == ProjectUrlScopeRuleType.EXCLUDE}
+        for rule in scope_rules:
+            if rule.rule_type == ProjectUrlScopeRuleType.INCLUDE:
+                URLRepository.upsert(session, resolved_project_id, rule.url, force_pending=True)
+        resolved_sitemap_url = sitemap_url if sitemap_url is not None else (crawl_config_override or {}).get("sitemap_url", project.sitemap_url)
+        resolved_seed_url = seed_url or (crawl_config_override or {}).get("website_url") or project.website_url or project.base_url
         resolved_max_urls = max_discovered_urls or crawl_config.max_urls
         flow_logger.info(
             "sitemap_flow_started",
@@ -175,6 +183,7 @@ def sitemap_flow(
                 sitemap_entries=sitemap_entries,
                 crawl_config=crawl_config,
             )
+            filtered_sitemap_entries = [entry for entry in filtered_sitemap_entries if str(entry["url"]) not in excluded_urls]
 
             if len(filtered_sitemap_entries) != len(sitemap_entries):
                 flow_logger.info(
@@ -240,6 +249,8 @@ def sitemap_flow(
             )
 
         for page in discovered_pages:
+            if page.url in excluded_urls:
+                continue
             URLRepository.upsert(
                 session=session,
                 project_id=resolved_project_id,
@@ -265,6 +276,8 @@ def pdf_processing_flow(
     pdf_batch_size: int = DEFAULT_PDF_BATCH_SIZE,
     ocr_batch_size: int = DEFAULT_OCR_BATCH_SIZE,
     verbose_pdf_logging: bool = False,
+    crawl_config_override: dict[str, Any] | None = None,
+    url_ids: list[UUID] | None = None,
 ) -> dict[str, object]:
     _ensure_application_logging_configured(verbose_pdf_logging=verbose_pdf_logging)
     flow_logger = _get_flow_logger()
@@ -290,6 +303,8 @@ def pdf_processing_flow(
             project_id=project_id,
             max_pdf_documents=max_pdf_documents,
             max_pdfs_per_page=max_pdfs_per_page,
+            crawl_config_override=crawl_config_override,
+            url_ids=url_ids,
         ).result()
 
     summary = PdfProcessingSummary(
@@ -414,14 +429,19 @@ def discover_pdf_documents_task(
     project_id: UUID,
     max_pdf_documents: int | None,
     max_pdfs_per_page: int | None,
+    crawl_config_override: dict[str, Any] | None = None,
+    url_ids: list[UUID] | None = None,
 ) -> dict[str, object]:
     """Discover and persist PDF links without holding a DB transaction during HEAD requests."""
     with get_session() as session:
         project = ProjectRepository.find_by_id(session=session, entity_id=project_id)
         if project is None:
             raise ValueError(f"Project not found: {project_id}")
-        crawl_config = ProjectCrawlConfig.from_project(project)
+        crawl_config = ProjectCrawlConfig.from_project_with_override(project, crawl_config_override)
         source_pages = URLRepository.find_by_project(session=session, project_id=project_id)
+        if url_ids is not None:
+            requested_ids = set(url_ids)
+            source_pages = [page for page in source_pages if page.id in requested_ids]
         snapshots = URLContentSnapshotRepository.find_latest_by_url_ids(
             session=session,
             url_ids=[source_page.id for source_page in source_pages],

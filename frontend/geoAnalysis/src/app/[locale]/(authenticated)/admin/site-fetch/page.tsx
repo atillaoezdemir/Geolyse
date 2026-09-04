@@ -5,6 +5,7 @@ import { ArrowRight, Bot, Globe2, Play } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { apiFetch } from "@/lib/auth";
+import { AppSelect } from "@/components/ui/app-select";
 
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -330,17 +331,7 @@ export default function SiteFetchPage() {
               <p className="mt-1 text-sm text-muted-foreground">{t("manual_run_note")}</p>
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">
-              <select
-                value={selectedProjectId}
-                onChange={(event) => setSelectedProjectId(event.target.value)}
-                className="min-w-72 rounded-xl border border-border bg-card px-3 py-2 text-sm outline-none"
-              >
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name} · {project.domain}
-                  </option>
-                ))}
-              </select>
+              <AppSelect value={selectedProjectId} onValueChange={setSelectedProjectId} className="min-w-72" options={projects.map((project) => ({ value: project.id, label: `${project.name} · ${project.domain}` }))} />
               <button
                 type="button"
                 disabled={!selectedProjectId || isRunning}

@@ -24,6 +24,7 @@ PROJECT_ID = "12345678-1234-5678-1234-567812345678"
 def _project_response(**overrides: object) -> ProjectResponseDto:
     values: dict[str, object] = {
         "id": PROJECT_ID,
+        "created_at": datetime(2026, 1, 15, tzinfo=timezone.utc),
         "name": "University of Bamberg",
         "domain": "www.uni-bamberg.de",
         "base_url": "https://www.uni-bamberg.de",
@@ -38,6 +39,8 @@ def _project_response(**overrides: object) -> ProjectResponseDto:
         "max_depth": 4,
         "max_pdfs": 10,
         "max_pdfs_per_page": 3,
+        "worker_limit": 20,
+        "ai_limit": 20,
         "respect_robots_txt": True,
         "request_timeout": 10,
         "retry_count": 2,
@@ -59,6 +62,8 @@ def _crawl_config_payload() -> dict[str, object]:
         "max_depth": 5,
         "max_pdfs": 12,
         "max_pdfs_per_page": 4,
+        "worker_limit": 40,
+        "ai_limit": 25,
         "respect_robots_txt": True,
         "request_timeout": 8,
         "retry_count": 2,
@@ -161,6 +166,7 @@ def test_put_project_crawl_config_success(client: TestClient, mocker) -> None:
 
     assert response.status_code == 200
     assert response.json()["max_urls"] == 250
+    assert response.json()["worker_limit"] == 40
     update.assert_called_once_with(UUID(PROJECT_ID), ProjectCrawlConfigUpdateDto.parse_obj(payload))
 
 

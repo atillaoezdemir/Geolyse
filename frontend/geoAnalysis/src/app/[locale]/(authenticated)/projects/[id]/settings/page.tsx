@@ -69,6 +69,8 @@ export default function ProjectSettingsPage() {
     max_depth: 4,
     max_pdfs: 10,
     max_pdfs_per_page: 3,
+    worker_limit: 20,
+    ai_limit: 20,
     request_timeout: 10,
     retry_count: 2,
     concurrency_limit: 5,
@@ -98,6 +100,8 @@ export default function ProjectSettingsPage() {
       max_depth: project.max_depth ?? 4,
       max_pdfs: project.max_pdfs ?? 10,
       max_pdfs_per_page: project.max_pdfs_per_page ?? 3,
+      worker_limit: project.worker_limit ?? 20,
+      ai_limit: project.ai_limit ?? 20,
       request_timeout: project.request_timeout ?? 10,
       retry_count: project.retry_count ?? 2,
       concurrency_limit: project.concurrency_limit ?? 5,
@@ -132,6 +136,8 @@ export default function ProjectSettingsPage() {
         max_depth: crawl.max_depth,
         max_pdfs: crawl.max_pdfs,
         max_pdfs_per_page: crawl.max_pdfs_per_page,
+        worker_limit: crawl.worker_limit,
+        ai_limit: crawl.ai_limit,
         respect_robots_txt: true,
         request_timeout: crawl.request_timeout,
         retry_count: crawl.retry_count,
@@ -393,6 +399,20 @@ export default function ProjectSettingsPage() {
             onChange={(value) => updateCrawl("max_pdfs_per_page", value)}
           />
           <NumericField
+            label={t("worker_limit_label")}
+            value={crawl.worker_limit}
+            min={1}
+            tooltip={t("worker_limit_tooltip")}
+            onChange={(value) => updateCrawl("worker_limit", value)}
+          />
+          <NumericField
+            label={t("ai_limit_label")}
+            value={crawl.ai_limit}
+            min={1}
+            tooltip={t("ai_limit_tooltip")}
+            onChange={(value) => updateCrawl("ai_limit", value)}
+          />
+          <NumericField
             label={t("timeout_label")}
             value={crawl.request_timeout}
             min={1}
@@ -545,5 +565,4 @@ function NumericField({
     </Field>
   );
 }
-
 

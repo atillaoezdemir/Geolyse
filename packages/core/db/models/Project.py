@@ -107,6 +107,8 @@ class Project(BaseModel):
     max_depth: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
     max_pdfs: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     max_pdfs_per_page: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    worker_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
+    ai_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
     respect_robots_txt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     request_timeout: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=2)

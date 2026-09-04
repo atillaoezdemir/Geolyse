@@ -8,43 +8,51 @@ import {
   Clock3,
   LoaderCircle,
   RefreshCw,
-  Square,
+  SlidersHorizontal,
   Workflow,
 } from "lucide-react";
-import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { useTranslations } from "next-intl";
 
-import { ApiError } from "@/api/client";
-import { cancelPipelineRun, listProjectPipelineRuns, retryPipelineRun } from "@/api/pipelines";
+import { listProjectPipelineRuns } from "@/api/pipelines";
 import type { PipelineRun } from "@/api/types";
 import { ResourceState, formatTimestamp } from "@/components/project/resource-state";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useResource } from "@/hooks/use-resource";
 import { cn } from "@/lib/utils";
-import {
-  canCancelPipelineStatus,
-  canRetryPipelineRun,
-  isActivePipelineStatus,
-  retryWaitSeconds,
-} from "@/lib/pipeline-runs";
+import { isActivePipelineStatus } from "@/lib/pipeline-runs";
 
-type SortField = "created" | "status" | "urls" | "pdfs" | "pages" | "duration";
+const ALL_COLUMNS = [
+  "status",
+  "urls",
+  "pdfs",
+  "pages",
+  "duration",
+  "started",
+  "finished",
+];
+
+type SortField =
+  | "created"
+  | "status"
+  | "urls"
+  | "pdfs"
+  | "pages"
+  | "duration"
+  | "started"
+  | "finished";
 
 export default function ProjectHistoryPage() {
   const { id, locale } = useParams<{ id: string; locale: string }>();
+  const isDe = locale === "de";
   const router = useRouter();
-  const pipelineT = useTranslations("pipelineRuns");
   const loadRuns = useCallback(() => listProjectPipelineRuns(id), [id]);
   const runs = useResource<PipelineRun[]>(loadRuns, Boolean(id));
+  const [columns, setColumns] = useState<string[]>(ALL_COLUMNS);
+  const visible = new Set(columns);
   const [sort, setSort] = useState<{ field: SortField; direction: "asc" | "desc" }>({
     field: "created",
     direction: "desc",
   });
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
-  const [retryingId, setRetryingId] = useState<string | null>(null);
-  const [targetCancelRunId, setTargetCancelRunId] = useState<string | null>(null);
 
   const data = runs.data || [];
   const ordered = [...data].sort((left, right) => compareRuns(left, right, sort));
@@ -62,37 +70,7 @@ export default function ProjectHistoryPage() {
     return () => window.clearInterval(interval);
   }, [active, runs]);
 
-  const executeCancel = async () => {
-    if (!targetCancelRunId) return;
-    try {
-      setCancellingId(targetCancelRunId);
-      await cancelPipelineRun(targetCancelRunId);
-      await runs.reload();
-      setTargetCancelRunId(null);
-    } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to cancel analysis");
-    } finally {
-      setCancellingId(null);
-    }
-  };
-
-  const executeRetry = async (run: PipelineRun) => {
-    try {
-      setRetryingId(run.id);
-      const retried = await retryPipelineRun(run.id);
-      router.push(`/${locale}/projects/${id}/analysis/${retried.id}`);
-    } catch (reason) {
-      if (reason instanceof ApiError && reason.status === 429) {
-        alert(pipelineT("retry_wait", { seconds: reason.retryAfterSeconds ?? 1 }));
-      } else {
-        alert(reason instanceof Error ? reason.message : pipelineT("retry_failed"));
-      }
-    } finally {
-      setRetryingId(null);
-    }
-  };
-
-  if (runs.isLoading || runs.error || !runs.data) {
+  if ((runs.isLoading && !runs.data) || (runs.error && !runs.data)) {
     return (
       <ResourceState
         loading={runs.isLoading}
@@ -112,62 +90,58 @@ export default function ProjectHistoryPage() {
 
   return (
     <div className="w-full space-y-5 pb-8">
-      <ConfirmDialog
-        isOpen={Boolean(targetCancelRunId)}
-        onClose={() => setTargetCancelRunId(null)}
-        onConfirm={executeCancel}
-        isLoading={Boolean(cancellingId)}
-        title={locale === "de" ? "Analyse stoppen?" : "Stop analysis?"}
-        description={
-          locale === "de"
-            ? "Möchten Sie diese laufende Analyse wirklich abbrechen? Bereits verarbeitete Daten bleiben erhalten."
-            : "Are you sure you want to stop this running analysis? Any evaluated data will remain intact."
-        }
-        confirmLabel={locale === "de" ? "Durdur / Stoppen" : "Stop analysis"}
-        cancelLabel={locale === "de" ? "Abbrechen" : "Cancel"}
-        tone="danger"
-      />
+      <header className="rounded-3xl border bg-card p-6 shadow-sm md:p-7 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="text-sm font-semibold text-primary">
+            {isDe ? "Prozess-Historie" : "Project operations"}
+          </p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight text-foreground">
+            {isDe ? "Analyse-Verlauf" : "Analysis history"}
+          </h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {isDe
+              ? "Vergleichen Sie jede Analyse, deren verarbeitete Seiten und die benötigte Laufzeit."
+              : "Compare every project analysis, its processing output and elapsed time."}
+          </p>
+        </div>
 
-      <header className="rounded-3xl border bg-card p-6 shadow-sm md:p-7">
-        <p className="text-sm font-semibold text-primary">
-          {locale === "de" ? "Prozess-Historie" : "Project operations"}
-        </p>
-        <h1 className="mt-1 text-3xl font-semibold tracking-tight">
-          {locale === "de" ? "Analyse-Verlauf" : "Analysis history"}
-        </h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {locale === "de"
-            ? "Vergleichen Sie jede Analyse, deren verarbeitete Seiten und die benötigte Laufzeit."
-            : "Compare every project analysis, its processing output and elapsed time."}
-        </p>
+        {active > 0 && (
+          <div className="inline-flex items-center gap-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+            <span className="relative flex size-2">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full size-2 bg-emerald-500"></span>
+            </span>
+            <span>{isDe ? "Live-Synchronisierung aktiv" : "Live auto-sync active"}</span>
+          </div>
+        )}
       </header>
 
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi
           icon={Workflow}
-          label={locale === "de" ? "Gesamte Analysen" : "Total analyses"}
+          label={isDe ? "Gesamte Analysen" : "Total analyses"}
           value={data.length}
-          detail={locale === "de" ? "Protokollierte Durchläufe" : "Recorded pipeline runs"}
+          detail={isDe ? "Protokollierte Durchläufe" : "Recorded pipeline runs"}
         />
         <Kpi
           icon={CheckCircle2}
-          label={locale === "de" ? "Erfolgreich" : "Succeeded"}
+          label={isDe ? "Erfolgreich" : "Succeeded"}
           value={successful}
-          detail={locale === "de" ? "Ohne Fehler abgeschlossen" : "Completed without a run failure"}
+          detail={isDe ? "Ohne Fehler abgeschlossen" : "Completed without a run failure"}
           tone="success"
         />
         <Kpi
           icon={LoaderCircle}
-          label={locale === "de" ? "Aktiv" : "Active"}
+          label={isDe ? "Aktiv" : "Active"}
           value={active}
-          detail={locale === "de" ? "Wartend oder in Verarbeitung" : "Queued or currently processing"}
+          detail={isDe ? "Wartend oder in Verarbeitung" : "Queued or currently processing"}
           tone={active > 0 ? "default" : "default"}
         />
         <Kpi
           icon={CircleAlert}
-          label={locale === "de" ? "Handlungsbedarf" : "Needs attention"}
+          label={isDe ? "Handlungsbedarf" : "Needs attention"}
           value={failed}
-          detail={locale === "de" ? "Fehlgeschlagen oder abgebrochen" : "Failed or cancelled runs"}
+          detail={isDe ? "Fehlgeschlagen oder abgebrochen" : "Failed or cancelled runs"}
           tone={failed ? "danger" : "default"}
         />
       </section>
@@ -176,61 +150,70 @@ export default function ProjectHistoryPage() {
         <div className="flex flex-wrap items-end justify-between gap-3 border-b px-6 py-5">
           <div>
             <h2 className="text-lg font-semibold">
-              {locale === "de" ? "Analysedurchläufe" : "Analysis runs"}
+              {isDe ? "Analysedurchläufe" : "Analysis runs"}
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              {locale === "de"
+              {isDe
                 ? "Klicken Sie auf eine Spaltenüberschrift, um die Tabelle zu sortieren."
                 : "Select a column title to sort the run history."}
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={() => void runs.reload()}
               className="inline-flex items-center gap-1.5 rounded-xl border bg-background px-3 py-1.5 text-xs font-semibold text-muted-foreground transition hover:text-foreground cursor-pointer"
             >
               <RefreshCw size={12} className={runs.isLoading ? "animate-spin" : ""} />
-              {locale === "de" ? "Aktualisieren" : "Refresh"}
+              {isDe ? "Aktualisieren" : "Refresh"}
             </button>
-            <span className="text-sm text-muted-foreground">
-              {data.length} {locale === "de" ? "gesamt" : "total"}
+            <ColumnMenu
+              columns={columns}
+              all={ALL_COLUMNS}
+              isDe={isDe}
+              onToggle={(column) =>
+                setColumns((current) =>
+                  current.includes(column) ? current.filter((c) => c !== column) : [...current, column],
+                )
+              }
+            />
+            <span className="text-sm text-muted-foreground ml-1">
+              {data.length} {isDe ? "gesamt" : "total"}
             </span>
           </div>
         </div>
 
         {data.length ? (
           <div className="overflow-x-auto">
-            <table className="min-w-[1120px] w-full text-left">
+            <table className="min-w-[1050px] w-full text-left">
               <thead className="bg-muted/35 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 <tr>
-                  <Head label={locale === "de" ? "Analyse" : "Analysis"} field="created" sort={sort} onSort={toggle} />
-                  <Head label="Status" field="status" sort={sort} onSort={toggle} />
-                  <Head label="URLs" field="urls" sort={sort} onSort={toggle} />
-                  <Head label="PDFs" field="pdfs" sort={sort} onSort={toggle} />
-                  <Head label={locale === "de" ? "Seiten" : "Pages"} field="pages" sort={sort} onSort={toggle} />
-                  <Head label={locale === "de" ? "Dauer" : "Duration"} field="duration" sort={sort} onSort={toggle} />
-                  <th className="px-4 py-3 text-center">{locale === "de" ? "Aktion" : "Action"}</th>
-                  <th className="px-6 py-3 text-right">{locale === "de" ? "Gestartet" : "Started"}</th>
+                  <Head label={isDe ? "Analyse" : "Analysis"} field="created" sort={sort} onSort={toggle} />
+                  {visible.has("status") && <Head label="Status" field="status" sort={sort} onSort={toggle} />}
+                  {visible.has("urls") && <Head label="URLs" field="urls" sort={sort} onSort={toggle} />}
+                  {visible.has("pdfs") && <Head label="PDFs" field="pdfs" sort={sort} onSort={toggle} />}
+                  {visible.has("pages") && <Head label={isDe ? "Seiten" : "Pages"} field="pages" sort={sort} onSort={toggle} />}
+                  {visible.has("duration") && <Head label={isDe ? "Dauer" : "Duration"} field="duration" sort={sort} onSort={toggle} />}
+                  {visible.has("started") && <Head label={isDe ? "Gestartet" : "Started"} field="started" sort={sort} onSort={toggle} />}
+                  {visible.has("finished") && <Head label={isDe ? "Beendet" : "Finished"} field="finished" sort={sort} onSort={toggle} />}
                 </tr>
               </thead>
               <tbody>
                 {ordered.map((run) => {
                   const isActive = isActivePipelineStatus(run.status);
-                  const retryDelay = retryWaitSeconds(run);
+                  const isFormal = isFormalReportRun(run);
+
                   return (
                     <tr
                       key={run.id}
-                      className="border-t transition-colors hover:bg-muted/30"
+                      onClick={() => router.push(`/${locale}/projects/${id}/analysis/${run.id}`)}
+                      className="border-t transition-colors hover:bg-muted/30 cursor-pointer"
                     >
                       <td className="px-6 py-4">
-                        <Link
-                          href={`/${locale}/projects/${id}/analysis/${run.id}`}
-                          className="flex min-w-52 items-center gap-3"
-                        >
+                        <div className="flex min-w-52 items-center gap-3">
                           <RunIcon status={run.status} />
                           <span>
-                            <span className="block font-semibold hover:text-primary">
+                            <span className="block font-semibold group-hover:text-primary">
                               {title(run.pipeline)}
                             </span>
                             <span className="mt-0.5 block text-xs text-muted-foreground">
@@ -241,94 +224,86 @@ export default function ProjectHistoryPage() {
                                 : "No stage reported"}
                             </span>
                           </span>
-                        </Link>
+                        </div>
                       </td>
-                      <td className="px-4 py-4">
-                        <Status status={run.status} locale={locale} />
-                      </td>
-                      <td className="px-4 py-4">
-                        <ResultPair
-                          primary={`${run.urls_processed}/${run.urls_discovered}`}
-                          label={locale === "de" ? "Verarbeitet / Entdeckt" : "Processed / discovered"}
-                        />
-                      </td>
-                      <td className="px-4 py-4">
-                        <ResultPair
-                          primary={String(run.pdfs_parsed)}
-                          secondary={
-                            run.pdfs_reused
-                              ? `${run.pdfs_reused} ${locale === "de" ? "wiederverwendet" : "reused"}`
-                              : undefined
-                          }
-                          label={locale === "de" ? "Neu geparst" : "Newly parsed"}
-                        />
-                      </td>
-                      <td className="px-4 py-4">
-                        <ResultPair
-                          primary={String(run.pages_sent_to_llm)}
-                          secondary={
-                            run.pages_reused
-                              ? `${run.pages_reused} ${locale === "de" ? "wiederverwendet" : "reused"}`
-                              : undefined
-                          }
-                          label={locale === "de" ? "Bewertet" : "Evaluated"}
-                        />
-                      </td>
-                      <td className="px-4 py-4">
-                        <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
-                          <Clock3 size={14} className="text-primary" />
-                          {duration(run.started_at, run.completed_at, isActive)}
-                        </span>
-                      </td>
-                      <td className="px-4 py-4 text-center">
-                        {canCancelPipelineStatus(run.status) ? (
-                          <button
-                            type="button"
-                            disabled={cancellingId === run.id}
-                            onClick={() => setTargetCancelRunId(run.id)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-1 text-xs font-semibold text-destructive hover:bg-destructive hover:text-destructive-foreground transition cursor-pointer disabled:opacity-50"
-                          >
-                            <Square size={11} className="fill-current" />
-                            {cancellingId === run.id
-                              ? (locale === "de" ? "Stoppen…" : "Stopping…")
-                              : (locale === "de" ? "Durdur" : "Stop")}
-                          </button>
-                        ) : canRetryPipelineRun(run) ? (
-                          <button
-                            type="button"
-                            disabled={retryingId === run.id || retryDelay > 0}
-                            onClick={() => void executeRetry(run)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-1 text-xs font-semibold text-primary disabled:opacity-50"
-                          >
-                            {retryingId === run.id
-                              ? pipelineT("retrying")
-                              : retryDelay > 0
-                                ? pipelineT("retry_in", { seconds: retryDelay })
-                                : pipelineT("retry")}
-                          </button>
-                        ) : isActive ? (
-                          <span className="text-xs font-medium text-muted-foreground">
-                            {run.status === "CANCELLING" ? pipelineT("cancelling") : pipelineT("active")}
+                      {visible.has("status") && (
+                        <td className="px-4 py-4">
+                          <Status status={run.status} locale={locale} />
+                        </td>
+                      )}
+                      {visible.has("urls") && (
+                        <td className="px-4 py-4">
+                          {isFormal ? (
+                            <span className="text-xs text-muted-foreground/60 font-mono">—</span>
+                          ) : (
+                            <ResultPair
+                              primary={`${run.urls_processed}/${run.urls_discovered}`}
+                              label={isDe ? "Verarbeitet / Entdeckt" : "Processed / discovered"}
+                            />
+                          )}
+                        </td>
+                      )}
+                      {visible.has("pdfs") && (
+                        <td className="px-4 py-4">
+                          {isFormal ? (
+                            <span className="text-xs text-muted-foreground/60 font-mono">—</span>
+                          ) : (
+                            <ResultPair
+                              primary={String(run.pdfs_parsed)}
+                              secondary={
+                                run.pdfs_reused
+                                  ? `${run.pdfs_reused} ${isDe ? "wiederverwendet" : "reused"}`
+                                  : undefined
+                              }
+                              label={isDe ? "Neu geparst" : "Newly parsed"}
+                            />
+                          )}
+                        </td>
+                      )}
+                      {visible.has("pages") && (
+                        <td className="px-4 py-4">
+                          {isFormal ? (
+                            <span className="text-xs text-muted-foreground/60 font-mono">—</span>
+                          ) : (
+                            <ResultPair
+                              primary={String(run.pages_sent_to_llm)}
+                              secondary={
+                                run.pages_reused
+                                  ? `${run.pages_reused} ${isDe ? "wiederverwendet" : "reused"}`
+                                  : undefined
+                              }
+                              label={isDe ? "Bewertet" : "Evaluated"}
+                            />
+                          )}
+                        </td>
+                      )}
+                      {visible.has("duration") && (
+                        <td className="px-4 py-4">
+                          <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
+                            <Clock3 size={14} className="text-primary" />
+                            {duration(run.started_at, run.completed_at, isActive)}
                           </span>
-                        ) : (
-                          <Link
-                            href={`/${locale}/projects/${id}/analysis/${run.id}`}
-                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-                          >
-                            {locale === "de" ? "Details" : "Details"}
-                          </Link>
-                        )}
-                      </td>
-                      <td className="px-6 py-4 text-right">
-                        <p className="text-sm font-medium">
-                          {formatTimestamp(run.created_at)}
-                        </p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          {run.completed_at
-                            ? `${locale === "de" ? "Beendet" : "Finished"} ${formatTimestamp(run.completed_at)}`
-                            : locale === "de" ? "Nicht beendet" : "Not finished"}
-                        </p>
-                      </td>
+                        </td>
+                      )}
+                      {visible.has("started") && (
+                        <td className="px-4 py-4 text-xs font-medium text-foreground whitespace-nowrap">
+                          {formatTimestamp(run.started_at || run.created_at, locale)}
+                        </td>
+                      )}
+                      {visible.has("finished") && (
+                        <td className="px-4 py-4 text-xs font-medium text-muted-foreground whitespace-nowrap">
+                          {run.completed_at ? (
+                            <span className="text-foreground">{formatTimestamp(run.completed_at, locale)}</span>
+                          ) : isActive ? (
+                            <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold animate-pulse">
+                              <LoaderCircle size={12} className="animate-spin" />
+                              {isDe ? "Aktiv…" : "Running…"}
+                            </span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -337,7 +312,7 @@ export default function ProjectHistoryPage() {
           </div>
         ) : (
           <p className="p-8 text-sm text-muted-foreground">
-            {locale === "de"
+            {isDe
               ? "Für dieses Projekt wurde noch keine Analyse gestartet."
               : "No analysis has been started for this project."}
           </p>
@@ -495,18 +470,22 @@ function compareRuns(
             : 0;
 
   const leftValue =
-    sort.field === "created"
-      ? new Date(left.created_at).getTime()
-      : sort.field === "status"
-        ? left.status
-        : number(left);
+    sort.field === "created" || sort.field === "started"
+      ? new Date(left.started_at || left.created_at).getTime()
+      : sort.field === "finished"
+        ? (left.completed_at ? new Date(left.completed_at).getTime() : 0)
+        : sort.field === "status"
+          ? left.status
+          : number(left);
 
   const rightValue =
-    sort.field === "created"
-      ? new Date(right.created_at).getTime()
-      : sort.field === "status"
-        ? right.status
-        : number(right);
+    sort.field === "created" || sort.field === "started"
+      ? new Date(right.started_at || right.created_at).getTime()
+      : sort.field === "finished"
+        ? (right.completed_at ? new Date(right.completed_at).getTime() : 0)
+        : sort.field === "status"
+          ? right.status
+          : number(right);
 
   const result =
     typeof leftValue === "string" && typeof rightValue === "string"
@@ -537,4 +516,76 @@ function title(value: string) {
   return value
     .replaceAll("_", " ")
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function isFormalReportRun(run: PipelineRun): boolean {
+  const p = (run.pipeline || "").toLowerCase();
+  const s = (run.current_stage || "").toLowerCase();
+  return p.includes("formal") || s.includes("formal");
+}
+
+function ColumnMenu({
+  columns,
+  all,
+  isDe,
+  onToggle,
+}: {
+  columns: string[];
+  all: string[];
+  isDe: boolean;
+  onToggle: (column: string) => void;
+}) {
+  const columnLabels: Record<string, string> = isDe
+    ? {
+        status: "Status",
+        urls: "URLs",
+        pdfs: "PDFs",
+        pages: "Seiten",
+        duration: "Dauer",
+        started: "Gestartet",
+        finished: "Beendet",
+      }
+    : {
+        status: "Status",
+        urls: "URLs",
+        pdfs: "PDFs",
+        pages: "Pages",
+        duration: "Duration",
+        started: "Started",
+        finished: "Finished",
+      };
+
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (event: MouseEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) ref.current.open = false;
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, []);
+
+  return (
+    <details ref={ref} className="relative">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-xl border bg-background px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground transition select-none">
+        <SlidersHorizontal size={13} />
+        {isDe ? "Spalten" : "Columns"}
+      </summary>
+      <div className="absolute right-0 z-20 mt-2 w-48 rounded-xl border bg-popover p-2 shadow-xl">
+        {all.map((column) => (
+          <label
+            key={column}
+            className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium hover:bg-muted cursor-pointer"
+          >
+            <input
+              type="checkbox"
+              checked={columns.includes(column)}
+              onChange={() => onToggle(column)}
+              className="rounded text-primary focus:ring-primary"
+            />
+            {columnLabels[column] || column}
+          </label>
+        ))}
+      </div>
+    </details>
+  );
 }

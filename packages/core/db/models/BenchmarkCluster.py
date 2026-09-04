@@ -29,6 +29,12 @@ class BenchmarkCluster(BaseModel):
         nullable=True,
     )
 
+    discipline: Mapped[str] = mapped_column(
+        String(50),
+        nullable=False,
+        default="informatik",
+    )
+
     projects: Mapped[list[BenchmarkClusterProject]] = relationship(
         "BenchmarkClusterProject",
         back_populates="cluster",

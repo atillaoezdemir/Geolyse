@@ -126,6 +126,7 @@ services:
         echo 'Prefect API is ready!'
         prefect work-pool create default-pool --type process || true
         prefect deploy --all
+        prefect deployment inspect pipeline-run-reconciler-flow/pipeline-run-reconciler
         prefect worker start --pool default-pool
 
 volumes:
