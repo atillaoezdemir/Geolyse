@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from packages.core.db.models.AdminUser import AdminUser
+from services.api.src.auth.dependencies import get_current_admin
 
 from services.api.src.pipelines.schemas import (
     PipelineRunCreateRequestDto,
@@ -38,15 +40,19 @@ def post_pipeline_run(
     payload: PipelineRunCreateRequestDto,
     response: Response,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    current_admin: AdminUser = Depends(get_current_admin),
 ) -> PipelineRunTriggerResponseDto:
     try:
         if idempotency_key is None:
-            result = trigger_pipeline_run(pipeline_name=pipeline_name, request=payload)
+            result = trigger_pipeline_run(
+                pipeline_name=pipeline_name, request=payload, triggered_by_user_id=current_admin.id
+            )
         else:
             result = trigger_pipeline_run(
                 pipeline_name=pipeline_name,
                 request=payload,
                 idempotency_key=idempotency_key,
+                triggered_by_user_id=current_admin.id,
             )
         if result.disposition == "replayed":
             response.status_code = status.HTTP_200_OK
