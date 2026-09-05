@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/auth";
+import { createUuid } from "@/lib/uuid";
 
 export const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -55,7 +56,7 @@ export async function withBrowserIdempotencyKey<T>(
 ): Promise<T> {
   const storageKey = `geolyse:idempotency:${scope}`;
   const storedKey = typeof window === "undefined" ? null : window.sessionStorage.getItem(storageKey);
-  const key = explicitKey ?? storedKey ?? `${scope}:${crypto.randomUUID()}`;
+  const key = explicitKey ?? storedKey ?? `${scope}:${createUuid()}`;
   if (typeof window !== "undefined") window.sessionStorage.setItem(storageKey, key);
   try {
     const result = await operation(key);
