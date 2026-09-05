@@ -13,7 +13,7 @@ venv/
 .env.*
 !.env.example
 
-docs/
+
 *.log
 
 
@@ -26,9 +26,18 @@ docs/
 
 docker-compose.override.yml
 
+# Local ClickOps database exports are deployment artifacts, never source.
+geolyse-clickops-full-backup.dump
+geolyse-clickops-schema.sql
+infra/geolyse-clickops-backup.dump
+infra/geolyse-clickops-data.dump
+
 build/
 dist/
 *.egg-info/
+
+infra/cdk.out/
+infra/target/
 
 
 .pytest_cache/

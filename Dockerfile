@@ -12,12 +12,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     gcc \
     libpq-dev \
-    libcairo2 \
-    libffi-dev \
-    libgdk-pixbuf-2.0-0 \
-    libpango-1.0-0 \
-    libpangoft2-1.0-0 \
-    shared-mime-info \
     && rm -rf /var/lib/apt/lists/*
 
 ARG TARGETARCH
@@ -45,4 +39,4 @@ RUN pip install poetry \
 
 COPY . .
 
-CMD ["sh", "-c", "alembic upgrade head && uvicorn services.api.src.main:app --host 0.0.0.0 --port 8000"]
+CMD ["uvicorn", "services.api.src.main:app", "--host", "0.0.0.0", "--port", "8000"]
