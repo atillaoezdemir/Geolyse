@@ -107,6 +107,7 @@ def trigger_pipeline_run(
     trigger_deployment: TriggerDeployment | None = None,
     *,
     idempotency_key: str | None = None,
+    triggered_by_user_id: UUID | None = None,
 ) -> PipelineRunTriggerResponseDto:
     pipeline = _get_supported_pipeline(pipeline_name)
     if request.project_id is None:
@@ -127,6 +128,7 @@ def trigger_pipeline_run(
             pipeline=pipeline,
             request=request,
             idempotency_key=idempotency_key,
+            triggered_by_user_id=triggered_by_user_id,
         )
 
     if not creation.created and not creation.replayed:
@@ -149,6 +151,7 @@ def create_pipeline_run_in_session(
     pipeline: PipelineDefinition,
     request: PipelineRunCreateRequestDto,
     idempotency_key: str | None = None,
+    triggered_by_user_id: UUID | None = None,
 ) -> PipelineRunCreationResult:
     if request.project_id is None:
         raise InvalidPipelineRequestError("project_id is required for project analysis")
@@ -158,6 +161,7 @@ def create_pipeline_run_in_session(
         project_id=request.project_id,
         config_snapshot=json.loads(request.json(exclude_none=True)),
         idempotency_key=_normalize_idempotency_key(idempotency_key),
+        triggered_by_user_id=triggered_by_user_id,
     )
 
 

@@ -33,6 +33,10 @@ public final class GeoLyseConfig {
     private final boolean httpsEnabled;
     private final String httpsDomainName;
     private final String httpsCertificateArn;
+    private final boolean emailNotificationsEnabled;
+    private final String emailProvider;
+    private final String emailSender;
+    private final String emailRegion;
     private final RemovalPolicy rdsRemovalPolicy;
     private final int databaseBackupRetentionDays;
     private final String authJwtSecretArn;
@@ -74,6 +78,19 @@ public final class GeoLyseConfig {
         this.httpsCertificateArn = httpsEnabled
                 ? certificateArn(properties, "https.certificateArn", awsAccount, awsRegion)
                 : "";
+        this.emailNotificationsEnabled = booleanValue(properties, "notification.email.enabled", false);
+        this.emailProvider = emailNotificationsEnabled
+                ? requiredString(properties, "notification.email.provider").toLowerCase()
+                : "";
+        this.emailSender = emailNotificationsEnabled
+                ? emailAddress(properties, "notification.email.sender")
+                : "";
+        this.emailRegion = emailNotificationsEnabled
+                ? requiredString(properties, "notification.email.region")
+                : "";
+        if (emailNotificationsEnabled && !"ses".equals(emailProvider)) {
+            throw new IllegalArgumentException("notification.email.provider must be ses.");
+        }
         this.rdsRemovalPolicy = removalPolicy(stringValue(properties, "database.removalPolicy", "snapshot"));
         this.databaseBackupRetentionDays = nonNegativeInt(properties, "database.backupRetentionDays", 1);
         this.authJwtSecretArn = completeSecretArn(properties, "authJwtSecretArn");
@@ -145,6 +162,10 @@ public final class GeoLyseConfig {
     public boolean httpsEnabled() { return httpsEnabled; }
     public String httpsDomainName() { return httpsDomainName; }
     public String httpsCertificateArn() { return httpsCertificateArn; }
+    public boolean emailNotificationsEnabled() { return emailNotificationsEnabled; }
+    public String emailProvider() { return emailProvider; }
+    public String emailSender() { return emailSender; }
+    public String emailRegion() { return emailRegion; }
     public RemovalPolicy rdsRemovalPolicy() { return rdsRemovalPolicy; }
     public int databaseBackupRetentionDays() { return databaseBackupRetentionDays; }
     public String authJwtSecretArn() { return authJwtSecretArn; }
@@ -194,6 +215,14 @@ public final class GeoLyseConfig {
         if (!value.matches("^arn:[^:]+:acm:" + java.util.regex.Pattern.quote(region) + ":"
                 + java.util.regex.Pattern.quote(account) + ":certificate/[0-9a-fA-F-]+$")) {
             throw new IllegalArgumentException(key + " must be a complete ACM certificate ARN.");
+        }
+        return value;
+    }
+
+    private static String emailAddress(Properties properties, String key) {
+        String value = requiredString(properties, key);
+        if (!value.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
+            throw new IllegalArgumentException(key + " must be a valid email address.");
         }
         return value;
     }

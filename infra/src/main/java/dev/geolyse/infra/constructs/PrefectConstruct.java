@@ -29,6 +29,7 @@ public final class PrefectConstruct extends Construct {
     private final SecurityGroup workerSecurityGroup;
     private final FargateService serverService;
     private final FargateService workerService;
+    private FargateTaskDefinition workerTaskDefinition;
     private final FargateTaskDefinition databaseInitTaskDefinition;
 
     public PrefectConstruct(Construct scope, String id, PrefectConstructProps props) {
@@ -60,6 +61,7 @@ public final class PrefectConstruct extends Construct {
     public FargateService serverService() { return serverService; }
     public FargateService workerService() { return workerService; }
     public FargateTaskDefinition databaseInitTaskDefinition() { return databaseInitTaskDefinition; }
+    public FargateTaskDefinition workerTaskDefinition() { return workerTaskDefinition; }
 
     public void allowApiFrom(SecurityGroup source, String description) {
         serverSecurityGroup.addIngressRule(source, Port.tcp(GeoLyseCdk.PREFECT_PORT), description);
@@ -134,6 +136,7 @@ public final class PrefectConstruct extends Construct {
                 .cpu(props.config().prefectWorkerCpu())
                 .memoryLimitMiB(props.config().prefectWorkerMemoryMiB())
                 .build();
+        this.workerTaskDefinition = taskDefinition;
         DatabaseConnection applicationDatabase = props.applicationDatabase();
 
         var container = taskDefinition.addContainer("PrefectWorkerContainer",
@@ -230,6 +233,12 @@ public final class PrefectConstruct extends Construct {
         environment.put("PREFECT_RESULTS_PERSIST_BY_DEFAULT", "true");
         environment.put("PYTHONPATH", "/app/services/pipeline/src:/app");
         environment.put("GEMINI_MODEL", config.geminiModel());
+        environment.put("PIPELINE_EMAIL_NOTIFICATIONS_ENABLED", Boolean.toString(config.emailNotificationsEnabled()));
+        if (config.emailNotificationsEnabled()) {
+            environment.put("PIPELINE_EMAIL_PROVIDER", config.emailProvider());
+            environment.put("PIPELINE_EMAIL_SENDER", config.emailSender());
+            environment.put("PIPELINE_EMAIL_REGION", config.emailRegion());
+        }
         environment.put("GEMINI_TIMEOUT_SECONDS", "30");
         environment.put("GEMINI_RETRY_COUNT", "3");
         environment.put("GEMINI_MIN_REQUEST_INTERVAL_SECONDS", "6");

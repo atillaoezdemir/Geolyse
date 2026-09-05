@@ -9,6 +9,7 @@ import dev.geolyse.infra.constructs.FrontendConstruct;
 import dev.geolyse.infra.constructs.LoadBalancerConstruct;
 import dev.geolyse.infra.constructs.NetworkConstruct;
 import dev.geolyse.infra.constructs.PrefectConstruct;
+import dev.geolyse.infra.constructs.SesConstruct;
 import software.amazon.awscdk.CfnOutput;
 import software.amazon.awscdk.Stack;
 import software.amazon.awscdk.StackProps;
@@ -61,6 +62,13 @@ public class GeoLyseStack extends Stack {
                         applicationDatabase,
                         geminiApiKeySecret,
                         config));
+
+        SesConstruct ses = config.emailNotificationsEnabled()
+                ? new SesConstruct(this, "Ses", config)
+                : null;
+        if (ses != null) {
+            ses.grantSendEmail(prefect.workerTaskDefinition());
+        }
 
         BackendConstruct backend = new BackendConstruct(this, "Backend",
                 new BackendConstruct.BackendConstructProps(

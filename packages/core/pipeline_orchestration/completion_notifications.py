@@ -43,7 +43,11 @@ def deliver_pipeline_completion_notification(
         ):
             return False
 
-        admin_user = AuthRepository.find_single_admin(session)
+        admin_user = (
+            AuthRepository.find_admin_by_id(session, pipeline_run.triggered_by_user_id)
+            if pipeline_run.triggered_by_user_id is not None
+            else None
+        )
         recipient = admin_user.email if admin_user is not None else None
         if not recipient:
             PipelineRunRepository.mark_completion_notification_skipped(session, pipeline_run)

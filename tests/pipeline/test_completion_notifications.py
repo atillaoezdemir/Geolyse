@@ -49,10 +49,10 @@ def _project(db_session) -> Project:
     return project
 
 
-def _completed_run(db_session):
+def _completed_run(db_session, *, triggered_by_user_id=None):
     project = _project(db_session)
     pipeline_run = PipelineRunRepository.create_queued(
-        db_session, "project-analysis", project_id=project.id
+        db_session, "project-analysis", project_id=project.id, triggered_by_user_id=triggered_by_user_id
     )
     PipelineRunRepository.transition_status(db_session, pipeline_run, PipelineRunStatus.SUCCEEDED)
     db_session.flush()
@@ -60,11 +60,10 @@ def _completed_run(db_session):
 
 
 def test_completion_notification_sends_once(db_session, mocker, monkeypatch) -> None:
-    pipeline_run = _completed_run(db_session)
-    db_session.add(
-        AdminUser(username="admin", email="admin@example.com", password_hash="hash", singleton_key=1)
-    )
+    admin_user = AdminUser(username="admin", email="admin@example.com", password_hash="hash", singleton_key=1)
+    db_session.add(admin_user)
     db_session.flush()
+    pipeline_run = _completed_run(db_session, triggered_by_user_id=admin_user.id)
     monkeypatch.setenv("PIPELINE_EMAIL_NOTIFICATIONS_ENABLED", "true")
     mocker.patch(
         "packages.core.pipeline_orchestration.completion_notifications.get_session",
@@ -82,7 +81,6 @@ def test_completion_notification_sends_once(db_session, mocker, monkeypatch) -> 
 
 
 def test_completion_notification_uses_latest_profile_email(db_session, mocker, monkeypatch) -> None:
-    pipeline_run = _completed_run(db_session)
     admin_user = AdminUser(
         username="admin",
         email="old@example.com",
@@ -91,6 +89,7 @@ def test_completion_notification_uses_latest_profile_email(db_session, mocker, m
     )
     db_session.add(admin_user)
     db_session.flush()
+    pipeline_run = _completed_run(db_session, triggered_by_user_id=admin_user.id)
     update_profile(db_session, admin_user, email="NEW@Example.COM")
     monkeypatch.setenv("PIPELINE_EMAIL_NOTIFICATIONS_ENABLED", "true")
     mocker.patch(
@@ -104,9 +103,10 @@ def test_completion_notification_uses_latest_profile_email(db_session, mocker, m
 
 
 def test_completion_notification_skips_missing_email(db_session, mocker, monkeypatch) -> None:
-    pipeline_run = _completed_run(db_session)
-    db_session.add(AdminUser(username="admin", password_hash="hash", singleton_key=1))
+    admin_user = AdminUser(username="admin", password_hash="hash", singleton_key=1)
+    db_session.add(admin_user)
     db_session.flush()
+    pipeline_run = _completed_run(db_session, triggered_by_user_id=admin_user.id)
     monkeypatch.setenv("PIPELINE_EMAIL_NOTIFICATIONS_ENABLED", "true")
     mocker.patch(
         "packages.core.pipeline_orchestration.completion_notifications.get_session",
@@ -123,11 +123,10 @@ def test_completion_notification_skips_missing_email(db_session, mocker, monkeyp
 def test_completion_notification_failure_preserves_pipeline_success(
     db_session, mocker, monkeypatch
 ) -> None:
-    pipeline_run = _completed_run(db_session)
-    db_session.add(
-        AdminUser(username="admin", email="admin@example.com", password_hash="hash", singleton_key=1)
-    )
+    admin_user = AdminUser(username="admin", email="admin@example.com", password_hash="hash", singleton_key=1)
+    db_session.add(admin_user)
     db_session.flush()
+    pipeline_run = _completed_run(db_session, triggered_by_user_id=admin_user.id)
     monkeypatch.setenv("PIPELINE_EMAIL_NOTIFICATIONS_ENABLED", "true")
     mocker.patch(
         "packages.core.pipeline_orchestration.completion_notifications.get_session",

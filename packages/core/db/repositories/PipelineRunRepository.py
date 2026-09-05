@@ -89,6 +89,7 @@ class PipelineRunRepository(BaseRepository[PipelineRun]):
         project_id: UUID,
         config_snapshot: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
+        triggered_by_user_id: UUID | None = None,
         *,
         root_run_id: UUID | None = None,
         retry_of_run_id: UUID | None = None,
@@ -112,6 +113,7 @@ class PipelineRunRepository(BaseRepository[PipelineRun]):
             project_id=project_id,
             config_snapshot=config_snapshot or {},
             idempotency_key=idempotency_key,
+            triggered_by_user_id=triggered_by_user_id,
             next_submission_at=_now(),
         )
         try:
@@ -138,6 +140,7 @@ class PipelineRunRepository(BaseRepository[PipelineRun]):
         pipeline_name: str,
         project_id: UUID | None = None,
         config_snapshot: dict[str, Any] | None = None,
+        triggered_by_user_id: UUID | None = None,
     ) -> PipelineRun:
         run_id = uuid4()
         pipeline_run = PipelineRun(
@@ -146,6 +149,7 @@ class PipelineRunRepository(BaseRepository[PipelineRun]):
             pipeline_name=pipeline_name,
             status=PipelineRunStatus.QUEUED,
             project_id=project_id,
+            triggered_by_user_id=triggered_by_user_id,
             config_snapshot=config_snapshot or {},
             attempt_number=1,
             submission_attempts=0,
@@ -200,6 +204,7 @@ class PipelineRunRepository(BaseRepository[PipelineRun]):
             root_run_id=parent.root_run_id,
             retry_of_run_id=parent.id,
             attempt_number=parent.attempt_number + 1,
+            triggered_by_user_id=parent.triggered_by_user_id,
         )
 
     @staticmethod
