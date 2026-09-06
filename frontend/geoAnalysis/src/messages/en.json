@@ -32,6 +32,7 @@
     "integrations": "Integrations",
     "billing": "Billing",
     "support": "Support",
+    "help": "Help",
     "settings": "Settings",
     "light_mode": "Light Mode",
     "dark_mode": "Dark Mode",
@@ -1407,5 +1408,26 @@
       "terms": "Terms of Service",
       "imprint": "Imprint"
     }
+  },
+  "help": {
+    "page_title": "Help & Documentation",
+    "page_subtitle": "Learn how to use GeoLyse to analyze, monitor, and optimize your university's Generative Engine Optimization (GEO).",
+    "search_placeholder": "Search documentation and FAQs...",
+    "search_clear": "Clear search",
+    "search_results_count": "{count} result(s) found",
+    "search_no_results_title": "No matching guides or questions found",
+    "search_no_results_desc": "Try searching with a different keyword or browse the categories below.",
+    "user_guide_title": "User Guide",
+    "faq_title": "Frequently Asked Questions (FAQ)",
+    "table_of_contents": "Table of Contents",
+    "category_filter_all": "All Categories",
+    "step_label": "Step",
+    "back_to_top": "Back to top",
+    "related_link_prefix": "Direct access:",
+    "filter_categories": "Filter by category",
+    "open_guide_section": "View related guide section",
+    "quick_links_title": "Quick Navigation",
+    "badge_guide": "Guide",
+    "badge_faq": "FAQ"
   }
 }
