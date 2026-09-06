@@ -29,6 +29,7 @@ from packages.core.db.models.PdfLlmChunkRun import PdfLlmChunkRun
 from packages.core.db.models.PdfLlmEvaluationRun import PdfLlmEvaluationRun
 from packages.core.db.models.PageContentEvaluationRun import PageContentEvaluationRun
 from packages.core.db.models.ProjectContentEvaluationRun import ProjectContentEvaluationRun
+from packages.core.db.models.PipelineRunContentEvaluation import PipelineRunContentEvaluation
 from packages.core.db.models.PdfDocument import PdfDocument, PdfDocumentStatus
 from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
 from packages.core.db.models.PipelineRun import PipelineRun
@@ -88,6 +89,7 @@ __all__ = [
     "PdfLlmEvaluationRun",
     "PageContentEvaluationRun",
     "ProjectContentEvaluationRun",
+    "PipelineRunContentEvaluation",
     "PipelineRun",
     "PipelineRunStage",
     "CompletionNotificationStatus",
