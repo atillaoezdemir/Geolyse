@@ -343,10 +343,14 @@ export function useDashboardLayoutEngine(
   scope: DashboardScope,
   scopeId: string = "default",
   containerRef?: React.RefObject<HTMLDivElement | null>,
+  layoutPreset?: UserWidgetItem[],
 ) {
   // A layout version makes deliberate default-layout improvements take effect once.
   const storageKey = `geolyse_layout_${scope}_${scopeId}${scope === "benchmark" ? "_v6" : ""}`;
-  const defaultLayout: UserWidgetItem[] = useMemo(() => DEFAULT_LAYOUTS[scope] || [], [scope]);
+  const defaultLayout: UserWidgetItem[] = useMemo(
+    () => (layoutPreset?.length ? layoutPreset : DEFAULT_LAYOUTS[scope] || []),
+    [layoutPreset, scope],
+  );
   const availableWidgets = useMemo(
     () => UNIFIED_WIDGET_CATALOG.filter((w) => w.scope === scope || w.scope === "all"),
     [scope],
