@@ -84,6 +84,20 @@ docker compose up --build
 The API container runs `alembic upgrade head` against `DATABASE_URL` automatically before
 starting Uvicorn, so a new checkout needs no database setup step.
 
+### Isolated local application database
+
+To test migrations or features without touching the shared hosted database, start Compose with
+the local database override instead:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+```
+
+It starts an `app-db` PostgreSQL container and routes only the API and worker containers to it.
+The `DATABASE_URL` in `.env` is not changed or used by those containers. A fresh local volume has
+no Alembic revision, so startup runs `alembic upgrade head`; no downgrade is involved. Create the
+local admin account once the API is ready using the command in [Create the single admin account](#create-the-single-admin-account).
+
 ---
 
 ## Before You Start: The Database Is Shared
