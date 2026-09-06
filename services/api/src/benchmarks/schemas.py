@@ -83,6 +83,10 @@ class BenchmarkMemberConfigUpdateDto(BaseModel):
     max_pdfs: Optional[int] = None
 
 
+class BenchmarkMemberAddDto(BaseModel):
+    project_id: UUID
+
+
 class BenchmarkClusterMemberDto(BaseModel):
     project_id: UUID
     name: str

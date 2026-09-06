@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from packages.core.db.models.AdminUser import AdminUser
 from packages.core.db.models.AuthSession import AuthSession
+from packages.core.db.models.CopilotConversation import CopilotConversation
+from packages.core.db.models.CopilotMessage import CopilotMessage, CopilotMessageRole
+from packages.core.db.models.CopilotPendingAction import CopilotActionStatus, CopilotPendingAction
 from packages.core.db.models.FormalReport import FormalReport, FormalReportLanguage, FormalReportStatus
 from packages.core.db.models.BenchmarkCluster import BenchmarkCluster
 from packages.core.db.models.BenchmarkClusterProject import BenchmarkClusterProject
@@ -49,6 +52,11 @@ from packages.core.pipeline_runs import (
 __all__ = [
     "AdminUser",
     "AuthSession",
+    "CopilotConversation",
+    "CopilotMessage",
+    "CopilotMessageRole",
+    "CopilotPendingAction",
+    "CopilotActionStatus",
     "FormalReport",
     "FormalReportLanguage",
     "FormalReportStatus",

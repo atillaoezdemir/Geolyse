@@ -95,6 +95,18 @@ export function deleteBenchmarkCluster(clusterId: string): Promise<void> {
   });
 }
 
+export function addBenchmarkMember(clusterId: string, projectId: string): Promise<BenchmarkClusterMember> {
+  return apiJson<BenchmarkClusterMember>(`/benchmarks/${clusterId}/members`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ project_id: projectId }),
+  });
+}
+
+export function removeBenchmarkMember(clusterId: string, projectId: string): Promise<void> {
+  return apiJson<void>(`/benchmarks/${clusterId}/members/${projectId}`, { method: "DELETE" });
+}
+
 export function getBenchmarkAnalytics(clusterId: string): Promise<BenchmarkClusterAnalytics> {
   return apiJson<BenchmarkClusterAnalytics>(`/benchmarks/${clusterId}/analytics`);
 }

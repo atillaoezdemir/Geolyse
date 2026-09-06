@@ -13,6 +13,7 @@ from packages.core.db.models.BenchmarkPreset import BenchmarkPreset
 from packages.core.db.models.BenchmarkPresetProject import BenchmarkPresetProject
 from packages.core.db.models.Project import Project
 from packages.core.db.repositories.BenchmarkClusterRepository import BenchmarkClusterRepository
+from packages.core.db.repositories.ProjectRepository import ProjectRepository
 from packages.core.curriculum_data import get_curriculum_signal_for_domain
 from services.api.src.benchmarks.schemas import (
     BenchmarkClusterAnalyticsDto,
@@ -444,7 +445,6 @@ def update_benchmark_member_config(
         if not member_row:
             raise ValueError("Project is not a member of this benchmark cluster")
 
-        project = member_row.project
         if dto.website_url is not None:
             member_row.website_url = dto.website_url.strip()
         if dto.include_path_prefixes is not None:
@@ -462,21 +462,46 @@ def update_benchmark_member_config(
 
         session.flush()
 
-        return BenchmarkClusterMemberDto(
-            project_id=project.id,
-            name=project.name,
-            domain=project.domain,
-            website_url=member_row.website_url or project.website_url,
-            role=member_row.role,
-            sort_order=member_row.sort_order,
-            sitemap_url=member_row.sitemap_url or project.sitemap_url,
-            include_path_prefixes=member_row.include_path_prefixes or ["/"],
-            exclude_path_prefixes=member_row.exclude_path_prefixes or [],
-            allowed_hosts=member_row.allowed_hosts or [project.domain],
-            max_urls=member_row.max_urls or 25,
-            max_depth=member_row.max_depth or 3,
-            max_pdfs=member_row.max_pdfs or 5,
+        return _member_dto(member_row)
+
+
+def add_benchmark_member(cluster_id: UUID, project_id: UUID) -> BenchmarkClusterMemberDto:
+    """Add a project as a competitor, preserving shared project data."""
+    with get_session() as session:
+        cluster = BenchmarkClusterRepository.get_cluster_by_id(session, cluster_id)
+        if cluster is None:
+            raise ValueError("Benchmark cluster not found")
+        project = ProjectRepository.find_by_id(session, project_id)
+        if project is None:
+            raise ValueError("Project not found")
+        existing = next((member for member in cluster.projects if member.project_id == project_id), None)
+        if existing is not None:
+            return _member_dto(existing)
+        next_order = max((member.sort_order for member in cluster.projects), default=-1) + 1
+        member = BenchmarkClusterRepository.add_project(
+            session,
+            cluster_id=cluster_id,
+            project_id=project_id,
+            role="competitor",
+            sort_order=next_order,
         )
+        return _member_dto(member)
+
+
+def remove_benchmark_member(cluster_id: UUID, project_id: UUID) -> bool:
+    """Remove only a competitor membership; never delete the project itself."""
+    with get_session() as session:
+        cluster = BenchmarkClusterRepository.get_cluster_by_id(session, cluster_id)
+        if cluster is None:
+            raise ValueError("Benchmark cluster not found")
+        member = next((item for item in cluster.projects if item.project_id == project_id), None)
+        if member is None:
+            raise ValueError("Project is not a member of this benchmark cluster")
+        if member.role == "primary":
+            raise ValueError("The primary project cannot be removed from a benchmark cluster")
+        if sum(item.role == "competitor" for item in cluster.projects) <= 1:
+            raise ValueError("A benchmark cluster must keep at least one competitor project")
+        return BenchmarkClusterRepository.remove_project(session, cluster_id, project_id)
 
 
 def create_benchmark_cluster(dto: BenchmarkClusterCreateDto) -> BenchmarkClusterDto:
@@ -484,30 +509,37 @@ def create_benchmark_cluster(dto: BenchmarkClusterCreateDto) -> BenchmarkCluster
         project_configs: list[dict[str, Any]] = []
 
         if dto.preset_key and not dto.projects:
-            preset = next((p for p in PRESET_TEMPLATES if p.preset_key == dto.preset_key), None)
-            if preset:
-                for idx, item in enumerate(preset.suggested_projects):
-                    proj = _ensure_project_exists(session, item)
+            template = next((p for p in PRESET_TEMPLATES if p.preset_key == dto.preset_key), None)
+            if template:
+                for idx, template_project in enumerate(template.suggested_projects):
+                    proj = _ensure_project_exists(session, template_project)
                     project_configs.append({
                         "project_id": proj.id,
-                        "role": item.role,
+                        "role": template_project.role,
                         "sort_order": idx,
-                        "website_url": item.website_url,
-                        "sitemap_url": item.sitemap_url,
-                        "include_path_prefixes": item.include_path_prefixes,
-                        "exclude_path_prefixes": item.exclude_path_prefixes,
-                        "allowed_hosts": item.allowed_hosts,
-                        "max_urls": item.max_urls,
-                        "max_depth": item.max_depth,
-                        "max_pdfs": item.max_pdfs,
+                        "website_url": template_project.website_url,
+                        "sitemap_url": template_project.sitemap_url,
+                        "include_path_prefixes": template_project.include_path_prefixes,
+                        "exclude_path_prefixes": template_project.exclude_path_prefixes,
+                        "allowed_hosts": template_project.allowed_hosts,
+                        "max_urls": template_project.max_urls,
+                        "max_depth": template_project.max_depth,
+                        "max_pdfs": template_project.max_pdfs,
                     })
         elif dto.saved_preset_id:
-            preset = session.get(BenchmarkPreset, dto.saved_preset_id)
-            if not preset:
+            saved_preset = session.get(BenchmarkPreset, dto.saved_preset_id)
+            if not saved_preset:
                 raise ValueError("Workspace preset not found")
-            dto.discipline = preset.discipline
-            for item in preset.projects:
-                project_configs.append(_member_scope_config(item.project_id, item, item.role, item.sort_order))
+            dto.discipline = saved_preset.discipline
+            for preset_project in saved_preset.projects:
+                project_configs.append(
+                    _member_scope_config(
+                        preset_project.project_id,
+                        preset_project,
+                        preset_project.role,
+                        preset_project.sort_order,
+                    )
+                )
         else:
             for idx, cfg in enumerate(dto.projects):
                 if cfg.project_id is not None:
@@ -758,23 +790,28 @@ def update_cluster_curriculum_signal(
         return CurriculumSignalDto(**sig_dict)
 
 
+def _member_dto(member: Any) -> BenchmarkClusterMemberDto:
+    project = member.project
+    return BenchmarkClusterMemberDto(
+        project_id=project.id,
+        name=project.name,
+        domain=project.domain,
+        website_url=member.website_url or project.website_url,
+        role=member.role,
+        sort_order=member.sort_order,
+        sitemap_url=member.sitemap_url or project.sitemap_url,
+        include_path_prefixes=member.include_path_prefixes or ["/"],
+        exclude_path_prefixes=member.exclude_path_prefixes or [],
+        allowed_hosts=member.allowed_hosts or [project.domain],
+        max_urls=member.max_urls or 25,
+        max_depth=member.max_depth or 3,
+        max_pdfs=member.max_pdfs or 5,
+    )
+
+
 def _build_cluster_dto(cluster: BenchmarkCluster) -> BenchmarkClusterDto:
     members = [
-        BenchmarkClusterMemberDto(
-            project_id=cp.project.id,
-            name=cp.project.name,
-            domain=cp.project.domain,
-            website_url=cp.website_url or cp.project.website_url,
-            role=cp.role,
-            sort_order=cp.sort_order,
-            sitemap_url=cp.sitemap_url or cp.project.sitemap_url,
-            include_path_prefixes=cp.include_path_prefixes or ["/"],
-            exclude_path_prefixes=cp.exclude_path_prefixes or [],
-            allowed_hosts=cp.allowed_hosts or [cp.project.domain],
-            max_urls=cp.max_urls or 25,
-            max_depth=cp.max_depth or 3,
-            max_pdfs=cp.max_pdfs or 5,
-        )
+        _member_dto(cp)
         for cp in cluster.projects
     ]
 

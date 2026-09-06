@@ -60,7 +60,13 @@ export function BenchmarkSummaryWidget({ context }: { context: WorkspaceContextD
             </button>
           </div>
         ) : benchmarks?.length ? (
-          <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 auto-rows-fr">
+          <div
+            className={
+              benchmarks.length === 1
+                ? "grid grid-cols-1 auto-rows-fr"
+                : "grid grid-cols-1 gap-3 auto-rows-fr sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+            }
+          >
             {benchmarks.map((cluster) => (
               <BenchmarkClusterCard cluster={cluster} locale={locale} key={cluster.id} />
             ))}

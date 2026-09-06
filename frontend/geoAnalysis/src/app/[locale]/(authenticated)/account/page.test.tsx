@@ -153,19 +153,17 @@ describe("AccountPage", () => {
 
   it("validates the password form before calling the API", async () => {
     render(<AccountPage />);
-    await userEvent.click(screen.getByRole("button", { name: "change_password" }));
     await userEvent.type(screen.getByLabelText("current_password"), "current password");
     await userEvent.type(screen.getByLabelText("new_password"), "too-short");
     await userEvent.type(screen.getByLabelText("confirm_password"), "too-short");
-    await userEvent.click(screen.getByRole("button", { name: "update_password" }));
 
-    expect(await screen.findByText("password_length_error")).toBeDefined();
+    const updateBtn = screen.getByRole("button", { name: "update_password" }) as HTMLButtonElement;
+    expect(updateBtn.disabled).toBe(true);
     expect(mocks.changePassword).not.toHaveBeenCalled();
   });
 
   it("updates password requirements while the user types", async () => {
     render(<AccountPage />);
-    await userEvent.click(screen.getByRole("button", { name: "change_password" }));
     const update = screen.getByRole("button", { name: "update_password" }) as HTMLButtonElement;
     expect(update.disabled).toBe(true);
 
@@ -183,7 +181,6 @@ describe("AccountPage", () => {
     mocks.changePassword.mockResolvedValue(undefined);
     mocks.logout.mockResolvedValue(undefined);
     render(<AccountPage />);
-    await userEvent.click(screen.getByRole("button", { name: "change_password" }));
     await userEvent.type(screen.getByLabelText("current_password"), "current password");
     await userEvent.type(screen.getByLabelText("new_password"), "a brand new secure password");
     await userEvent.type(

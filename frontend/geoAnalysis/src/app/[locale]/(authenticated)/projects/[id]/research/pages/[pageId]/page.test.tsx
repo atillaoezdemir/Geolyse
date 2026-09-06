@@ -34,8 +34,17 @@ vi.mock("@/hooks/use-resource", () => ({ useResource: () => { mocks.useResourceC
 vi.mock("@/api/reports", () => ({ getProjectReportPageDetail: vi.fn(), getProjectReportPdfDetail: vi.fn() }));
 vi.mock("@/api/pipelines", () => ({ listProjectPipelineRuns: vi.fn() }));
 
+class MockIntersectionObserver {
+  observe = vi.fn();
+  unobserve = vi.fn();
+  disconnect = vi.fn();
+}
+
 describe("PageDetailPage", () => {
-  beforeEach(() => { mocks.useResourceCall = 0; });
+  beforeEach(() => {
+    mocks.useResourceCall = 0;
+    window.IntersectionObserver = MockIntersectionObserver as unknown as typeof IntersectionObserver;
+  });
   afterEach(cleanup);
 
   it("renders sticky section links and opens a single evidence dialog", async () => {

@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 interface CustomizableDashboardProps<S extends DashboardScope> {
   scope: S;
   scopeId?: string;
+  layoutPreset?: UserWidgetItem[];
   contextData: DashboardContextMap[S];
   headerExtra?: React.ReactNode;
   className?: string;
@@ -24,6 +25,7 @@ interface CustomizableDashboardProps<S extends DashboardScope> {
 export function CustomizableDashboard<S extends DashboardScope>({
   scope,
   scopeId = "default",
+  layoutPreset,
   contextData,
   headerExtra,
   className,
@@ -47,7 +49,7 @@ export function CustomizableDashboard<S extends DashboardScope>({
     canvasHeight,
     gridMath,
     maxRow,
-  } = useDashboardLayoutEngine(scope, scopeId, containerRef);
+  } = useDashboardLayoutEngine(scope, scopeId, containerRef, layoutPreset);
 
   const isControlled = externalIsEditMode !== undefined;
   const isEditMode = isControlled ? externalIsEditMode : internalIsEditMode;
