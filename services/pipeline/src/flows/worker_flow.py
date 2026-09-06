@@ -45,7 +45,9 @@ async def worker_flow(
             pending_url_ids = [url.id for url in (URLRepository.find_by_id(session, item) for item in url_ids) if url is not None and url.project_id == resolved_project_id]
         else:
             included_urls = {rule.url for rule in ProjectUrlScopeRuleRepository.find_by_project(session, resolved_project_id) if rule.rule_type == ProjectUrlScopeRuleType.INCLUDE}
-            pending = URLRepository.find_pending_urls(session=session, project_id=resolved_project_id, limit=None)
+            pending = URLRepository.find_pending_urls(
+                session=session, project_id=resolved_project_id, limit=None
+            )
             pending.sort(key=lambda item: (item.url not in included_urls, item.created_at))
             pending_url_ids = [item.id for item in pending[:limit]]
 

@@ -16,11 +16,14 @@ from services.api.src.project.router import router as project_router
 from services.api.src.reports.router import router as reports_router
 from services.api.src.tasks.router import router as tasks_router
 from services.api.src.benchmarks.router import router as benchmarks_router
+from services.api.src.copilot.router import router as copilot_router
+from services.api.src.copilot.services import validate_help_catalog
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     get_auth_settings()
+    validate_help_catalog()
     yield
 
 
@@ -59,4 +62,4 @@ app.include_router(llm_router, dependencies=protected)
 app.include_router(pipelines_router, dependencies=protected)
 app.include_router(tasks_router, dependencies=protected)
 app.include_router(benchmarks_router, dependencies=protected)
-
+app.include_router(copilot_router, dependencies=protected)
