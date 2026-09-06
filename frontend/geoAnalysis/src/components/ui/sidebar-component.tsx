@@ -10,6 +10,7 @@ import {
   FileSearch,
   FolderKanban,
   Globe2,
+  HelpCircle,
   History,
   LogOut,
   Moon,
@@ -102,8 +103,8 @@ export default function Sidebar({ locale }: { locale: string }) {
   const routeProjectId = routeProjectCandidate === "new" ? null : routeProjectCandidate;
   const de = locale === "de";
   const labels = de
-    ? { dashboard: "Übersicht", projects: "Projekte", benchmarks: "Benchmarks", workspace: "Projektbereich", overview: "Projekt-Dashboard", research: "Recherche", recommendations: "Empfehlungen", history: "Analyseverlauf", settings: "Einstellungen", logout: "Abmelden", theme: "Darstellung", selectProject: "Projekt auswählen", noProjects: "Noch keine Projekte verfügbar", searchProjects: "Projekte oder Domains suchen", viewAllProjects: "Alle Projekte", newProject: "Neues Projekt", noMatches: "Keine passenden Projekte", active: "Aktiv", inactive: "Inaktiv", archived: "Archiviert", clearSearch: "Leeren", closeProjectSelector: "Projektauswahl schließen", loadingProjects: "Projekte werden geladen…", searchHint: "Versuchen Sie es mit einem anderen Suchbegriff", deleteProject: "Projekt löschen" }
-    : { dashboard: "Dashboard", projects: "Projects", benchmarks: "Benchmarks", workspace: "Project workspace", overview: "Project dashboard", research: "Research", recommendations: "Recommendations", history: "Analysis history", settings: "Settings", logout: "Sign out", theme: "Appearance", selectProject: "Select project", noProjects: "No projects are available yet", searchProjects: "Search projects or domains", viewAllProjects: "View all projects", newProject: "New project", noMatches: "No matching projects", active: "Active", inactive: "Inactive", archived: "Archived", clearSearch: "Clear", closeProjectSelector: "Close project selector", loadingProjects: "Loading projects…", searchHint: "Try searching with a different term", deleteProject: "Delete project" };
+    ? { dashboard: "Übersicht", projects: "Projekte", benchmarks: "Benchmarks", help: "Hilfe & Anleitung", workspace: "Projektbereich", overview: "Projekt-Dashboard", research: "Recherche", recommendations: "Empfehlungen", history: "Analyseverlauf", settings: "Einstellungen", logout: "Abmelden", theme: "Darstellung", selectProject: "Projekt auswählen", noProjects: "Noch keine Projekte verfügbar", searchProjects: "Projekte oder Domains suchen", viewAllProjects: "Alle Projekte", newProject: "Neues Projekt", noMatches: "Keine passenden Projekte", active: "Aktiv", inactive: "Inaktiv", archived: "Archiviert", clearSearch: "Leeren", closeProjectSelector: "Projektauswahl schließen", loadingProjects: "Projekte werden geladen…", searchHint: "Versuchen Sie es mit einem anderen Suchbegriff", deleteProject: "Projekt löschen" }
+    : { dashboard: "Dashboard", projects: "Projects", benchmarks: "Benchmarks", help: "Help & Guide", workspace: "Project workspace", overview: "Project dashboard", research: "Research", recommendations: "Recommendations", history: "Analysis history", settings: "Settings", logout: "Sign out", theme: "Appearance", selectProject: "Select project", noProjects: "No projects are available yet", searchProjects: "Search projects or domains", viewAllProjects: "View all projects", newProject: "New project", noMatches: "No matching projects", active: "Active", inactive: "Inactive", archived: "Archived", clearSearch: "Clear", closeProjectSelector: "Close project selector", loadingProjects: "Loading projects…", searchHint: "Try searching with a different term", deleteProject: "Delete project" };
 
   const [fullName, setFullName] = useState<string>(getInitialFullName);
 
@@ -435,6 +436,13 @@ export default function Sidebar({ locale }: { locale: string }) {
               label={labels.benchmarks}
               icon={Scale}
               active={pathname.startsWith(`/${locale}/benchmarks`)}
+              collapsed={!isExpanded}
+            />
+            <SidebarLink
+              href={`/${locale}/help`}
+              label={labels.help}
+              icon={HelpCircle}
+              active={pathname.startsWith(`/${locale}/help`)}
               collapsed={!isExpanded}
             />
 

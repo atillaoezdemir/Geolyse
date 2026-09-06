@@ -32,6 +32,7 @@
     "integrations": "Integrationen",
     "billing": "Abrechnung",
     "support": "Support",
+    "help": "Hilfe",
     "settings": "Einstellungen",
     "light_mode": "Heller Modus",
     "dark_mode": "Dunkler Modus",
@@ -1223,7 +1224,7 @@
     "source_html_pdf": "HTML- + PDF-Evaluierung",
     "source_html": "HTML-Evaluierung",
     "source_unavailable": "Keine nutzbare Evaluierung",
-    "dimensions": "Dimensionen",
+    "dimensions": "Dimensions",
     "relationships": "Beziehungen",
     "sentences": "Sätze"
   },
@@ -1407,5 +1408,26 @@
       "terms": "Nutzungsbedingungen",
       "imprint": "Impressum"
     }
+  },
+  "help": {
+    "page_title": "Hilfe & Dokumentation",
+    "page_subtitle": "Erfahren Sie, wie Sie mit GeoLyse die Auffindbarkeit Ihrer Hochschule in generativen KI-Suchmaschinen analysieren und optimieren.",
+    "search_placeholder": "Dokumentation und FAQs durchsuchen...",
+    "search_clear": "Suche löschen",
+    "search_results_count": "{count} Ergebnis(se) gefunden",
+    "search_no_results_title": "Keine passenden Anleitungen oder Fragen gefunden",
+    "search_no_results_desc": "Versuchen Sie einen anderen Suchbegriff oder stöbern Sie in den Kategorien.",
+    "user_guide_title": "Benutzerhandbuch",
+    "faq_title": "Häufig gestellte Fragen (FAQ)",
+    "table_of_contents": "Auf dieser Seite",
+    "category_filter_all": "Alle Kategorien",
+    "step_label": "Schritt",
+    "back_to_top": "Nach oben",
+    "related_link_prefix": "Direktaufruf:",
+    "filter_categories": "Nach Kategorie filtern",
+    "open_guide_section": "Passenden Abschnitt im Leitfaden ansehen",
+    "quick_links_title": "Schnellnavigation",
+    "badge_guide": "Leitfaden",
+    "badge_faq": "FAQ"
   }
 }
