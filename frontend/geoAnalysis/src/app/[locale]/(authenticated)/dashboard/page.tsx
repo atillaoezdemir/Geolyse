@@ -7,8 +7,8 @@ import {
   Scale,
 } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 
 import { getWorkspaceOverview } from "@/api/reports";
@@ -17,6 +17,7 @@ import type { BenchmarkCluster, WorkspaceOverview } from "@/api/types";
 import { ResourceState } from "@/components/project/resource-state";
 import { CustomizableDashboard } from "@/components/dashboard-custom";
 import { useResource } from "@/hooks/use-resource";
+import { shouldOpenDashboardCustomizer } from "./dashboard-customizer-query";
 
 type DashboardCopy = {
   analysisActive: string;
@@ -66,7 +67,16 @@ type DashboardCopy = {
 };
 
 export default function DashboardPage() {
+  return (
+    <Suspense fallback={<ResourceState loading error={null} />}>
+      <DashboardPageContent />
+    </Suspense>
+  );
+}
+
+function DashboardPageContent() {
   const { locale } = useParams<{ locale: string }>();
+  const searchParams = useSearchParams();
   const t = useTranslations("workspace_dashboard");
   const loadOverview = useCallback(() => getWorkspaceOverview(), []);
   const overview = useResource<WorkspaceOverview>(loadOverview, true, "workspace-overview");
@@ -124,11 +134,26 @@ export default function DashboardPage() {
     return <ResourceState loading={false} error={overview.error || copy.loadError} onRetry={overview.reload} />;
   }
 
-  return <Dashboard data={overview.data} locale={locale} copy={copy} benchmarks={benchmarks.data?.clusters ?? null} benchmarksLoading={benchmarks.isLoading} benchmarksError={benchmarks.error} onRetryBenchmarks={benchmarks.reload} />;
+  return (
+    <Dashboard
+      data={overview.data}
+      locale={locale}
+      copy={copy}
+      benchmarks={benchmarks.data?.clusters ?? null}
+      benchmarksLoading={benchmarks.isLoading}
+      benchmarksError={benchmarks.error}
+      onRetryBenchmarks={benchmarks.reload}
+      openCustomizer={shouldOpenDashboardCustomizer(searchParams.get("customize"))}
+    />
+  );
 }
 
-function Dashboard({ data, locale, copy, benchmarks, benchmarksLoading, benchmarksError, onRetryBenchmarks }: { data: WorkspaceOverview; locale: string; copy: DashboardCopy; benchmarks: BenchmarkCluster[] | null; benchmarksLoading: boolean; benchmarksError: string | null; onRetryBenchmarks: () => void }) {
-  const [isEditing, setIsEditing] = useState(false);
+function Dashboard({ data, locale, copy, benchmarks, benchmarksLoading, benchmarksError, onRetryBenchmarks, openCustomizer }: { data: WorkspaceOverview; locale: string; copy: DashboardCopy; benchmarks: BenchmarkCluster[] | null; benchmarksLoading: boolean; benchmarksError: string | null; onRetryBenchmarks: () => void; openCustomizer: boolean }) {
+  const [isEditing, setIsEditing] = useState(openCustomizer);
+
+  useEffect(() => {
+    setIsEditing(openCustomizer);
+  }, [openCustomizer]);
 
   return (
     <div className="w-full space-y-6 pb-10">
