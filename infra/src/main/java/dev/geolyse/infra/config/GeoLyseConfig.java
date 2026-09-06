@@ -112,7 +112,7 @@ public final class GeoLyseConfig {
                 positiveInt(properties, "prefectWorker.memoryMiB", 2048);
 
         this.geminiModel =
-                stringValue(properties, "gemini.model", "gemini-2.5-flash-lite");
+                stringValue(properties, "gemini.model", "gemini-3.1-flash-lite");
 
         this.corsAllowedOrigins =
                 stringValue(properties, "cors.allowedOrigins", "*");
