@@ -218,6 +218,22 @@ def remove_project_url(project_id: UUID, url_id: UUID) -> ProjectUrlScopeMutatio
         return ProjectUrlScopeMutationDto(scope=scope)
 
 
+def exclude_project_url(project_id: UUID, url_id: UUID) -> ProjectUrlScopeMutationDto:
+    """Exclude a URL from future crawling without deleting the URL or its findings."""
+    with get_session() as session:
+        url_obj = URLRepository.find_by_id(session, url_id)
+        if url_obj is None or url_obj.project_id != project_id:
+            raise ProjectUrlScopeError("URL not found")
+        ProjectUrlScopeRuleRepository.upsert(session, project_id, url_obj.url, ProjectUrlScopeRuleType.EXCLUDE)
+        scope = ProjectUrlScopeDto(
+            rules=[
+                ProjectUrlScopeRuleDto.from_model(rule)
+                for rule in ProjectUrlScopeRuleRepository.find_by_project(session, project_id)
+            ]
+        )
+        return ProjectUrlScopeMutationDto(scope=scope)
+
+
 def restore_project_url_exclusion(project_id: UUID, rule_id: UUID) -> ProjectUrlScopeMutationDto:
     with get_session() as session:
         rule = next((item for item in ProjectUrlScopeRuleRepository.find_by_project(session, project_id) if item.id == rule_id), None)

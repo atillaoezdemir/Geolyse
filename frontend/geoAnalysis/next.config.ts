@@ -6,6 +6,7 @@ const projectRoot = process.cwd();
 
 const nextConfig: NextConfig = {
   outputFileTracingRoot: projectRoot,
+  transpilePackages: ["react-markdown", "remark-gfm"],
   turbopack: {
     root: projectRoot,
   },

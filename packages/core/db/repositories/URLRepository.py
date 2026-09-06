@@ -72,14 +72,15 @@ class URLRepository(BaseRepository[URL]):
     def find_pending_urls(
         session: Session,
         project_id: UUID,
-        limit: int = 20,
+        limit: int | None = 20,
     ) -> list[URL]:
         stmt: Select[tuple[URL]] = (
             select(URL)
             .where(URL.project_id == project_id)
             .where(URL.status == URLStatus.PENDING)
-            .limit(limit)
         )
+        if limit is not None:
+            stmt = stmt.limit(limit)
 
         return list(session.scalars(stmt).all())
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -37,6 +37,7 @@ export default function NewBenchmarkPage() {
   const router = useRouter();
   const isDe = locale === "de";
   const presetT = useTranslations("benchmark_presets");
+  const copilotT = useTranslations("copilot");
 
   const presetsResource = useResource(listBenchmarkPresets, true);
   const projectsResource = useResource(listProjects, true);
@@ -95,12 +96,23 @@ export default function NewBenchmarkPage() {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [copilotDraft, setCopilotDraft] = useState(false);
 
   const allProjects = useMemo(() => projectsResource.data || [], [projectsResource.data]);
   const presets = useMemo(() => (presetsResource.data || []).filter((preset) => preset.discipline === discipline), [presetsResource.data, discipline]);
   const activePreset = useMemo(() => presets.find((p) => p.preset_key === selectedPresetKey) || presets[0], [presets, selectedPresetKey]);
 
   const effectivePrimaryProjectId = primaryProjectId || (allProjects[0]?.id ?? "");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const primaryId = params.get("primary_project_id");
+    if (params.get("copilot") !== "1" || params.get("mode") !== "custom" || !primaryId) return;
+    if (!allProjects.some((project) => project.id === primaryId)) return;
+    setMode("custom");
+    setPrimaryProjectId(primaryId);
+    setCopilotDraft(true);
+  }, [allProjects]);
 
   const toggleCompetitor = (projId: string) => {
     setCompetitorProjectIds((prev) =>
@@ -289,6 +301,12 @@ export default function NewBenchmarkPage() {
             : "Set up a multi-university benchmark study to compare GEO scorecards, criteria, and core program pages."}
         </p>
       </header>
+
+      {copilotDraft && (
+        <p className="rounded-2xl border border-primary/25 bg-primary/5 px-4 py-3 text-sm text-primary">
+          {copilotT("benchmark_draft_notice")}
+        </p>
+      )}
 
       {/* Mode Selector Tabs */}
       <div className="grid grid-cols-2 gap-3 rounded-2xl border bg-muted/30 p-1.5">

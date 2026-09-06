@@ -13,7 +13,13 @@ venv/
 .env.*
 !.env.example
 
-
+docs/
+!docs/
+!docs/brochure/
+!docs/brochure/README.md
+!docs/brochure/geolyse-flyer-de.html
+!docs/brochure/geolyse-flyer-de.css
+!docs/brochure/geolyse-flyer-de.pdf
 *.log
 
 

@@ -29,6 +29,26 @@ class ProjectCrawlSettings(Protocol):
     concurrency_limit: int
 
 
+@dataclass
+class _ScopedProjectCrawlSettings:
+    """Typed one-run settings adapter used for a non-persistent override."""
+
+    domain: str
+    allowed_hosts: list[str]
+    include_path_prefixes: list[str]
+    exclude_path_prefixes: list[str]
+    max_urls: int
+    max_depth: int
+    max_pdfs: int
+    max_pdfs_per_page: int
+    respect_robots_txt: bool
+    request_timeout: int
+    retry_count: int
+    concurrency_limit: int
+    website_url: str | None = None
+    base_url: str | None = None
+
+
 @dataclass(frozen=True)
 class ProjectCrawlConfig:
     allowed_hosts: tuple[str, ...]
@@ -114,16 +134,26 @@ class ProjectCrawlConfig:
         if not override:
             return cls.from_project(project)
 
-        class ScopedProject:
-            pass
+        def value(name: str, default: Any) -> Any:
+            candidate = override.get(name, getattr(project, name, default))
+            return default if candidate is None else candidate
 
-        scoped = ScopedProject()
-        for name in (
-            "domain", "allowed_hosts", "include_path_prefixes", "exclude_path_prefixes",
-            "max_urls", "max_depth", "max_pdfs", "max_pdfs_per_page", "respect_robots_txt",
-            "request_timeout", "retry_count", "concurrency_limit", "website_url", "base_url",
-        ):
-            setattr(scoped, name, override.get(name, getattr(project, name, None)))
+        scoped = _ScopedProjectCrawlSettings(
+            domain=str(value("domain", "")),
+            allowed_hosts=list(value("allowed_hosts", [])),
+            include_path_prefixes=list(value("include_path_prefixes", ["/"])),
+            exclude_path_prefixes=list(value("exclude_path_prefixes", [])),
+            max_urls=int(value("max_urls", DEFAULT_MAX_URLS)),
+            max_depth=int(value("max_depth", DEFAULT_MAX_DEPTH)),
+            max_pdfs=int(value("max_pdfs", DEFAULT_MAX_PDFS)),
+            max_pdfs_per_page=int(value("max_pdfs_per_page", DEFAULT_MAX_PDFS_PER_PAGE)),
+            respect_robots_txt=bool(value("respect_robots_txt", True)),
+            request_timeout=int(value("request_timeout", DEFAULT_REQUEST_TIMEOUT_SECONDS)),
+            retry_count=int(value("retry_count", DEFAULT_RETRY_COUNT)),
+            concurrency_limit=int(value("concurrency_limit", DEFAULT_CONCURRENCY_LIMIT)),
+            website_url=value("website_url", None),
+            base_url=value("base_url", None),
+        )
         return cls.from_project(scoped)
 
 

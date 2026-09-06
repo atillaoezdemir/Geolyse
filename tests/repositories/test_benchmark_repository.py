@@ -124,8 +124,12 @@ class TestBenchmarkClusterRepository:
             name="E-Commerce", discipline="ecommerce",
             project_configs=[{"project_id": project.id, "role": "primary", "include_path_prefixes": ["/ecommerce"], "max_pdfs": 7}],
         )
-        first_member = BenchmarkClusterRepository.get_cluster_by_id(db_session, first.id).projects[0]
-        second_member = BenchmarkClusterRepository.get_cluster_by_id(db_session, second.id).projects[0]
+        first_cluster = BenchmarkClusterRepository.get_cluster_by_id(db_session, first.id)
+        second_cluster = BenchmarkClusterRepository.get_cluster_by_id(db_session, second.id)
+        assert first_cluster is not None
+        assert second_cluster is not None
+        first_member = first_cluster.projects[0]
+        second_member = second_cluster.projects[0]
         assert first_member.include_path_prefixes == ["/informatik"]
         assert second_member.include_path_prefixes == ["/ecommerce"]
         assert project.include_path_prefixes == ["/global"]
@@ -249,4 +253,3 @@ class TestBenchmarkClusterRepository:
         assert duel["primary_page"]["score"] == 90.0
         assert duel["competitor_page"]["score"] == 70.0
         assert duel["winner"] == "primary"
-

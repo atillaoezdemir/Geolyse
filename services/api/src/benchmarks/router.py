@@ -12,6 +12,7 @@ from services.api.src.benchmarks.schemas import (
     BenchmarkClusterDto,
     BenchmarkClusterListDto,
     BenchmarkClusterMemberDto,
+    BenchmarkMemberAddDto,
     BenchmarkMemberConfigUpdateDto,
     BenchmarkPageMatchCreateDto,
     BenchmarkPresetTemplateDto,
@@ -22,6 +23,7 @@ from services.api.src.benchmarks.schemas import (
 )
 from services.api.src.benchmarks.services import (
     create_benchmark_cluster,
+    add_benchmark_member,
     delete_benchmark_cluster,
     get_benchmark_analytics,
     get_benchmark_cluster,
@@ -34,6 +36,7 @@ from services.api.src.benchmarks.services import (
     save_cluster_page_match,
     trigger_cluster_pipeline_analysis,
     update_benchmark_member_config,
+    remove_benchmark_member,
     update_benchmark_cluster,
     update_cluster_curriculum_signal,
 )
@@ -143,6 +146,31 @@ def update_cluster_member_config(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.post("/{cluster_id}/members", response_model=BenchmarkClusterMemberDto, status_code=status.HTTP_201_CREATED)
+def post_benchmark_member(
+    cluster_id: UUID,
+    payload: BenchmarkMemberAddDto,
+) -> BenchmarkClusterMemberDto:
+    try:
+        return add_benchmark_member(cluster_id, payload.project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+
+@router.delete("/{cluster_id}/members/{project_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
+def delete_benchmark_member(
+    cluster_id: UUID,
+    project_id: UUID,
+) -> Response:
+    try:
+        removed = remove_benchmark_member(cluster_id, project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if not removed:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Benchmark member not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/{cluster_id}/curriculum-matrix", response_model=CurriculumMatrixResponseDto)

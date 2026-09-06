@@ -847,3 +847,107 @@ export interface CurriculumSignalUpdateInput {
   accreditation?: string;
   geo_positioning_summary?: string;
 }
+
+// ==========================================
+// Copilot Chat & Assistant Types
+// ==========================================
+
+export type CopilotSourceType = "help_article" | "project_data";
+
+export interface CopilotSource {
+  type: CopilotSourceType;
+  id?: string | null;
+  title: string;
+}
+
+export interface CopilotNavigationAction {
+  id: string;
+  label: string;
+  href: string;
+}
+
+export type CopilotActionStatus =
+  | "offered"
+  | "confirmed"
+  | "cancelled"
+  | "expired"
+  | "failed"
+  | "succeeded";
+
+export interface CopilotPendingAction {
+  id: string;
+  action_type: string;
+  description: string;
+  expires_at: string;
+  confirmation_token: string;
+  status: CopilotActionStatus | string;
+  preview?: CopilotActionPreview | null;
+}
+
+export interface CopilotActionPreview {
+  title: string;
+  target: string;
+  changes: string[];
+  impact: string;
+  reversible: boolean;
+  may_start_processing: boolean;
+  follow_up_href?: string | null;
+}
+
+export interface CopilotMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  sources: CopilotSource[];
+  actions: CopilotNavigationAction[];
+  suggested_prompts: string[];
+  pending_action?: CopilotPendingAction | null;
+  model?: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  estimated_cost?: number | string | null;
+  cost_currency?: string | null;
+  created_at: string;
+}
+
+export interface CopilotConversation {
+  id: string;
+  project_id: string | null;
+  locale: string;
+  summary?: string | null;
+  last_message_at?: string | null;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface CopilotConversationDetail extends CopilotConversation {
+  messages: CopilotMessage[];
+}
+
+export interface CopilotConversationCreateInput {
+  project_id?: string | null;
+  locale?: string;
+}
+
+export interface CopilotConversationUpdateInput {
+  summary: string;
+}
+
+export interface CopilotPageContext {
+  screen_type: string;
+  screen_title: string;
+  screen_param?: string | null;
+  project_name?: string | null;
+}
+
+export interface CopilotMessageCreateInput {
+  content: string;
+  page_context?: CopilotPageContext;
+}
+
+export interface CopilotActionResult {
+  action_id: string;
+  status: string;
+  result: Record<string, unknown>;
+}

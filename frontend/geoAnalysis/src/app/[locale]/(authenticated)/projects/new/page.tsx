@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Bot, FileText, Globe2, HelpCircle, Save, Settings2 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -39,6 +39,38 @@ export default function NewProjectPage() {
   });
   const [pending, setPending] = useState<"draft" | "start" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [copilotDraft, setCopilotDraft] = useState(false);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("copilot") !== "1") return;
+    const validUrl = (value: string | null) => {
+      if (!value) return "";
+      try {
+        const parsed = new URL(value);
+        return ["http:", "https:"].includes(parsed.protocol) ? parsed.toString() : "";
+      } catch {
+        return "";
+      }
+    };
+    const boundedNumber = (key: string, fallback: number, min: number, max: number) => {
+      const value = Number(params.get(key));
+      return Number.isInteger(value) && value >= min && value <= max ? value : fallback;
+    };
+    setForm((current) => ({
+      ...current,
+      name: params.get("name")?.trim().slice(0, 255) || current.name,
+      website_url: validUrl(params.get("website_url")) || current.website_url,
+      sitemap_url: validUrl(params.get("sitemap_url")) || current.sitemap_url,
+      keywords: params.get("keywords")?.slice(0, 1_000) || current.keywords,
+      allowed_hosts: params.get("allowed_hosts")?.slice(0, 1_000) || current.allowed_hosts,
+      include_path_prefixes: params.get("include_path_prefixes")?.slice(0, 1_000) || current.include_path_prefixes,
+      exclude_path_prefixes: params.get("exclude_path_prefixes")?.slice(0, 1_000) || current.exclude_path_prefixes,
+      max_urls: boundedNumber("max_urls", current.max_urls, 1, 100_000),
+      max_depth: boundedNumber("max_depth", current.max_depth, 0, 100),
+      max_pdfs: boundedNumber("max_pdfs", current.max_pdfs, 0, 10_000),
+    }));
+    setCopilotDraft(true);
+  }, []);
   const suggestedName = useMemo(() => {
     try {
       return new URL(form.website_url).hostname.replace(/^www\./, "").split(".")[0]?.replace(/[-_]/g, " ") ?? "";
@@ -103,6 +135,7 @@ export default function NewProjectPage() {
         </div>
         <div className="rounded-2xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-primary"><Bot className="mr-2 inline" size={16} />GEOlyse</div>
       </header>
+      {copilotDraft && <p className="rounded-2xl border border-primary/25 bg-primary/5 px-4 py-3 text-sm text-primary">{t("copilot_draft")}</p>}
 
       <div className="grid gap-6 xl:grid-cols-2">
         <Section icon={Globe2} title={t("identity_title")}>

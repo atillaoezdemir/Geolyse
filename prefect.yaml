@@ -51,3 +51,19 @@ deployments:
       - interval: 60
         timezone: UTC
         active: true
+  - name: copilot-retention
+    version: "1"
+    tags:
+      - geolyse
+      - copilot-maintenance
+    description: Removes expired Copilot conversations and their cascaded messages/actions.
+    entrypoint: services/pipeline/src/flows/copilot_retention_flow.py:copilot_retention_flow
+    parameters: {}
+    work_pool:
+      name: default-pool
+      work_queue_name: default
+      job_variables: {}
+    schedules:
+      - cron: "0 3 * * *"
+        timezone: UTC
+        active: true

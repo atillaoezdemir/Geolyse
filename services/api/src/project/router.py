@@ -20,7 +20,7 @@ from services.api.src.project.services import (
     get_project_by_id,
     update_project,
     update_project_crawl_config,
-    get_project_url_scope, add_project_url_scope_url, remove_project_url, restore_project_url_exclusion, ProjectUrlScopeError,
+    get_project_url_scope, add_project_url_scope_url, exclude_project_url, remove_project_url, restore_project_url_exclusion, ProjectUrlScopeError,
 )
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
@@ -103,6 +103,14 @@ def add_url_scope(project_id: UUID, payload: ProjectUrlScopeAddDto) -> ProjectUr
 def remove_url_scope(project_id: UUID, url_id: UUID) -> ProjectUrlScopeMutationDto:
     try:
         return remove_project_url(project_id, url_id)
+    except ProjectUrlScopeError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/{project_id}/url-scope/urls/{url_id}/exclude", response_model=ProjectUrlScopeMutationDto)
+def exclude_url_scope(project_id: UUID, url_id: UUID) -> ProjectUrlScopeMutationDto:
+    try:
+        return exclude_project_url(project_id, url_id)
     except ProjectUrlScopeError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

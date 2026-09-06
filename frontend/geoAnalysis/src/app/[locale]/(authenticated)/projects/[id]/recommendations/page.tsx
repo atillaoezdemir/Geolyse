@@ -44,6 +44,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { AppSelect } from "@/components/ui/app-select";
 import { useProjectAnalysis } from "@/hooks/use-project-data";
 import { useResource } from "@/hooks/use-resource";
+import { useCopilot } from "@/hooks/use-copilot";
 import { cn } from "@/lib/utils";
 import { activeRunFromError } from "@/lib/pipeline-runs";
 
@@ -52,6 +53,7 @@ type QuickTab = "all" | "quick_wins" | "needs_attention" | "needs_verification" 
 export default function ProjectRecommendationsPage() {
   const { id, locale } = useParams<{ id: string; locale: string }>();
   const t = useTranslations("tasks");
+  const { askQuestion } = useCopilot();
   const analysis = useProjectAnalysis(id);
   const isDe = locale === "de";
 
@@ -719,6 +721,16 @@ export default function ProjectRecommendationsPage() {
                                         {t("reopen")}
                                       </button>
                                     )}
+
+                                    <button
+                                      type="button"
+                                      onClick={() => askQuestion(`How can I resolve this recommendation: "${rec.description}"? Explain step-by-step with practical examples.`, true)}
+                                      className="inline-flex items-center gap-1.5 rounded-xl border border-primary/30 bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition cursor-pointer shadow-2xs"
+                                      title="Ask GEObot how to fix this"
+                                    >
+                                      <Sparkles size={13} />
+                                      Ask GEObot
+                                    </button>
                                   </div>
                                 </div>
 
