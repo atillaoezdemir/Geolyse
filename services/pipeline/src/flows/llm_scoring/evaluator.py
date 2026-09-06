@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import time
 from contextlib import AbstractContextManager
@@ -146,6 +148,8 @@ class HtmlPageEvaluator:
             limit=limit,
             force=force,
             url_ids=url_ids,
+            provider=client.provider,
+            model=client.model,
         )
 
         summaries: list[EvaluationSummary] = []
@@ -175,15 +179,21 @@ class HtmlPageEvaluator:
         limit: int = 20,
         force: bool = False,
         url_ids: list[UUID] | None = None,
+        provider: str = "gemini",
+        model: str | None = None,
     ) -> list[UUID]:
         with self._session_factory() as session:
             ensure_default_llm_config(session)
+            config_hash = _evaluation_config_hash(session, provider=provider, model=model)
             return _find_pages_to_evaluate(
                 session=session,
                 project_id=project_id,
                 limit=limit,
                 force=force,
                 url_ids=url_ids,
+                evaluation_config_hash=config_hash,
+                provider=provider,
+                model=model,
             )
 
     def evaluate_page(
@@ -296,6 +306,9 @@ class HtmlPageEvaluator:
             # complete immutable snapshot so fetched content is not silently truncated for LLMs.
             if not source_content:
                 raise ValueError(f"URL has no extracted content: {page.id}")
+            config_hash = _evaluation_config_hash(
+                session, provider=client.provider, model=client.model
+            )
 
             evaluation = LLMPageEvaluationRun(
                 project_id=page.project_id,
@@ -304,6 +317,7 @@ class HtmlPageEvaluator:
                 content_type_id=None,
                 page_url=page.url,
                 content_snapshot=source_content,
+                evaluation_config_hash=config_hash,
                 status=LLMStepRunStatus.RUNNING,
                 provider=client.provider,
                 model=client.model,
@@ -650,6 +664,9 @@ def _find_pages_to_evaluate(
     limit: int,
     force: bool,
     url_ids: list[UUID] | None,
+    evaluation_config_hash: str,
+    provider: str,
+    model: str | None,
 ) -> list[UUID]:
     if url_ids == []:
         return []
@@ -692,6 +709,39 @@ def _find_pages_to_evaluate(
             .limit(1)
             .scalar_subquery()
         )
+        latest_config_hash = (
+            select(LLMPageEvaluationRun.evaluation_config_hash)
+            .where(LLMPageEvaluationRun.project_id == project_id)
+            .where(LLMPageEvaluationRun.url_id == URL.id)
+            .order_by(
+                LLMPageEvaluationRun.started_at.desc(),
+                LLMPageEvaluationRun.created_at.desc(),
+            )
+            .limit(1)
+            .scalar_subquery()
+        )
+        latest_provider = (
+            select(LLMPageEvaluationRun.provider)
+            .where(LLMPageEvaluationRun.project_id == project_id)
+            .where(LLMPageEvaluationRun.url_id == URL.id)
+            .order_by(
+                LLMPageEvaluationRun.started_at.desc(),
+                LLMPageEvaluationRun.created_at.desc(),
+            )
+            .limit(1)
+            .scalar_subquery()
+        )
+        latest_model = (
+            select(LLMPageEvaluationRun.model)
+            .where(LLMPageEvaluationRun.project_id == project_id)
+            .where(LLMPageEvaluationRun.url_id == URL.id)
+            .order_by(
+                LLMPageEvaluationRun.started_at.desc(),
+                LLMPageEvaluationRun.created_at.desc(),
+            )
+            .limit(1)
+            .scalar_subquery()
+        )
         current_content_preview = (
             select(URLContentSnapshot.text_content)
             .where(URLContentSnapshot.url_id == URL.id)
@@ -708,11 +758,38 @@ def _find_pages_to_evaluate(
                 latest_status == "failed",
                 and_(
                     latest_status.in_(["completed", "partial"]),
-                    latest_content_snapshot != current_content_preview,
+                    or_(
+                        latest_content_snapshot != current_content_preview,
+                        latest_config_hash.is_distinct_from(evaluation_config_hash),
+                        latest_provider.is_distinct_from(provider),
+                        latest_model.is_distinct_from(model),
+                    ),
                 ),
             )
         )
     return list(session.scalars(stmt.with_only_columns(URL.id)).all())
+
+
+def _evaluation_config_hash(session: Session, *, provider: str, model: str | None) -> str:
+    active_steps = list(
+        session.execute(
+            select(
+                LLMCriterionStep.code,
+                LLMCriterionStep.prompt_template,
+                LLMCriterionStep.parser_code,
+                LLMCriterionStep.depends_on_step_code,
+            )
+            .where(LLMCriterionStep.is_active.is_(True))
+            .order_by(LLMCriterionStep.code)
+        )
+    )
+    payload = {
+        "provider": provider,
+        "model": model,
+        "steps": [list(row) for row in active_steps],
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
 
 
 def _get_step(session: Session, code: str) -> LLMCriterionStep:

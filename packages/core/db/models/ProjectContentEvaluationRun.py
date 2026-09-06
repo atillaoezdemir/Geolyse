@@ -43,6 +43,7 @@ class ProjectContentEvaluationRun(BaseModel):
     gaps: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     recommendations: Mapped[list[object]] = mapped_column(JSON, nullable=False, default=list)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    automatic_retry_count: Mapped[int] = mapped_column(nullable=False, default=0)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     input_tokens: Mapped[int] = mapped_column(nullable=False, default=0)

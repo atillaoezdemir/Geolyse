@@ -9,6 +9,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import packages.core.db.models  # noqa: F401
+import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
@@ -21,10 +22,18 @@ from packages.core.db.models.PdfDocumentSource import PdfDocumentSource
 from packages.core.db.models.PdfLlmEvaluationRun import PdfLlmEvaluationRun
 from packages.core.db.models.Project import Project
 from packages.core.db.models.ProjectContentEvaluationRun import ProjectContentEvaluationRun
+from packages.core.db.models.PipelineRunContentEvaluation import PipelineRunContentEvaluation
 from packages.core.db.models.URL import URL, URLStatus
 from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
+from packages.core.db.repositories.ProjectContentEvaluationRepository import (
+    ProjectContentEvaluationRepository,
+)
 from flows.llm_scoring.client import LLMGeneration
-from flows.llm_scoring.content_aggregation import ContentAggregationEvaluator
+from flows.llm_scoring.content_aggregation import (
+    ContentAggregationEvaluator,
+    ProjectEvaluationCoordinationTimeout,
+    _ProjectEvaluationCoordination,
+)
 
 
 @dataclass
@@ -422,6 +431,210 @@ def test_project_aggregation_uses_completed_page_results_and_reuses() -> None:
         assert stored.final_score == 79
 
 
+def test_project_aggregation_reuse_records_current_pipeline_usage() -> None:
+    session_factory = _session_factory()
+    with session_factory() as session:
+        project, page, html_evaluation = _create_page(session)
+        page_run = _completed_page_run(session, project, page, html_evaluation)
+        session.commit()
+        first_pipeline_run_id = uuid4()
+        second_pipeline_run_id = uuid4()
+        evaluator = ContentAggregationEvaluator(
+            sleep=lambda _: None, session_factory=_session_scope(session_factory)
+        )
+        first = evaluator.aggregate_project(
+            project_id=project.id,
+            page_evaluation_run_ids=[page_run.id],
+            client=FakeClient([_project_response()]),
+            pipeline_run_id=first_pipeline_run_id,
+        )
+        reused = evaluator.aggregate_project(
+            project_id=project.id,
+            page_evaluation_run_ids=[page_run.id],
+            client=FakeClient([]),
+            pipeline_run_id=second_pipeline_run_id,
+        )
+
+        assert reused.reused is True
+        assert reused.evaluation_run_id == first.evaluation_run_id
+        stored = session.get(ProjectContentEvaluationRun, first.evaluation_run_id)
+        assert stored is not None
+        assert stored.pipeline_run_id == first_pipeline_run_id
+        assert session.scalar(select(PipelineRunContentEvaluation).where(
+            PipelineRunContentEvaluation.pipeline_run_id == second_pipeline_run_id
+        )) is not None
+
+
+def test_failed_project_evaluation_retries_once_then_requires_force() -> None:
+    session_factory = _session_factory()
+    with session_factory() as session:
+        project, page, html_evaluation = _create_page(session)
+        page_run = _completed_page_run(session, project, page, html_evaluation)
+        session.commit()
+        evaluator = ContentAggregationEvaluator(
+            sleep=lambda _: None, session_factory=_session_scope(session_factory)
+        )
+        first = evaluator.aggregate_project(
+            project_id=project.id,
+            page_evaluation_run_ids=[page_run.id],
+            client=FakeClient([RuntimeError("invalid response")]),
+        )
+        assert first.status == "failed"
+        retried = evaluator.aggregate_project(
+            project_id=project.id,
+            page_evaluation_run_ids=[page_run.id],
+            client=FakeClient([RuntimeError("invalid response")]),
+        )
+        assert retried.status == "failed"
+        stored = session.get(ProjectContentEvaluationRun, first.evaluation_run_id)
+        assert stored is not None
+        assert stored.automatic_retry_count == 1
+
+        blocked = evaluator.aggregate_project(
+            project_id=project.id,
+            page_evaluation_run_ids=[page_run.id],
+            client=FakeClient([]),
+        )
+        assert blocked.status == "failed"
+        forced = evaluator.aggregate_project(
+            project_id=project.id,
+            page_evaluation_run_ids=[page_run.id],
+            client=FakeClient([_project_response()]),
+            force=True,
+        )
+        assert forced.status == "completed"
+        assert forced.evaluation_run_id == first.evaluation_run_id
+
+
+def test_failed_project_evaluation_automatic_retry_can_complete() -> None:
+    session_factory = _session_factory()
+    with session_factory() as session:
+        project, page, html_evaluation = _create_page(session)
+        page_run = _completed_page_run(session, project, page, html_evaluation)
+        session.commit()
+        evaluator = ContentAggregationEvaluator(
+            sleep=lambda _: None, session_factory=_session_scope(session_factory)
+        )
+        failed = evaluator.aggregate_project(
+            project_id=project.id,
+            page_evaluation_run_ids=[page_run.id],
+            client=FakeClient([RuntimeError("invalid response")]),
+        )
+        completed = evaluator.aggregate_project(
+            project_id=project.id,
+            page_evaluation_run_ids=[page_run.id],
+            client=FakeClient([_project_response()]),
+        )
+
+        assert completed.status == "completed"
+        assert completed.evaluation_run_id == failed.evaluation_run_id
+        assert session.get(ProjectContentEvaluationRun, failed.evaluation_run_id).automatic_retry_count == 1
+
+
+def test_running_project_evaluation_is_reused_after_bounded_poll() -> None:
+    session_factory = _session_factory()
+    with session_factory() as session:
+        project, page, html_evaluation = _create_page(session)
+        page_run = _completed_page_run(session, project, page, html_evaluation)
+        evaluation = _project_run(session, project, page_run, status="running", input_hash="f" * 64)
+        session.add(evaluation)
+        session.commit()
+
+        def complete_after_first_poll(_: float) -> None:
+            with _session_scope(session_factory)() as writer:
+                writer.get(ProjectContentEvaluationRun, evaluation.id).status = "completed"
+
+        result = ContentAggregationEvaluator(
+            sleep=complete_after_first_poll,
+            session_factory=_session_scope(session_factory),
+            coordination_timeout_seconds=120,
+            coordination_poll_seconds=0,
+        )._wait_for_project_evaluation(
+            _ProjectEvaluationCoordination(project.id, "f" * 64, uuid4())
+        )
+        assert result.reused is True
+        assert result.status == "completed"
+
+
+def test_running_project_evaluation_times_out_with_retryable_coordination_error() -> None:
+    session_factory = _session_factory()
+    with session_factory() as session:
+        project, page, html_evaluation = _create_page(session)
+        page_run = _completed_page_run(session, project, page, html_evaluation)
+        session.add(_project_run(session, project, page_run, status="running", input_hash="b" * 64))
+        session.commit()
+        evaluator = ContentAggregationEvaluator(
+            sleep=lambda _: None,
+            session_factory=_session_scope(session_factory),
+            coordination_timeout_seconds=0,
+        )
+        with pytest.raises(ProjectEvaluationCoordinationTimeout):
+            evaluator._wait_for_project_evaluation(
+                _ProjectEvaluationCoordination(project.id, "b" * 64, None)
+            )
+
+
+def test_running_project_evaluation_failure_is_visible_to_the_retry_policy() -> None:
+    session_factory = _session_factory()
+    with session_factory() as session:
+        project, page, html_evaluation = _create_page(session)
+        page_run = _completed_page_run(session, project, page, html_evaluation)
+        evaluation = _project_run(session, project, page_run, status="running", input_hash="c" * 64)
+        session.add(evaluation)
+        session.commit()
+
+        def fail_after_first_poll(_: float) -> None:
+            with _session_scope(session_factory)() as writer:
+                writer.get(ProjectContentEvaluationRun, evaluation.id).status = "failed"
+
+        evaluator = ContentAggregationEvaluator(
+            sleep=fail_after_first_poll,
+            session_factory=_session_scope(session_factory),
+            coordination_poll_seconds=0,
+        )
+        waited = evaluator._wait_for_project_evaluation(
+            _ProjectEvaluationCoordination(project.id, "c" * 64, None)
+        )
+        assert waited.status == "failed"
+
+
+def test_project_cache_claim_is_idempotent_without_unique_violation() -> None:
+    session_factory = _session_factory()
+    with session_factory() as session:
+        project, page, html_evaluation = _create_page(session)
+        page_run = _completed_page_run(session, project, page, html_evaluation)
+        session.commit()
+        values = {
+            "project_id": project.id,
+            "pipeline_run_id": None,
+            "page_evaluation_run_ids": [str(page_run.id)],
+            "input_hash": "d" * 64,
+            "status": "running",
+            "provider": "fake",
+            "model": "fake-model",
+            "prompt_template": "prompt",
+            "rendered_prompt": None,
+            "raw_response": None,
+            "result_payload": {},
+            "final_score": None,
+            "summary": None,
+            "gaps": [],
+            "recommendations": [],
+            "error_message": None,
+            "started_at": datetime.now(timezone.utc),
+            "finished_at": None,
+            "automatic_retry_count": 0,
+        }
+        first, first_claimed = ProjectContentEvaluationRepository.claim(session, values)
+        session.commit()
+        second, second_claimed = ProjectContentEvaluationRepository.claim(session, values)
+
+        assert first_claimed is True
+        assert second_claimed is False
+        assert second.id == first.id
+        assert session.query(ProjectContentEvaluationRun).count() == 1
+
+
 def _session_factory():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
@@ -495,6 +708,51 @@ def _create_page(session, *, project=None, path="apply"):
     session.add(html_evaluation)
     session.flush()
     return project, page, html_evaluation
+
+
+def _completed_page_run(session, project, page, html_evaluation) -> PageContentEvaluationRun:
+    page_run = PageContentEvaluationRun(
+        project_id=project.id,
+        url_id=page.id,
+        html_evaluation_run_id=html_evaluation.id,
+        pdf_evaluation_run_ids=[],
+        input_hash=str(uuid4()).replace("-", ""),
+        status="completed",
+        provider="fake",
+        model="fake-model",
+        prompt_template="prompt",
+        result_payload={"combined_page_evaluation": {"overall_score": 80}},
+        final_score=80,
+        summary="Completed page",
+        gaps=[],
+        recommendations=[],
+        started_at=datetime.now(timezone.utc),
+        finished_at=datetime.now(timezone.utc),
+    )
+    session.add(page_run)
+    session.flush()
+    return page_run
+
+
+def _project_run(session, project, page_run, *, status: str, input_hash: str):
+    now = datetime.now(timezone.utc)
+    return ProjectContentEvaluationRun(
+        project_id=project.id,
+        pipeline_run_id=None,
+        page_evaluation_run_ids=[str(page_run.id)],
+        input_hash=input_hash,
+        status=status,
+        provider="fake",
+        model="fake-model",
+        prompt_template="prompt",
+        result_payload={},
+        final_score=None,
+        summary=None,
+        gaps=[],
+        recommendations=[],
+        started_at=now,
+        finished_at=None,
+    )
 
 
 def _create_pdf_evaluation(session, project, page, file_name, *, score, status="completed"):

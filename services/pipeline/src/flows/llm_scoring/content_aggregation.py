@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 from contextlib import AbstractContextManager
 from collections.abc import Callable, Mapping
@@ -26,6 +27,9 @@ from packages.core.db.models.Project import Project
 from packages.core.db.models.ProjectContentEvaluationRun import ProjectContentEvaluationRun
 from packages.core.db.models.URL import URL, URLStatus
 from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
+from packages.core.db.repositories.ProjectContentEvaluationRepository import (
+    ProjectContentEvaluationRepository,
+)
 from packages.core.db.repositories.URLContentSnapshotRepository import URLContentSnapshotRepository
 from packages.core.llm_pipeline.config_service import ensure_default_llm_config
 
@@ -41,6 +45,11 @@ PAGE_AGGREGATION_STEP_CODE = "pageContentAggregation"
 PROJECT_AGGREGATION_STEP_CODE = "projectContentAggregation"
 MAX_AGGREGATION_ATTEMPTS = 3
 RETRY_DELAYS_SECONDS = (2.0, 10.0)
+PROJECT_EVALUATION_COORDINATION_TIMEOUT_SECONDS = 120.0
+PROJECT_EVALUATION_COORDINATION_POLL_SECONDS = 2.0
+MAX_AUTOMATIC_FAILED_CACHE_RETRIES = 1
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -96,6 +105,17 @@ class _PreparedProjectAggregation:
     evaluation_run_id: UUID
     rendered_prompt: str
     input_completeness: dict[str, object]
+
+
+@dataclass(frozen=True)
+class _ProjectEvaluationCoordination:
+    project_id: UUID
+    input_hash: str
+    pipeline_run_id: UUID | None
+
+
+class ProjectEvaluationCoordinationTimeout(RuntimeError):
+    """A concurrent cache owner did not finish within the bounded wait window."""
 
 
 def resolve_analysis_scope(
@@ -154,9 +174,13 @@ class ContentAggregationEvaluator:
         *,
         sleep: Callable[[float], None] = time.sleep,
         session_factory: Callable[[], AbstractContextManager[Session]] = get_session,
+        coordination_timeout_seconds: float = PROJECT_EVALUATION_COORDINATION_TIMEOUT_SECONDS,
+        coordination_poll_seconds: float = PROJECT_EVALUATION_COORDINATION_POLL_SECONDS,
     ) -> None:
         self._sleep = sleep
         self._session_factory = session_factory
+        self._coordination_timeout_seconds = coordination_timeout_seconds
+        self._coordination_poll_seconds = coordination_poll_seconds
 
     def aggregate_pages(
         self,
@@ -441,6 +465,17 @@ class ContentAggregationEvaluator:
             pipeline_run_id=pipeline_run_id,
             force=force,
         )
+        while isinstance(prepared_or_summary, _ProjectEvaluationCoordination):
+            waited = self._wait_for_project_evaluation(prepared_or_summary)
+            if waited.status == "completed":
+                return waited
+            prepared_or_summary = self._prepare_project_aggregation(
+                project_id=project_id,
+                page_evaluation_run_ids=page_evaluation_run_ids,
+                client=client,
+                pipeline_run_id=pipeline_run_id,
+                force=force,
+            )
         if isinstance(prepared_or_summary, ProjectAggregationSummary):
             return prepared_or_summary
         prepared = prepared_or_summary
@@ -455,7 +490,7 @@ class ContentAggregationEvaluator:
         client: LLMClient,
         pipeline_run_id: UUID | None,
         force: bool,
-    ) -> _PreparedProjectAggregation | ProjectAggregationSummary:
+    ) -> _PreparedProjectAggregation | ProjectAggregationSummary | _ProjectEvaluationCoordination:
         """Read project inputs and persist the running state in a short transaction."""
         with self._session_factory() as session:
             ensure_default_llm_config(session)
@@ -470,72 +505,120 @@ class ContentAggregationEvaluator:
                 requested_page_count=len(page_evaluation_run_ids),
                 unavailable_pages=unavailable_pages,
             )
-            input_hash = _input_hash(
-                {
-                    "page_evaluations": [
-                        {"id": str(run.id), "status": run.status} for run in completed_page_runs
-                    ],
-                    "unavailable_page_evaluations": unavailable_pages,
+            hash_payload = {
+                "page_evaluations": [
+                    {"id": str(run.id), "status": run.status} for run in completed_page_runs
+                ],
+                "unavailable_page_evaluations": unavailable_pages,
+                "provider": client.provider,
+                "model": client.model,
+                "prompt": step.prompt_template,
+            }
+            cache_input_hash = _input_hash(hash_payload)
+            existing = ProjectContentEvaluationRepository.find_by_project_and_input_hash(
+                session, project_id, cache_input_hash
+            )
+            if existing is not None and existing.status == "completed" and not force:
+                ProjectContentEvaluationRepository.record_usage(
+                    session,
+                    pipeline_run_id=pipeline_run_id,
+                    evaluation_run_id=existing.id,
+                    reused=True,
+                )
+                logger.info(
+                    "project_content_evaluation_cache_hit",
+                    extra={
+                        "project_id": str(project_id),
+                        "pipeline_run_id": str(pipeline_run_id) if pipeline_run_id else None,
+                        "evaluation_run_id": str(existing.id),
+                        "input_hash": cache_input_hash,
+                    },
+                )
+                return _project_summary(existing, reused=True)
+            if existing is not None and existing.status in {"pending", "running"}:
+                return _ProjectEvaluationCoordination(
+                    project_id=project_id,
+                    input_hash=cache_input_hash,
+                    pipeline_run_id=pipeline_run_id,
+                )
+            if existing is not None and existing.status == "failed":
+                if not force and existing.automatic_retry_count >= MAX_AUTOMATIC_FAILED_CACHE_RETRIES:
+                    ProjectContentEvaluationRepository.record_usage(
+                        session,
+                        pipeline_run_id=pipeline_run_id,
+                        evaluation_run_id=existing.id,
+                        reused=True,
+                    )
+                    return _project_summary(existing, reused=True)
+                if not force:
+                    existing.automatic_retry_count += 1
+                evaluation = existing
+            else:
+                input_hash = (
+                    _input_hash(
+                        {**hash_payload, "force_nonce": str(pipeline_run_id or _now().isoformat())}
+                    )
+                    if force and existing is not None
+                    else cache_input_hash
+                )
+                values: dict[str, object] = {
+                    "project_id": project_id,
+                    "pipeline_run_id": pipeline_run_id,
+                    "page_evaluation_run_ids": [str(run.id) for run in completed_page_runs],
+                    "input_hash": input_hash,
+                    "status": "pending",
                     "provider": client.provider,
                     "model": client.model,
-                    "prompt": step.prompt_template,
-                    "force_nonce": (
-                        str(pipeline_run_id) if force and pipeline_run_id else _now().isoformat()
-                    )
-                    if force
-                    else None,
+                    "prompt_template": step.prompt_template,
+                    "rendered_prompt": None,
+                    "raw_response": None,
+                    "result_payload": {},
+                    "final_score": None,
+                    "summary": None,
+                    "gaps": [],
+                    "recommendations": [],
+                    "error_message": None,
+                    "started_at": _now(),
+                    "finished_at": None,
+                    "automatic_retry_count": 0,
                 }
-            )
-            existing = _find_project_aggregate(session, project_id, input_hash)
-            if existing is not None and existing.status == "completed" and not force:
-                if pipeline_run_id and existing.pipeline_run_id != pipeline_run_id:
-                    new_evaluation = ProjectContentEvaluationRun(
-                        project_id=project_id,
-                        pipeline_run_id=pipeline_run_id,
-                        page_evaluation_run_ids=list(existing.page_evaluation_run_ids),
-                        input_hash=input_hash,
-                        status="completed",
-                        provider=existing.provider,
-                        model=existing.model,
-                        prompt_template=existing.prompt_template,
-                        rendered_prompt=existing.rendered_prompt,
-                        raw_response=existing.raw_response,
-                        result_payload=dict(existing.result_payload) if existing.result_payload else {},
-                        final_score=existing.final_score,
-                        summary=existing.summary,
-                        gaps=list(existing.gaps) if existing.gaps else [],
-                        recommendations=list(existing.recommendations) if existing.recommendations else [],
-                        error_message=None,
-                        started_at=_now(),
-                        finished_at=_now(),
-                    )
-                    session.add(new_evaluation)
-                    return _project_summary(new_evaluation, reused=True)
-                return _project_summary(existing, reused=True)
+                evaluation, claimed = ProjectContentEvaluationRepository.claim(session, values)
+                if not claimed:
+                    if evaluation.status in {"pending", "running"}:
+                        return _ProjectEvaluationCoordination(
+                            project_id=project_id,
+                            input_hash=input_hash,
+                            pipeline_run_id=pipeline_run_id,
+                        )
+                    if evaluation.status == "completed":
+                        ProjectContentEvaluationRepository.record_usage(
+                            session,
+                            pipeline_run_id=pipeline_run_id,
+                            evaluation_run_id=evaluation.id,
+                            reused=True,
+                        )
+                        return _project_summary(evaluation, reused=True)
+                    if evaluation.status == "failed":
+                        if not force and (
+                            evaluation.automatic_retry_count
+                            >= MAX_AUTOMATIC_FAILED_CACHE_RETRIES
+                        ):
+                            ProjectContentEvaluationRepository.record_usage(
+                                session,
+                                pipeline_run_id=pipeline_run_id,
+                                evaluation_run_id=evaluation.id,
+                                reused=True,
+                            )
+                            return _project_summary(evaluation, reused=True)
+                        if not force:
+                            evaluation.automatic_retry_count += 1
+                ProjectContentEvaluationRepository.record_usage(
+                    session,
+                    pipeline_run_id=pipeline_run_id,
+                    evaluation_run_id=evaluation.id,
+                    reused=False,
+                )
 
-            evaluation = existing or ProjectContentEvaluationRun(
-                project_id=project_id,
-                pipeline_run_id=pipeline_run_id,
-                page_evaluation_run_ids=[str(run.id) for run in completed_page_runs],
-                input_hash=input_hash,
-                status="pending",
-                provider=client.provider,
-                model=client.model,
-                prompt_template=step.prompt_template,
-                rendered_prompt=None,
-                raw_response=None,
-                result_payload={},
-                final_score=None,
-                summary=None,
-                gaps=[],
-                recommendations=[],
-                error_message=None,
-                started_at=_now(),
-                finished_at=None,
-            )
-            if existing is None:
-                session.add(evaluation)
-            evaluation.pipeline_run_id = pipeline_run_id
             evaluation.page_evaluation_run_ids = [str(run.id) for run in completed_page_runs]
             evaluation.started_at = _now()
             evaluation.finished_at = None
@@ -612,6 +695,47 @@ class ContentAggregationEvaluator:
             parsed=parsed,
             retry_count=retry_count,
         )
+
+    def _wait_for_project_evaluation(
+        self, coordination: _ProjectEvaluationCoordination
+    ) -> ProjectAggregationSummary:
+        """Wait for a concurrent cache owner without holding a database transaction open."""
+        deadline = time.monotonic() + self._coordination_timeout_seconds
+        while True:
+            with self._session_factory() as session:
+                evaluation = ProjectContentEvaluationRepository.find_by_project_and_input_hash(
+                    session, coordination.project_id, coordination.input_hash
+                )
+                if evaluation is None:
+                    raise RuntimeError("Concurrent project content evaluation disappeared")
+                if evaluation.status == "completed":
+                    ProjectContentEvaluationRepository.record_usage(
+                        session,
+                        pipeline_run_id=coordination.pipeline_run_id,
+                        evaluation_run_id=evaluation.id,
+                        reused=True,
+                    )
+                    logger.info(
+                        "project_content_evaluation_cache_hit",
+                        extra={
+                            "project_id": str(coordination.project_id),
+                            "pipeline_run_id": (
+                                str(coordination.pipeline_run_id)
+                                if coordination.pipeline_run_id
+                                else None
+                            ),
+                            "evaluation_run_id": str(evaluation.id),
+                            "input_hash": coordination.input_hash,
+                        },
+                    )
+                    return _project_summary(evaluation, reused=True)
+                if evaluation.status == "failed":
+                    return _project_summary(evaluation, reused=True)
+            if time.monotonic() >= deadline:
+                raise ProjectEvaluationCoordinationTimeout(
+                    "Timed out waiting for a concurrent project content evaluation; retry later"
+                )
+            self._sleep(min(self._coordination_poll_seconds, max(0.0, deadline - time.monotonic())))
 
     def _complete_project_aggregation(
         self,

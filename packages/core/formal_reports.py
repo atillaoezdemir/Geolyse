@@ -16,7 +16,7 @@ from typing import Any, Protocol
 from urllib.parse import urlparse
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from packages.core.db.models.FormalReport import FormalReportStatus
 from packages.core.db.models.LLMPageEvaluationRun import LLMPageEvaluationRun
 from packages.core.db.models.PageContentEvaluationRun import PageContentEvaluationRun
@@ -26,6 +26,7 @@ from packages.core.db.models.PdfLlmEvaluationRun import PdfLlmEvaluationRun
 from packages.core.db.models.PipelineRun import PipelineRun
 from packages.core.db.models.Project import Project
 from packages.core.db.models.ProjectContentEvaluationRun import ProjectContentEvaluationRun
+from packages.core.db.models.PipelineRunContentEvaluation import PipelineRunContentEvaluation
 from packages.core.db.models.RecommendationTask import RecommendationStatus, RecommendationTask
 from packages.core.db.models.URL import URL
 from packages.core.db.models.URLContentSnapshot import URLContentSnapshot
@@ -251,8 +252,17 @@ def _build_source_snapshot(project_id: UUID, pipeline_run_id: UUID) -> dict[str,
         ]
         project_aggregate = session.scalar(
             select(ProjectContentEvaluationRun)
+            .outerjoin(
+                PipelineRunContentEvaluation,
+                PipelineRunContentEvaluation.evaluation_run_id == ProjectContentEvaluationRun.id,
+            )
             .where(ProjectContentEvaluationRun.project_id == project_id)
-            .where(ProjectContentEvaluationRun.pipeline_run_id == pipeline_run_id)
+            .where(
+                or_(
+                    PipelineRunContentEvaluation.pipeline_run_id == pipeline_run_id,
+                    ProjectContentEvaluationRun.pipeline_run_id == pipeline_run_id,
+                )
+            )
             .order_by(ProjectContentEvaluationRun.created_at.desc())
             .limit(1)
         )

@@ -160,6 +160,8 @@ def test_discovery_task_uses_html_evaluator_scope(mocker) -> None:
         limit=7,
         force=True,
         url_ids=url_ids,
+        provider="gemini",
+        model="gemini-3.1-flash-lite",
     )
 
 

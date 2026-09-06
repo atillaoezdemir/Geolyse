@@ -39,6 +39,7 @@ class LLMPageEvaluationRun(BaseModel):
     )
     page_url: Mapped[str] = mapped_column(Text, nullable=False)
     content_snapshot: Mapped[str] = mapped_column(Text, nullable=False)
+    evaluation_config_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     provider: Mapped[str] = mapped_column(String(100), nullable=False)
     model: Mapped[str] = mapped_column(String(100), nullable=False)

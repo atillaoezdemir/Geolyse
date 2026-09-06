@@ -22,11 +22,14 @@ def discover_html_pages_for_llm_task(
     url_ids: list[UUID] | None = None,
 ) -> list[UUID]:
     """Resolve the stable, eligible HTML page scope in one short DB transaction."""
+    client = GeminiClient()
     return HtmlPageEvaluator().discover_page_ids(
         project_id=project_id,
         limit=limit,
         force=force,
         url_ids=url_ids,
+        provider=client.provider,
+        model=client.model,
     )
 
 
