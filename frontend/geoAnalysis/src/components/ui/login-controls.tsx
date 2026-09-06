@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { Moon, Sun } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -17,6 +17,7 @@ export function LoginControls({
   const { resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   const [activeLocale, setActiveLocale] = useState(locale);
+  const [, startTransition] = useTransition();
 
   useEffect(() => {
     setMounted(true);
@@ -32,15 +33,15 @@ export function LoginControls({
     if (nextLocale === activeLocale) return;
 
     setActiveLocale(nextLocale);
-    router.replace(`/${nextLocale}/auth/login`);
+    startTransition(() => {
+      router.replace(`/${nextLocale}/auth/login`, { scroll: false });
+    });
   }
 
-  if (!mounted) return <div className="h-9 w-[7.5rem]" aria-hidden="true" />;
-
-  const isDark = resolvedTheme === "dark";
+  const isDark = mounted && resolvedTheme === "dark";
 
   const handleToggleTheme = () => {
-    const next = isDark ? "light" : "dark";
+    const next = resolvedTheme === "dark" ? "light" : "dark";
     setTheme(next);
     document.cookie = `geolyse_theme=${next}; path=/; max-age=31536000; SameSite=Lax`;
     document.cookie = `theme=${next}; path=/; max-age=31536000; SameSite=Lax`;
@@ -63,6 +64,7 @@ export function LoginControls({
         className="flex size-8 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-white"
         aria-label={isDark ? dict.theme_light : dict.theme_dark}
         title={isDark ? dict.theme_light : dict.theme_dark}
+        suppressHydrationWarning
       >
         {isDark ? <Sun className="size-4" aria-hidden="true" /> : <Moon className="size-4" aria-hidden="true" />}
       </button>

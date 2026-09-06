@@ -6,15 +6,31 @@ import { getMessages } from 'next-intl/server';
 import { notFound } from 'next/navigation';
 import { cookies } from 'next/headers';
 
-export const metadata: Metadata = {
-  title: "GEOlyse | University content intelligence",
-  description: "University website content intelligence and research workspace",
-  icons: {
-    icon: "/favicon.ico",
-    shortcut: "/favicon.ico",
-    apple: "/apple-icon.png",
-  },
-};
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: string }>;
+}): Promise<Metadata> {
+  const { locale } = await params;
+  const isDe = locale === "de";
+
+  return {
+    title: {
+      default: isDe
+        ? "GEOlyse | KI-Sichtbarkeit & GEO für Hochschulen"
+        : "GEOlyse | University Content Intelligence & AI Search",
+      template: "%s | GEOlyse",
+    },
+    description: isDe
+      ? "Plattform zur Evaluierung, Diagnose und Steigerung der Zitationsautorität von Hochschulen in generativen KI-Suchmaschinen (Perplexity, ChatGPT, Gemini)."
+      : "Research platform evaluating and elevating academic institution visibility and citation authority across generative AI engines.",
+    icons: {
+      icon: "/favicon.ico",
+      shortcut: "/favicon.ico",
+      apple: "/apple-icon.png",
+    },
+  };
+}
 
 export default async function LocaleLayout({
   children,
@@ -48,37 +64,6 @@ export default async function LocaleLayout({
       }}
       suppressHydrationWarning
     >
-      <head>
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              (function() {
-                try {
-                  var m = document.cookie.match(/(?:^|;\\s*)(?:geolyse_theme|theme)=([^;]+)/);
-                  var t = m ? m[1] : localStorage.getItem('theme');
-                  if (t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-                    document.documentElement.classList.add('dark');
-                    document.documentElement.style.colorScheme = 'dark';
-                    document.documentElement.style.backgroundColor = '#101820';
-                    if (!m) {
-                      document.cookie = 'geolyse_theme=dark; path=/; max-age=31536000; SameSite=Lax';
-                      document.cookie = 'theme=dark; path=/; max-age=31536000; SameSite=Lax';
-                    }
-                  } else if (t === 'light') {
-                    document.documentElement.classList.remove('dark');
-                    document.documentElement.style.colorScheme = 'light';
-                    document.documentElement.style.backgroundColor = '#f3f6f9';
-                    if (!m) {
-                      document.cookie = 'geolyse_theme=light; path=/; max-age=31536000; SameSite=Lax';
-                      document.cookie = 'theme=light; path=/; max-age=31536000; SameSite=Lax';
-                    }
-                  }
-                } catch(e) {}
-              })();
-            `,
-          }}
-        />
-      </head>
       <body className="antialiased font-lexend" suppressHydrationWarning>
         <NextIntlClientProvider messages={messages}>
           <ThemeProvider

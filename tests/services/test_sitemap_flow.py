@@ -17,6 +17,13 @@ def _session_context(fake_session):
 
 
 class TestSitemapFlow:
+    @staticmethod
+    def _mock_empty_scope_rules(mocker) -> None:
+        mocker.patch(
+            "flows.sitemap_flow.ProjectUrlScopeRuleRepository.find_by_project",
+            return_value=[],
+        )
+
     def test_sitemap_flow_defers_pdf_discovery_until_pdf_processing(
         self,
         mocker,
@@ -36,6 +43,7 @@ class TestSitemapFlow:
             "flows.sitemap_flow.ProjectRepository.find_by_id",
             return_value=_project(project_id=project_id, max_urls=2),
         )
+        self._mock_empty_scope_rules(mocker)
         mocker.patch(
             "flows.sitemap_flow._fetch_sitemap_entries",
             return_value=sitemap_entries,
@@ -76,6 +84,7 @@ class TestSitemapFlow:
             "flows.sitemap_flow.ProjectRepository.find_by_id",
             return_value=_project(project_id=project_id),
         )
+        self._mock_empty_scope_rules(mocker)
         mocker.patch(
             "flows.sitemap_flow._fetch_sitemap_entries",
             return_value=[],
@@ -130,6 +139,7 @@ class TestSitemapFlow:
                 exclude_path_prefixes=("/international/private-area", "/news"),
             ),
         )
+        self._mock_empty_scope_rules(mocker)
         mocker.patch(
             "flows.sitemap_flow._fetch_sitemap_entries",
             return_value=sitemap_entries,
@@ -181,6 +191,7 @@ class TestSitemapFlow:
                 include_path_prefixes=("/studium",),
             ),
         )
+        self._mock_empty_scope_rules(mocker)
         mocker.patch(
             "flows.sitemap_flow._fetch_sitemap_entries",
             return_value=sitemap_entries,
