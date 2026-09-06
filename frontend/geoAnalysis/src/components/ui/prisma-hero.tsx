@@ -222,6 +222,7 @@ export const PrismaHero = ({
   const [mounted, setMounted] = useState(false);
   const [activeLocale, setActiveLocale] = useState(locale);
   const [, startTransition] = useTransition();
+  const isDe = activeLocale === "de";
 
   useEffect(() => {
     setMounted(true);
