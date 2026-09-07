@@ -31,8 +31,18 @@ public final class GeoLyseConfig {
     private final int prefectWorkerMemoryMiB;
 
     private final String geminiModel;
+    private final String geminiInputUsdPerMillionTokens;
+    private final String geminiOutputUsdPerMillionTokens;
     private final String corsAllowedOrigins;
     private final String frontendPublicApiUrl;
+
+    private final boolean copilotEnabled;
+    private final int copilotRetentionDays;
+    private final int copilotMaxMessageChars;
+    private final int copilotMaxContextTokens;
+    private final int copilotMaxOutputTokens;
+    private final int copilotActionTtlSeconds;
+    private final int copilotMaxConcurrentRequests;
 
     private final boolean httpsEnabled;
     private final String httpsDomainName;
@@ -114,11 +124,41 @@ public final class GeoLyseConfig {
         this.geminiModel =
                 stringValue(properties, "gemini.model", "gemini-3.1-flash-lite");
 
+        this.geminiInputUsdPerMillionTokens =
+                stringValue(properties, "gemini.inputUsdPerMillionTokens", "0.25");
+
+        this.geminiOutputUsdPerMillionTokens =
+                stringValue(properties, "gemini.outputUsdPerMillionTokens", "1.50");
+
         this.corsAllowedOrigins =
                 stringValue(properties, "cors.allowedOrigins", "*");
 
         this.frontendPublicApiUrl =
                 stringValue(properties, "frontend.publicApiUrl", "");
+
+        /*
+         * In-app Copilot
+         */
+        this.copilotEnabled =
+                booleanValue(properties, "copilot.enabled", false);
+
+        this.copilotRetentionDays =
+                positiveInt(properties, "copilot.retentionDays", 30);
+
+        this.copilotMaxMessageChars =
+                positiveInt(properties, "copilot.maxMessageChars", 4000);
+
+        this.copilotMaxContextTokens =
+                positiveInt(properties, "copilot.maxContextTokens", 8000);
+
+        this.copilotMaxOutputTokens =
+                positiveInt(properties, "copilot.maxOutputTokens", 800);
+
+        this.copilotActionTtlSeconds =
+                positiveInt(properties, "copilot.actionTtlSeconds", 600);
+
+        this.copilotMaxConcurrentRequests =
+                positiveInt(properties, "copilot.maxConcurrentRequests", 2);
 
         /*
          * HTTPS
@@ -379,12 +419,48 @@ public final class GeoLyseConfig {
         return geminiModel;
     }
 
+    public String geminiInputUsdPerMillionTokens() {
+        return geminiInputUsdPerMillionTokens;
+    }
+
+    public String geminiOutputUsdPerMillionTokens() {
+        return geminiOutputUsdPerMillionTokens;
+    }
+
     public String corsAllowedOrigins() {
         return corsAllowedOrigins;
     }
 
     public String frontendPublicApiUrl() {
         return frontendPublicApiUrl;
+    }
+
+    public boolean copilotEnabled() {
+        return copilotEnabled;
+    }
+
+    public int copilotRetentionDays() {
+        return copilotRetentionDays;
+    }
+
+    public int copilotMaxMessageChars() {
+        return copilotMaxMessageChars;
+    }
+
+    public int copilotMaxContextTokens() {
+        return copilotMaxContextTokens;
+    }
+
+    public int copilotMaxOutputTokens() {
+        return copilotMaxOutputTokens;
+    }
+
+    public int copilotActionTtlSeconds() {
+        return copilotActionTtlSeconds;
+    }
+
+    public int copilotMaxConcurrentRequests() {
+        return copilotMaxConcurrentRequests;
     }
 
     public boolean httpsEnabled() {

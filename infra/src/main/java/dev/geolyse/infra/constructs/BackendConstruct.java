@@ -274,6 +274,42 @@ public final class BackendConstruct extends Construct {
                         props.config().geminiModel()),
 
                 Map.entry(
+                        "GEMINI_INPUT_USD_PER_MILLION_TOKENS",
+                        props.config().geminiInputUsdPerMillionTokens()),
+
+                Map.entry(
+                        "GEMINI_OUTPUT_USD_PER_MILLION_TOKENS",
+                        props.config().geminiOutputUsdPerMillionTokens()),
+
+                Map.entry(
+                        "COPILOT_ENABLED",
+                        Boolean.toString(props.config().copilotEnabled())),
+
+                Map.entry(
+                        "COPILOT_RETENTION_DAYS",
+                        Integer.toString(props.config().copilotRetentionDays())),
+
+                Map.entry(
+                        "COPILOT_MAX_MESSAGE_CHARS",
+                        Integer.toString(props.config().copilotMaxMessageChars())),
+
+                Map.entry(
+                        "COPILOT_MAX_CONTEXT_TOKENS",
+                        Integer.toString(props.config().copilotMaxContextTokens())),
+
+                Map.entry(
+                        "COPILOT_MAX_OUTPUT_TOKENS",
+                        Integer.toString(props.config().copilotMaxOutputTokens())),
+
+                Map.entry(
+                        "COPILOT_ACTION_TTL_SECONDS",
+                        Integer.toString(props.config().copilotActionTtlSeconds())),
+
+                Map.entry(
+                        "COPILOT_MAX_CONCURRENT_REQUESTS",
+                        Integer.toString(props.config().copilotMaxConcurrentRequests())),
+
+                Map.entry(
                         "AUTH_REFRESH_COOKIE_SECURE",
                         "true"),
 

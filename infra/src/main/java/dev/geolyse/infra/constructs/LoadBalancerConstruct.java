@@ -117,6 +117,15 @@ public final class LoadBalancerConstruct extends Construct {
                 .build();
         GeoLyseCdk.preserveLogicalId(primaryRule, "PublicAlbHttpListenerApiRoutesPrimaryRule723C7685");
 
+        ApplicationListenerRule copilotRule = ApplicationListenerRule.Builder.create(this, "ApiRoutesCopilotRule")
+                .listener(routingListener)
+                .priority(15)
+                .conditions(List.of(ListenerCondition.pathPatterns(List.of(
+                        "/copilot*"))))
+                .action(ListenerAction.forward(List.of(apiTargets)))
+                .build();
+        GeoLyseCdk.preserveLogicalId(copilotRule, "PublicAlbHttpListenerApiRoutesCopilotRuleA7C6E0E3");
+
         ApplicationListenerRule secondaryRule = ApplicationListenerRule.Builder.create(
                         this, "ApiRoutesSecondaryRule")
                 .listener(routingListener)

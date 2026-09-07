@@ -2,6 +2,7 @@ package dev.geolyse.infra.constructs;
 
 import dev.geolyse.infra.config.GeoLyseConfig;
 import java.util.List;
+import java.util.Map;
 import software.amazon.awscdk.services.ecs.FargateTaskDefinition;
 import software.amazon.awscdk.services.iam.PolicyStatement;
 import software.amazon.awscdk.services.ses.EmailIdentity;
@@ -98,32 +99,26 @@ public final class SesConstruct extends Construct {
     /**
      * Grants runtime SES access to the Prefect Worker Task Role.
      *
-     * PHASE A:
-     *
-     * Continue granting access to the already verified individual
-     * email identity while the new domain identity is being verified.
-     *
-     * After geolyse.site reaches:
-     *
-     * VerificationStatus = SUCCESS
-     * VerifiedForSendingStatus = true
-     * DKIM Status = SUCCESS
-     *
-     * this grant can safely be switched to domainIdentity.
+     * SES SendEmail authorization can evaluate the dynamic destination
+     * addresses as identity resources. Keep recipients unrestricted and
+     * restrict the sender through the SES-supported FromAddress condition.
      */
     public void grantSendEmail(
             FargateTaskDefinition taskDefinition) {
 
+        PolicyStatement sendEmailStatement = PolicyStatement.Builder
+                .create()
+                .actions(List.of("ses:SendEmail"))
+                .resources(List.of("*"))
+                .build();
+        sendEmailStatement.addCondition(
+                "StringEquals",
+                Map.of("ses:FromAddress", sender));
+
         taskDefinition
                 .getTaskRole()
                 .addToPrincipalPolicy(
-                        PolicyStatement.Builder
-                                .create()
-                                .actions(List.of("ses:SendEmail"))
-                                .resources(List.of(
-                                        emailIdentity.getEmailIdentityArn()
-                                ))
-                                .build()
+                        sendEmailStatement
                 );
     }
 

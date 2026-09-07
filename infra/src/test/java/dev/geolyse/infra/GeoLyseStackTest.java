@@ -58,6 +58,57 @@ class GeoLyseStackTest {
     }
 
     @Test
+    void apiContainerReceivesConfiguredCopilotEnvironment() {
+        Template template = Template.fromStack(new GeoLyseStack(new App(), "TestStack", null, copilotConfig()));
+
+        assertTaskEnvironment(template, "ApiContainer", "COPILOT_ENABLED", "true");
+        assertTaskEnvironment(template, "ApiContainer", "COPILOT_RETENTION_DAYS", "14");
+        assertTaskEnvironment(template, "ApiContainer", "COPILOT_MAX_MESSAGE_CHARS", "5000");
+        assertTaskEnvironment(template, "ApiContainer", "COPILOT_MAX_CONTEXT_TOKENS", "9000");
+        assertTaskEnvironment(template, "ApiContainer", "COPILOT_MAX_OUTPUT_TOKENS", "900");
+        assertTaskEnvironment(template, "ApiContainer", "COPILOT_ACTION_TTL_SECONDS", "300");
+        assertTaskEnvironment(template, "ApiContainer", "COPILOT_MAX_CONCURRENT_REQUESTS", "3");
+        assertTaskEnvironment(template, "ApiContainer", "GEMINI_INPUT_USD_PER_MILLION_TOKENS", "0.25");
+        assertTaskEnvironment(template, "ApiContainer", "GEMINI_OUTPUT_USD_PER_MILLION_TOKENS", "1.50");
+    }
+
+    @Test
+    void loadBalancerRoutesCopilotApiRequestsToBackend() {
+        Template template = Template.fromStack(new GeoLyseStack(new App(), "TestStack", null, config(true)));
+
+        assertPathPatternIsRoutedToApi(template, "/copilot*");
+    }
+
+    @Test
+    void prefectWorkerCanSendSesEmailOnlyFromConfiguredSender() {
+        Template template = Template.fromStack(new GeoLyseStack(new App(), "TestStack", null, emailConfig()));
+
+        Map<String, Object> statement = sesSendEmailStatementForRole(
+                template, "PrefectWorkerTaskTaskRoleCA39933A");
+
+        assertEquals("Allow", statement.get("Effect"));
+        assertEquals("ses:SendEmail", statement.get("Action"));
+        assertEquals("*", statement.get("Resource"));
+        assertEquals(
+                Map.of("StringEquals", Map.of("ses:FromAddress", "thws@geolyse.site")),
+                statement.get("Condition"));
+    }
+
+    @Test
+    void sesSendEmailPermissionIsLimitedToPrefectWorkerTaskRole() {
+        Template template = Template.fromStack(new GeoLyseStack(new App(), "TestStack", null, emailConfig()));
+
+        List<String> rolesWithSesSendEmail = template.findResources("AWS::IAM::Policy").values().stream()
+                .map(GeoLyseStackTest::properties)
+                .filter(GeoLyseStackTest::policyContainsSesSendEmail)
+                .flatMap(policy -> list(policy, "Roles").stream())
+                .map(role -> (String) role.get("Ref"))
+                .toList();
+
+        assertEquals(List.of("PrefectWorkerTaskTaskRoleCA39933A"), rolesWithSesSendEmail);
+    }
+
+    @Test
     void httpsUsesTheExistingAlbWithRedirectAndHttpsApiRules() {
         Template template = Template.fromStack(new GeoLyseStack(new App(), "TestStack", null, httpsConfig()));
 
@@ -125,6 +176,31 @@ class GeoLyseStackTest {
         return GeoLyseConfig.fromProperties(properties);
     }
 
+    private static GeoLyseConfig emailConfig() {
+        Properties properties = baseProperties(true);
+        properties.setProperty("notification.email.enabled", "true");
+        properties.setProperty("notification.email.provider", "ses");
+        properties.setProperty("notification.email.sender", "thws@geolyse.site");
+        properties.setProperty("notification.email.region", "eu-central-1");
+        properties.setProperty("notification.email.identityType", "domain");
+        properties.setProperty("notification.email.domain", "geolyse.site");
+        return GeoLyseConfig.fromProperties(properties);
+    }
+
+    private static GeoLyseConfig copilotConfig() {
+        Properties properties = baseProperties(true);
+        properties.setProperty("copilot.enabled", "true");
+        properties.setProperty("copilot.retentionDays", "14");
+        properties.setProperty("copilot.maxMessageChars", "5000");
+        properties.setProperty("copilot.maxContextTokens", "9000");
+        properties.setProperty("copilot.maxOutputTokens", "900");
+        properties.setProperty("copilot.actionTtlSeconds", "300");
+        properties.setProperty("copilot.maxConcurrentRequests", "3");
+        properties.setProperty("gemini.inputUsdPerMillionTokens", "0.25");
+        properties.setProperty("gemini.outputUsdPerMillionTokens", "1.50");
+        return GeoLyseConfig.fromProperties(properties);
+    }
+
     private static Properties baseProperties(boolean servicesEnabled) {
         Properties properties = new Properties();
         properties.setProperty("services.enabled", Boolean.toString(servicesEnabled));
@@ -175,6 +251,12 @@ class GeoLyseStackTest {
     }
 
     @SuppressWarnings("unchecked")
+    private static List<String> listValues(Map<String, Object> source, String key) {
+        Object value = source.get(key);
+        return value == null ? List.of() : (List<String>) value;
+    }
+
+    @SuppressWarnings("unchecked")
     private static void assertTaskEnvironment(Template template, String containerName, String name, String expected) {
         for (Object taskDefinition : template.findResources("AWS::ECS::TaskDefinition").values()) {
             Map<String, Object> properties = (Map<String, Object>) ((Map<String, Object>) taskDefinition)
@@ -192,6 +274,55 @@ class GeoLyseStackTest {
             }
         }
         throw new AssertionError("Missing environment variable " + name + " for " + containerName);
+    }
+
+    private static void assertPathPatternIsRoutedToApi(Template template, String expectedPattern) {
+        for (Object rule : template.findResources("AWS::ElasticLoadBalancingV2::ListenerRule").values()) {
+            Map<String, Object> ruleProperties = properties(rule);
+            boolean hasPattern = list(ruleProperties, "Conditions").stream()
+                    .map(condition -> properties(condition, "PathPatternConfig"))
+                    .flatMap(config -> listValues(config, "Values").stream())
+                    .anyMatch(expectedPattern::equals);
+            if (!hasPattern) {
+                continue;
+            }
+
+            Map<String, Object> action = list(ruleProperties, "Actions").get(0);
+            Map<String, Object> targetGroupArn = properties(action, "TargetGroupArn");
+            assertEquals("ApiTargets1DEA05B3", targetGroupArn.get("Ref"));
+            return;
+        }
+        throw new AssertionError("Missing API listener rule path pattern " + expectedPattern);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> sesSendEmailStatementForRole(Template template, String roleLogicalId) {
+        return template.findResources("AWS::IAM::Policy").values().stream()
+                .map(GeoLyseStackTest::properties)
+                .filter(policy -> list(policy, "Roles").stream()
+                        .anyMatch(role -> roleLogicalId.equals(role.get("Ref"))))
+                .flatMap(policy -> list(properties(policy, "PolicyDocument"), "Statement").stream())
+                .filter(GeoLyseStackTest::isSesSendEmailStatement)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError(
+                        "Missing ses:SendEmail statement for " + roleLogicalId));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean policyContainsSesSendEmail(Map<String, Object> policy) {
+        return list(properties(policy, "PolicyDocument"), "Statement").stream()
+                .anyMatch(GeoLyseStackTest::isSesSendEmailStatement);
+    }
+
+    private static boolean isSesSendEmailStatement(Map<String, Object> statement) {
+        Object action = statement.get("Action");
+        if (action instanceof String value) {
+            return "ses:SendEmail".equals(value);
+        }
+        if (action instanceof List<?> values) {
+            return values.contains("ses:SendEmail");
+        }
+        return false;
     }
 
     @SuppressWarnings("unchecked")

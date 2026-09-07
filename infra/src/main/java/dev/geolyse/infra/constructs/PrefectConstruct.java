@@ -244,8 +244,8 @@ public final class PrefectConstruct extends Construct {
         environment.put("GEMINI_MIN_REQUEST_INTERVAL_SECONDS", "6");
         environment.put("PAGE_AGGREGATION_BATCH_SIZE", "5");
         environment.put("HTML_LLM_PAGE_BATCH_SIZE", "5");
-        environment.put("GEMINI_INPUT_USD_PER_MILLION_TOKENS", "0");
-        environment.put("GEMINI_OUTPUT_USD_PER_MILLION_TOKENS", "0");
+        environment.put("GEMINI_INPUT_USD_PER_MILLION_TOKENS", config.geminiInputUsdPerMillionTokens());
+        environment.put("GEMINI_OUTPUT_USD_PER_MILLION_TOKENS", config.geminiOutputUsdPerMillionTokens());
         return environment;
     }
 
