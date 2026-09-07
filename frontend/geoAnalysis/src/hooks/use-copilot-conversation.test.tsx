@@ -262,6 +262,44 @@ describe("useCopilotConversation Hook", () => {
     expect(mocks.sendCopilotMessage).not.toHaveBeenCalled();
   });
 
+  it("retains the first user message after creating its conversation", async () => {
+    const createdConv: CopilotConversation = {
+      id: "conv-first-message",
+      project_id: "proj-a",
+      locale: "en",
+      summary: null,
+      last_message_at: null,
+      expires_at: new Date().toISOString(),
+      created_at: new Date().toISOString(),
+    };
+    mocks.createCopilotConversation.mockResolvedValue(createdConv);
+    mocks.sendCopilotMessage.mockResolvedValue({
+      id: "assistant-first-message",
+      role: "assistant",
+      content: "Hello",
+      sources: [],
+      actions: [],
+      suggested_prompts: [],
+      input_tokens: 1,
+      output_tokens: 1,
+      total_tokens: 2,
+      created_at: new Date().toISOString(),
+    } satisfies CopilotMessage);
+
+    const { result } = renderHook(() => useCopilotConversation());
+
+    await act(async () => {
+      await result.current.sendMessage("My first question");
+    });
+
+    expect(result.current.activeConversation?.id).toBe("conv-first-message");
+    expect(result.current.activeConversation?.messages.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+    ]);
+    expect(result.current.activeConversation?.messages[0]?.content).toBe("My first question");
+  });
+
   it("transitions action to confirmed then succeeded, and triggers resource invalidation", async () => {
     const convWithAction: CopilotConversationDetail = {
       id: "conv-action",

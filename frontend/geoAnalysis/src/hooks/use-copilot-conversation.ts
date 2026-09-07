@@ -238,6 +238,14 @@ export function useCopilotConversation() {
         });
         refreshConversations();
       } catch (err: unknown) {
+        // Do not leave a message in the UI that the API did not persist.
+        setActiveConversation((prev) => {
+          if (!prev || prev.id !== convId || (prev.project_id || null) !== targetProjectId) return prev;
+          return {
+            ...prev,
+            messages: prev.messages.filter((message) => message.id !== optimisticId),
+          };
+        });
         setError(err instanceof Error ? err.message : t("error_send_message"));
       } finally {
         setIsSending(false);

@@ -95,6 +95,7 @@ export default function Sidebar({ locale }: { locale: string }) {
   const [mounted, setMounted] = useState(() => typeof window !== "undefined");
   const [isPinned, setIsPinned] = useState<boolean>(getInitialPinned);
   const [isHovered, setIsHovered] = useState(false);
+  const [hasFocusWithin, setHasFocusWithin] = useState(false);
   const hoverTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [rememberedProjectId, setRememberedProjectId] = useState<string | null>(getInitialProjectId);
   const [pendingSegment, setPendingSegment] = useState<WorkspaceSegment | null>(null);
@@ -160,10 +161,8 @@ export default function Sidebar({ locale }: { locale: string }) {
     if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
     hoverTimeoutRef.current = setTimeout(() => {
       setIsHovered(false);
-    }, 120);
+    }, 220);
   };
-
-  const isExpanded = isPinned || isHovered;
 
   useEffect(() => {
     const loadProfileName = () => {
@@ -245,6 +244,20 @@ export default function Sidebar({ locale }: { locale: string }) {
 
   const isProjectDialogOpen = projectPickerOpen || pendingSegment !== null;
   const dialogDestination = pendingSegment ?? currentSegment;
+  const isExpanded = isPinned || isHovered || hasFocusWithin || isProjectDialogOpen;
+
+  const handleFocusCapture = () => {
+    if (hoverTimeoutRef.current) {
+      clearTimeout(hoverTimeoutRef.current);
+      hoverTimeoutRef.current = null;
+    }
+    setHasFocusWithin(true);
+  };
+
+  const handleBlurCapture = (event: React.FocusEvent<HTMLDivElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setHasFocusWithin(false);
+  };
 
   const handleOpenProjectPicker = () => {
     if (hoverTimeoutRef.current) {
@@ -323,14 +336,16 @@ export default function Sidebar({ locale }: { locale: string }) {
         )}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
+        onFocusCapture={handleFocusCapture}
+        onBlurCapture={handleBlurCapture}
       >
         <aside
           className={cn(
             "flex h-full flex-col border-r border-sidebar-border bg-sidebar transition-all duration-300 ease-in-out overflow-x-hidden",
             isPinned
               ? "relative w-72 px-4 py-5"
-              : isHovered
-                ? "absolute top-0 left-0 z-40 h-full w-72 px-4 py-5 shadow-2xl bg-sidebar/98 backdrop-blur-md"
+              : isExpanded
+                ? "absolute left-0 top-0 z-40 h-full w-72 bg-sidebar/98 px-4 py-5 shadow-2xl backdrop-blur-md"
                 : "relative w-20 px-2.5 py-5 items-center",
           )}
         >

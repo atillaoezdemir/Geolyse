@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { Sparkles } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useCopilot } from "@/hooks/use-copilot";
@@ -21,15 +21,14 @@ export function CopilotDrawer() {
     openDrawer,
     closeDrawer,
     isHistoryOpen,
-    ensureConversation,
     refreshConversations,
-    activeConversationId,
   } = useCopilot();
 
   const [width, setWidth] = useState<number>(DEFAULT_WIDTH);
   const [isDragging, setIsDragging] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [savedCompactWidth, setSavedCompactWidth] = useState<number>(DEFAULT_WIDTH);
+  const initializedOpenRef = useRef(false);
 
   // Restore saved width from localStorage on mount
   useEffect(() => {
@@ -65,15 +64,19 @@ export function CopilotDrawer() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, openDrawer, closeDrawer]);
 
-  // When drawer opens, refresh conversation history; load active conversation only if one is already selected
+  // Opening the drawer only needs the conversation list. The selected
+  // conversation is already loaded by creation/selection; fetching it again
+  // here can return an older empty snapshot while the first message is sending.
   useEffect(() => {
-    if (isOpen) {
-      refreshConversations();
-      if (activeConversationId) {
-        ensureConversation();
-      }
+    if (!isOpen) {
+      initializedOpenRef.current = false;
+      return;
     }
-  }, [isOpen, activeConversationId, ensureConversation, refreshConversations]);
+    if (initializedOpenRef.current) return;
+
+    initializedOpenRef.current = true;
+    void refreshConversations();
+  }, [isOpen, refreshConversations]);
 
   // Drag handle for resizing
   const handleResizeStart = useCallback((e: React.PointerEvent) => {
