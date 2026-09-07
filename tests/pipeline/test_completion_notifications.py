@@ -75,7 +75,11 @@ def test_completion_notification_sends_once(db_session, mocker, monkeypatch) -> 
     assert deliver_pipeline_completion_notification(pipeline_run.id, email_service=sender) is False
     assert len(sender.messages) == 1
     assert sender.messages[0].recipient == "admin@example.com"
-    assert "Project: Example project" in sender.messages[0].body
+    assert sender.messages[0].subject == "GEOlyse-Analyse abgeschlossen - Example project"
+    assert "Projekt: Example project" in sender.messages[0].body
+    assert "Erfolgreich abgeschlossen" in sender.messages[0].body
+    assert sender.messages[0].html_body is not None
+    assert "Ihre GEOlyse-Analyse ist abgeschlossen" in sender.messages[0].html_body
     assert pipeline_run.completion_notification_status == CompletionNotificationStatus.SENT
     assert pipeline_run.status == PipelineRunStatus.SUCCEEDED
 

@@ -1,30 +1,20 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
 from uuid import UUID
 
 from infra.db.session import get_session
 from packages.core.db.repositories.AuthRepository import AuthRepository
 from packages.core.db.repositories.PipelineRunRepository import PipelineRunRepository
-from packages.core.email import (
-    EmailMessage,
-    EmailService,
-    get_email_service,
-    pipeline_email_notifications_enabled,
+from packages.core.email import EmailService, get_email_service, pipeline_email_notifications_enabled
+from packages.core.email_templates import (
+    CompletionEmailContext,
+    CompletionEmailMetric,
+    render_pipeline_completion_email,
 )
 from packages.core.logging import get_logger
 from packages.core.pipeline_runs import sanitized_pipeline_exception_type
 
 logger = get_logger(__name__)
-
-
-@dataclass(frozen=True)
-class CompletionNotificationPayload:
-    recipient: str
-    project_name: str
-    pipeline_name: str
-    completed_at: datetime | None
 
 
 def deliver_pipeline_completion_notification(
@@ -57,14 +47,26 @@ def deliver_pipeline_completion_notification(
             )
             return False
 
-        payload = CompletionNotificationPayload(
+        project = pipeline_run.project
+        payload = CompletionEmailContext(
             recipient=recipient,
-            project_name=pipeline_run.project.name if pipeline_run.project is not None else "Unknown project",
-            pipeline_name=pipeline_run.pipeline_name,
+            project_name=project.name if project is not None else "Unbekanntes Projekt",
+            domain=project.domain if project is not None else None,
+            started_at=pipeline_run.started_at,
             completed_at=pipeline_run.completed_at,
+            metrics=_completion_metrics(
+                urls_processed=pipeline_run.urls_processed,
+                pdfs_parsed=pipeline_run.pdfs_parsed,
+                urls_discovered=pipeline_run.urls_discovered,
+                pages_sent_to_llm=pipeline_run.pages_sent_to_llm,
+            ),
+            completed_stage_count=sum(
+                1 for stage in pipeline_run.stages if stage.status.value == "SUCCEEDED"
+            )
+            or None,
         )
 
-    message = _completion_message(payload)
+    message = render_pipeline_completion_email(payload)
     try:
         (email_service or get_email_service()).send(message)
     except Exception as exc:
@@ -101,15 +103,20 @@ def deliver_pending_completion_notifications(*, limit: int = 100) -> int:
     return sum(deliver_pipeline_completion_notification(run_id) for run_id in pipeline_run_ids)
 
 
-def _completion_message(payload: CompletionNotificationPayload) -> EmailMessage:
-    completed_at = payload.completed_at or datetime.now(timezone.utc)
-    return EmailMessage(
-        recipient=payload.recipient,
-        subject="Your GEOlyse analysis has completed",
-        body=(
-            f"Project: {payload.project_name}\n"
-            f"Pipeline: {payload.pipeline_name}\n"
-            "Status: Completed\n"
-            f"Completed at: {completed_at.astimezone(timezone.utc).isoformat()}"
-        ),
-    )
+def _completion_metrics(
+    *,
+    urls_processed: int,
+    pdfs_parsed: int,
+    urls_discovered: int,
+    pages_sent_to_llm: int,
+) -> tuple[CompletionEmailMetric, ...]:
+    metrics: list[CompletionEmailMetric] = []
+    if urls_processed > 0:
+        metrics.append(CompletionEmailMetric("Webseiten analysiert", urls_processed))
+    if pdfs_parsed > 0:
+        metrics.append(CompletionEmailMetric("PDF-Dokumente verarbeitet", pdfs_parsed))
+    if urls_discovered > 0:
+        metrics.append(CompletionEmailMetric("URLs erkannt", urls_discovered))
+    if pages_sent_to_llm > 0:
+        metrics.append(CompletionEmailMetric("Seiten bewertet", pages_sent_to_llm))
+    return tuple(metrics[:3])
