@@ -31,11 +31,15 @@ RUN case "${TARGETARCH}" in \
     && tar -xzf /tmp/onnxruntime.tgz --strip-components=1 -C /opt/onnxruntime \
     && rm /tmp/pdfium.tgz /tmp/onnxruntime.tgz
 
+ENV POETRY_VIRTUALENVS_IN_PROJECT=true \
+    POETRY_NO_INTERACTION=1 \
+    PATH="/app/.venv/bin:$PATH"
+
 COPY pyproject.toml poetry.lock ./
 
-RUN pip install poetry \
-    && poetry config virtualenvs.create false \
-    && poetry install --no-root
+RUN pip install --no-cache-dir poetry \
+    && poetry install --no-root \
+    && echo 'export PATH="/app/.venv/bin:$PATH"' >> /etc/profile
 
 COPY . .
 

@@ -42,6 +42,11 @@ class PdfDocument(BaseModel):
             "status",
             "processing_started_at",
         ),
+        Index(
+            "ix_pdf_documents_project_limit_membership",
+            "project_id",
+            "is_within_project_limit",
+        ),
     )
 
     project_id: Mapped[UUID] = mapped_column(
@@ -64,7 +69,7 @@ class PdfDocument(BaseModel):
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # A project keeps a bounded PDF library. Documents outside this limit are retained
     # for traceability, but must not enter extraction, LLM evaluation, or scoring.
-    is_within_project_limit: Mapped[bool] = mapped_column(nullable=False, default=True, index=True)
+    is_within_project_limit: Mapped[bool] = mapped_column(nullable=False, default=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     processing_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
