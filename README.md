@@ -22,8 +22,8 @@ an LLM against six GEO criteria. The results are a GEO score, the gaps it found 
 recommendations, so departments, communications teams and leadership can act on them.
 
 This project was built as a student project at the
-**Technische Hochschule Würzburg-Schweinfurt (THWS)**, supervised by Prof. Dr. John and
-Prof. Dr. Peter Braun. The full project report (German) is in
+**Technische Hochschule Würzburg-Schweinfurt (THWS)**, supervised by Prof. Dr. Isabel John
+and Prof. Dr. Peter Braun. The full project report (German) is in
 [`GEOlyse-Projektdokumentation.pdf`](GEOlyse-Projektdokumentation.pdf).
 
 ## How It Works
@@ -78,8 +78,12 @@ docs/               architecture notes, validation, brochure
 - Umut Avcı
 - Atilla Özdemir
 
-**Supervised by** Prof. Dr. John and [Prof. Dr. Peter Braun](https://github.com/braunpet)
+**Supervised by** Prof. Dr. Isabel John and [Prof. Dr. Peter Braun](https://github.com/braunpet)
 (THWS).
+
+## License
+
+Released under the [MIT License](LICENSE).
 
 ## Notes on This Repository
 
