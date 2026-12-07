@@ -1,21 +1,100 @@
-# Project Geolyse
+<p align="center">
+  <img src="frontend/geoAnalysis/public/brand/geolyse-icon.png" alt="GEOlyse" width="96">
+</p>
 
-Minimal, fast-to-develop backend and orchestration setup.
+<h1 align="center">GEOlyse</h1>
+
+<p align="center">
+  <strong>Generative Engine Optimization (GEO) analysis for university websites</strong><br>
+  Is your institution's knowledge visible and citable in AI answers from ChatGPT, Perplexity and Gemini?
+</p>
+
+---
+
+## About
+
+Generative search engines no longer return lists of links. They summarize many sources into one
+answer. Whatever is clear, well-sourced and citable becomes visible there. Classic SEO measures
+how easy a page is to find. **GEO** measures whether a page is *cited* in generative answers.
+
+GEOlyse crawls a university website, including its PDF documents, and evaluates the content with
+an LLM against six GEO criteria. The results are a GEO score, the gaps it found and prioritized
+recommendations, so departments, communications teams and leadership can act on them.
+
+This project was built as a student project at the
+**Technische Hochschule Würzburg-Schweinfurt (THWS)**, supervised by Prof. Dr. John and
+Prof. Dr. Peter Braun. The full project report (German) is in
+[`GEOlyse-Projektdokumentation.pdf`](GEOlyse-Projektdokumentation.pdf).
+
+## How It Works
+
+```
+Discovery ──▶ Content Extraction ──▶ PDF & OCR ──▶ LLM Evaluation ──▶ Synthesis
+sitemap &     clean HTML,            read PDFs,     score content      aggregate scores,
+internal      structured             OCR scanned    against six GEO    find gaps, prioritize
+links         extraction             pages          criteria           recommendations
+```
+
+Each analysis runs as a Prefect pipeline, and its progress can be followed in the project history.
+
+## Features
+
+- **Configurable crawling:** discovers URLs through sitemaps and internal links, limited to chosen domains and paths
+- **HTML and PDF analysis:** extracts and cleans content, with OCR for scanned documents
+- **LLM-based scoring** with Google Gemini, using six GEO criteria such as coverage, evidence and coherence
+- **Page audits:** rule-based checks for each page
+- **Reports:** formal reports exported as PDF, plus benchmarks
+- **Copilot assistant:** a context-aware help panel inside the app
+- **Bilingual web app** (German and English) with dashboards and charts
 
 ## Tech Stack
 
-- API: FastAPI
-- Orchestration: Prefect
-- DB: PostgreSQL
-- ORM: SQLAlchemy
-- Migrations: Alembic
-- Dependency Management: Poetry
-- Linting: Ruff
-- Type Checking: MyPy
-- Git Hooks: pre-commit
-- Containerization: Docker
+| Area | Technologies |
+|------|--------------|
+| Backend API | Python 3.12, FastAPI, SQLAlchemy, Alembic, PostgreSQL |
+| Pipelines | Prefect 2, BeautifulSoup, WeasyPrint |
+| AI | Google Gemini |
+| Frontend | Next.js 16, React 19, Tailwind CSS, Recharts, D3, next-intl |
+| Infrastructure | Docker Compose, AWS CDK (Java): ECS, RDS, SES, Secrets Manager |
+| Quality | Ruff, MyPy, pytest, Vitest, pre-commit |
+
+## Repository Layout
+
+```
+services/api/       FastAPI app: auth, projects, pipelines, reports, copilot, benchmarks
+services/pipeline/  Prefect flows: crawler, sitemap, classification, LLM scoring, audits
+packages/core/      shared SQLAlchemy models, repositories and logging
+migrations/         Alembic migrations
+frontend/           Next.js web app (frontend/geoAnalysis)
+infra/              AWS CDK deployment
+tests/              pytest suite
+docs/               architecture notes, validation, brochure
+```
+
+## Team
+
+- Yusuf Colak
+- Samet Avcı
+- Umut Avcı
+- Atilla Özdemir
+
+**Supervised by** Prof. Dr. John and [Prof. Dr. Peter Braun](https://github.com/braunpet)
+(THWS).
+
+## Notes on This Repository
+
+- This is a public copy of the original repository on the THWS GitLab, and it includes the full commit history.
+- Credentials and deployment-specific identifiers were replaced with placeholders throughout the
+  history. Examples are the AWS account ID and the database host. `infra/application.properties`
+  therefore cannot be deployed as it is.
+- The original CI ran on GitLab. No GitHub Actions workflows are set up.
+- To run the project you need your own PostgreSQL database and your own Gemini API key. See the setup steps below.
 
 ---
+
+# Developer Guide
+
+The rest of this document is the development guide the team used during the project.
 
 ## Agent / Vibe Coding Docs
 
@@ -76,31 +155,38 @@ restrict `CORS_ALLOWED_ORIGINS` to the exact frontend origin, and keep
 `API_DOCS_ENABLED=false` unless the interactive API documentation is intentionally exposed.
 
 ```bash
-git clone <repo-url>
-cd project-geolyse
+git clone https://github.com/atillaoezdemir/Geolyse.git
+cd Geolyse
 docker compose up --build
 ```
 
 The API container runs `alembic upgrade head` against `DATABASE_URL` automatically before
 starting Uvicorn, so a new checkout needs no database setup step.
 
-### Isolated local application database
+### Running with your own database
 
-To test migrations or features without touching the shared hosted database, start Compose with
-the local database override instead:
+Outside the original team there is no shared database. Point `DATABASE_URL` at any PostgreSQL 16
+instance you control, for example a local container:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+docker run -d --name geolyse-db -e POSTGRES_USER=geolyse -e POSTGRES_PASSWORD=geolyse \
+  -e POSTGRES_DB=geolyse -p 5432:5432 postgres:16
 ```
 
-It starts an `app-db` PostgreSQL container and routes only the API and worker containers to it.
-The `DATABASE_URL` in `.env` is not changed or used by those containers. A fresh local volume has
-no Alembic revision, so startup runs `alembic upgrade head`; no downgrade is involved. Create the
-local admin account once the API is ready using the command in [Create the single admin account](#create-the-single-admin-account).
+```dotenv
+DATABASE_URL=postgresql+psycopg://geolyse:geolyse@host.docker.internal:5432/geolyse
+GEMINI_API_KEY=your-gemini-api-key
+```
+
+On startup the API runs `alembic upgrade head` against an empty database. When the API is ready,
+create the admin account with the command in [Create the single admin account](#create-the-single-admin-account).
+See `.env.example` for all available settings.
 
 ---
 
 ## Before You Start: The Database Is Shared
+
+*This section describes how the original team worked.*
 
 There is no local database. `DATABASE_URL` points at one hosted PostgreSQL instance that the
 whole team uses, so everything you run lands in the same place as everyone else's work.
@@ -404,11 +490,13 @@ poetry run pre-commit run --all-files
 
 # 8. CI / PR Process
 
-On pull request:
+On the original GitLab repository, every merge request ran:
 
-- Ruff runs
-- MyPy runs
-- Tests run
+- Ruff
+- MyPy
+- Tests
+
+This GitHub copy has no CI configured.
 
 ---
 
@@ -436,29 +524,12 @@ docker compose exec api python services/pipeline/flow.py
 
 # 10. Project Structure
 
-```
-project-geolyse/
-│
-├── services/
-│   ├── api/
-│   │   └── src/
-│   │       ├── main.py
-│   │       ├── routes/
-│   │       ├── models/
-│   │       └── db/
-│   │
-│   └── pipeline/
-│       └── flows/
-│
-├── migrations/
-├── pyproject.toml
-├── poetry.lock
-├── docker-compose.yml
-└── Dockerfile
-```
+See [Repository Layout](#repository-layout) above and `docs/ARCHITECTURE.md`.
 
 ---
 
 ## Run Tests
 
-- poetry run pytest tests/api/ -v
+```bash
+poetry run pytest -v
+```
